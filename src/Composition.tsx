@@ -154,8 +154,9 @@ function TrackBus({
     onBus(track, nodes);
     return () => {
       trackBuses.delete(track);
-      nodes.gain.disconnect();
-      nodes.pan.disconnect();
+      // Only the mix paths this effect wired: the meter effect owns the gain's analyser tap, and
+      // disconnecting it here would make that cleanup's targeted disconnect throw.
+      unwirePan(nodes);
       onBus(track, null);
     };
   }, [shared, onBus, track]);
