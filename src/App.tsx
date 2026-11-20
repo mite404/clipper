@@ -115,14 +115,7 @@ import {
 } from './timeline-model';
 import { BackdropControls } from './BackdropControls';
 import { Mixer } from './Mixer';
-import {
-  SILENCE,
-  holdPeak,
-  nextMeterState,
-  sampleMeter,
-  type MeterState,
-  type Peak,
-} from './audio-meter';
+import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
 import { classifyChange, isCursorStep, sameCursor, type Gesture, type UndoStep } from './history';
 import { PREVIEW_DIVISORS, savePreviewQuality, savedPreviewQuality } from './preview-quality';
@@ -1481,19 +1474,7 @@ function TransportMeter({
   analyser: RefObject<AnalyserNode | null>;
   playing: boolean;
 }) {
-  const [level, setLevel] = useState<MeterState>({ lit: 0, peak: 0, db: -60 });
-  // The hold lives outside the sampling effect: a play/pause toggle must not wipe a held peak.
-  const held = useRef<Peak>({ index: 0, at: 0 });
-  const scratch = useRef<Float32Array<ArrayBuffer> | undefined>(undefined);
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const node = playing ? analyser.current : null;
-      const live = node ? sampleMeter(node, scratch) : SILENCE;
-      held.current = holdPeak(held.current, live.lit, Date.now());
-      setLevel((was) => nextMeterState(was, live, held.current));
-    }, 100);
-    return () => clearInterval(timer);
-  }, [analyser, playing]);
+  const level = useMeterLevel(() => analyser.current, playing);
   return (
     <div className="audio-meter" aria-label={`Audio level ${level.db} dB`}>
       <span>L</span>
@@ -1680,6 +1661,12 @@ export function App() {
   const meterTap = useCallback((analyser: AnalyserNode | null) => {
     meter.current = analyser;
   }, []);
+  // The mixer strips' per-track taps, post-pan, set by the Composition's TrackBus meters.
+  const trackMeters = useRef(new Map<Track, AnalyserNode>());
+  const trackMeterTap = useCallback((track: Track, analyser: AnalyserNode | null) => {
+    if (analyser) trackMeters.current.set(track, analyser);
+    else trackMeters.current.delete(track);
+  }, []);
   const compositionProps = useMemo(
     () => ({
       ...edit,
@@ -1689,8 +1676,9 @@ export function App() {
       solo,
       gain: recordingGain,
       onMeter: meterTap,
+      onTrackMeter: trackMeterTap,
     }),
-    [edit, assets, muted, solo, markingMouse, recordingGain, meterTap],
+    [edit, assets, muted, solo, markingMouse, recordingGain, meterTap, trackMeterTap],
   );
 
   useEffect(() => {
@@ -1883,6 +1871,17 @@ export function App() {
       tracks: edit.tracks.map((t) =>
         t.id === id && t.kind === 'audio' ? { ...t, gain: trackGain(db) } : t,
       ),
+    });
+  // A strip's pan control sets its track's registry pan the same way; centre drops the field so
+  // projects never touched by pan stay byte-identical.
+  const trackPanAt = (id: Track, pan: number) =>
+    inspect({
+      ...edit,
+      tracks: edit.tracks.map((t) => {
+        if (t.id !== id || t.kind !== 'audio') return t;
+        const { pan: _previous, ...rest } = t;
+        return pan === 0 ? rest : { ...rest, pan };
+      }),
     });
   // The Clip gain label drags like the layout fields, except on a locked lane: a drag edits live,
   // past the lock that change() enforces.
@@ -3348,14 +3347,38 @@ export function App() {
                 <ZoomIn size={15} /> Add zoom <kbd>B</kbd>
               </button>
             </div>
+            {/* The recording gain's timeline surface, under the transport's meter; the mixer's
+                master strip takes over when the pane is swapped. */}
+            {!mixer && (
+              <label className="toolbar-master">
+                <Volume2 size={13} />
+                <input
+                  aria-label="Master output gain"
+                  type="range"
+                  min={GAIN_LIMITS.min}
+                  max={GAIN_LIMITS.max}
+                  step={GAIN_LIMITS.step}
+                  value={recordingGain}
+                  aria-valuetext={`${recordingGain} dB`}
+                  onChange={(event) => setRecordingGain(Number(event.target.value))}
+                />
+                <output>{recordingGain} dB</output>
+              </label>
+            )}
           </div>
           {mixer ? (
             <Mixer
               tracks={edit.tracks}
               toggles={trackToggles}
               locked={locked}
+              playing={speed > 0}
+              meters={trackMeters}
+              masterMeter={meter}
+              masterGain={recordingGain}
               onToggleTrack={toggleTrackIn}
               onGain={trackGainAt}
+              onPan={trackPanAt}
+              onMasterGain={setRecordingGain}
               onScrubStart={scrubStart}
               onScrubEnd={scrubEnd}
             />

@@ -2,6 +2,8 @@
 // closures in App and Composition stay simple enough to read. The meter shows the preview mix
 // only; rendering never creates the tap.
 
+import { useEffect, useRef, useState } from 'react';
+
 export interface MeterState {
   lit: number; // LEDs on right now, 0..12
   peak: number; // held peak LED index
@@ -55,6 +57,36 @@ export function nextMeterState(
   return was.lit === live.lit && was.peak === held.index && was.db === db
     ? was
     : { lit: live.lit, peak: held.index, db };
+}
+
+/**
+ * Sample a tapped AnalyserNode into meter state ten times a second, with the five-second peak
+ * hold. Paused playback freezes the tapped context's data, so a dead `live` reads silence rather
+ * than the last frame the analyser caught. The hold lives outside the sampling effect: toggling
+ * `live` must not wipe a held peak.
+ * @param analyser getter for the tap; may change identity freely, the latest one is always read
+ */
+export function useMeterLevel(
+  analyser: () => AnalyserNode | null | undefined,
+  live: boolean,
+): MeterState {
+  const [level, setLevel] = useState<MeterState>({ lit: 0, peak: 0, db: -60 });
+  const held = useRef<Peak>({ index: 0, at: 0 });
+  const scratch = useRef<Float32Array<ArrayBuffer> | undefined>(undefined);
+  const source = useRef(analyser);
+  useEffect(() => {
+    source.current = analyser;
+  }, [analyser]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const node = live ? source.current() : null; // → AnalyserNode | null | undefined
+      const reading = node ? sampleMeter(node, scratch) : SILENCE; // → { db, lit }
+      held.current = holdPeak(held.current, reading.lit, Date.now());
+      setLevel((was) => nextMeterState(was, reading, held.current));
+    }, 100);
+    return () => clearInterval(timer);
+  }, [live]);
+  return level;
 }
 
 /**

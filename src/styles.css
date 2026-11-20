@@ -1129,39 +1129,103 @@ p {
 .mixer {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow-x: auto;
   padding: 18px 23px;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
-.mixer-row {
+.strip {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 96px;
+  padding: 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
-.mixer-label {
+.strip.master {
+  margin-left: auto;
+}
+.strip-name {
   font-family: 'IBM Plex Mono', monospace;
   font-size: 10px;
   color: var(--foreground);
-  min-width: 80px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.mixer-gain {
+.strip-pan {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
+  gap: 6px;
 }
-.mixer-gain input {
-  flex: 1;
-  max-width: 320px;
+.strip-pan input {
+  width: 64px;
   accent-color: #c0d9ac;
 }
-.mixer-gain output {
+.strip-pan output {
   font-family: 'IBM Plex Mono', monospace;
   font-size: 9px;
   color: var(--muted-foreground);
-  min-width: 48px;
+  min-width: 24px;
+}
+.strip-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.strip-meter {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+  justify-content: flex-start;
+}
+.strip-meter i {
+  width: 13px;
+  height: 3px;
+  background: #c0d9ac;
+  border-radius: 1px;
+}
+.strip-gain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.strip-gain input {
+  flex: 1;
+  min-height: 120px;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  accent-color: #c0d9ac;
+}
+.strip-gain output {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9px;
+  color: var(--muted-foreground);
+  min-width: 38px;
+  text-align: center;
+}
+.toolbar-master {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+.toolbar-master input {
+  width: 90px;
+  accent-color: #c0d9ac;
+}
+.toolbar-master output {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9px;
+  color: var(--muted-foreground);
+  min-width: 38px;
   text-align: right;
 }
 .timeline-toolbar {
