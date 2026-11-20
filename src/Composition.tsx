@@ -69,17 +69,44 @@ function MeterTap({ onMeter }: { onMeter?: (analyser: AnalyserNode | null) => vo
 }
 
 // One audio track's preview bus: the clips' volume gains connect to a unity GainNode that runs
-// through the track's StereoPannerNode into the player mix's master, because Remotion reads the
-// node it connects clip gains to from the shared audio context. The strip meter taps after the
-// pan, so it reads what the lane contributes to the mix. Without a context (before the first
-// play, or when rendering) the clips connect to the master directly, panned or not. The bus is
-// created in an effect and handed up, like the meter's tap: the parent holds it and hands it
-// back as the context value's gain node.
-type TrackBusNodes = { gain: GainNode; pan: StereoPannerNode };
+// into the player mix's master, through the track's StereoPannerNode when the lane pans, because
+// Remotion reads the node it connects clip gains to from the shared audio context. The strip
+// meter taps the bus gain, so it reads what the lane contributes to the mix. Without a context
+// (before the first play, or when rendering) the clips connect to the master directly, panned or
+// not. The bus is created in an effect and handed up, like the meter's tap: the parent holds it
+// and hands it back as the context value's gain node.
+type TrackBusNodes = {
+  gain: GainNode;
+  pan: StereoPannerNode;
+  master: AudioNode;
+  panned?: boolean;
+};
 
 // The live buses by track, owned at module scope like the scrub slice pool: the pan write goes
 // through here because an AudioParam is an external handle, not render data.
 const trackBuses = new Map<Track, TrackBusNodes>();
+
+/**
+ * Wire a bus's downstream of its gain: direct to the master at centre, through the panner when
+ * the track really pans. A centre StereoPannerNode would drop each channel 3 dB under the
+ * equal-power law, so centre keeps the legacy direct connection. Only the mix paths are
+ * reconnected; the strip meter's analyser tap on the gain stays connected.
+ */
+function wirePan(bus: TrackBusNodes, pan: number) {
+  const panned = pan !== 0;
+  if (bus.panned === panned) {
+    if (panned) bus.pan.pan.value = pan;
+    return;
+  }
+  if (bus.panned) {
+    bus.gain.disconnect(bus.pan);
+    bus.pan.disconnect();
+  } else if (bus.panned === false) bus.gain.disconnect(bus.master);
+  bus.pan.pan.value = pan;
+  if (panned) bus.gain.connect(bus.pan).connect(bus.master);
+  else bus.gain.connect(bus.master);
+  bus.panned = panned;
+}
 
 function TrackBus({
   track,
@@ -101,7 +128,7 @@ function TrackBus({
   useEffect(() => {
     panRef.current = pan;
     const live = trackBuses.get(track); // → TrackBusNodes | undefined
-    if (live) live.pan.pan.value = pan;
+    if (live) wirePan(live, pan);
   }, [track, bus, pan]);
   useEffect(() => {
     const context = shared?.audioContext;
@@ -109,9 +136,8 @@ function TrackBus({
     if (!context || !master) return;
     const gain = context.createGain();
     const panner = context.createStereoPanner();
-    panner.pan.value = panRef.current;
-    gain.connect(panner).connect(master);
-    const nodes = { gain, pan: panner };
+    const nodes: TrackBusNodes = { gain, pan: panner, master };
+    wirePan(nodes, panRef.current);
     trackBuses.set(track, nodes);
     onBus(track, nodes);
     return () => {
@@ -121,11 +147,13 @@ function TrackBus({
       onBus(track, null);
     };
   }, [shared, onBus, track]);
+  // The strip meter taps the bus's gain: the track's contribution after gain, mute and solo. Pan
+  // is a stereo placement, not a level, so the tap stays pre-pan and survives rewiring.
   useEffect(() => {
     const meter = onTrackMeter
       ? (analyser: AnalyserNode | null) => onTrackMeter(track, analyser)
       : undefined;
-    return tapMeter(shared?.audioContext, bus?.pan, meter);
+    return tapMeter(shared?.audioContext, bus?.gain, meter);
   }, [shared, bus, onTrackMeter, track]);
   const value = useMemo(
     () => (shared && bus ? { ...shared, gainNode: bus.gain } : shared),

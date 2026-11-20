@@ -79,7 +79,15 @@ function start(entry: Entry, slice: Slice) {
   entry.pending = undefined;
   entry.lastStart = performance.now();
   entry.gain.gain.value = slice.gain;
-  entry.pan.pan.value = slice.pan;
+  // A centred slice keeps the direct connection: a centre StereoPannerNode drops each channel
+  // 3 dB, so the panner joins the chain only when the slice really pans.
+  entry.gain.disconnect();
+  entry.pan.disconnect();
+  if (slice.pan === 0) entry.gain.connect(entry.gain.context.destination);
+  else {
+    entry.pan.pan.value = slice.pan;
+    entry.gain.connect(entry.pan).connect(entry.gain.context.destination);
+  }
   entry.element.currentTime = slice.at;
   // A rapid restart can interrupt an earlier play(); an aborted one is no error.
   void entry.element.play().catch(() => {});
@@ -97,9 +105,10 @@ function pooled(slice: Slice): Entry {
   element.dataset.testid = 'scrub-slice';
   element.dataset.asset = slice.name;
   element.style.display = 'none';
+  // The gain's downstream is wired per start(): direct at centre, through the panner when panned.
   const gain = context.createGain();
   const pan = context.createStereoPanner();
-  context.createMediaElementSource(element).connect(gain).connect(pan).connect(context.destination);
+  context.createMediaElementSource(element).connect(gain);
   document.body.append(element);
   const entry: Entry = { element, gain, pan, lastStart: -Infinity };
   pool.set(slice.clip, entry);

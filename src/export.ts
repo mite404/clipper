@@ -156,10 +156,15 @@ async function mixAudio(
     source.buffer = joined;
     const gain = mixer.createGain();
     gain.gain.value = (gains.get(clip.track) ?? 1) * gainFactor(clip.gain);
-    // Pan composes where the track gain does, like the preview and scrub paths.
-    const pan = mixer.createStereoPanner();
-    pan.pan.value = pans.get(clip.track) ?? 0;
-    source.connect(gain).connect(pan).connect(mixer.destination);
+    // Pan composes where the track gain does, like the preview and scrub paths. A centred track
+    // keeps the legacy direct connection: a centre StereoPannerNode would drop each channel 3 dB.
+    const pan = pans.get(clip.track) ?? 0;
+    if (pan === 0) source.connect(gain).connect(mixer.destination);
+    else {
+      const panner = mixer.createStereoPanner();
+      panner.pan.value = pan;
+      source.connect(gain).connect(panner).connect(mixer.destination);
+    }
     source.start(clip.start / FPS);
   }
   return mixer.startRendering();
