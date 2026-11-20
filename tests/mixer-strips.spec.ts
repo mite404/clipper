@@ -93,8 +93,9 @@ test('strips run in timeline order with names, the master pinned at the far righ
   await expect(page.getByTestId('mixer-master').locator('.strip-name')).toHaveText('Master');
   // A track strip carries pan, the lane toggles, meter and fader...
   await expect(page.getByRole('slider', { name: 'Voiceover pan' })).toBeVisible();
-  await expect(page.getByTestId('mixer-voice').getByRole('button', { name: 'Mute Voiceover' }))
-    .toBeVisible();
+  await expect(
+    page.getByTestId('mixer-voice').getByRole('button', { name: 'Mute Voiceover' }),
+  ).toBeVisible();
   // ...the master strip carries only its fader and meter: no pan, no solo/mute.
   await expect(page.getByTestId('mixer-master').getByRole('button')).toHaveCount(0);
   await expect(page.getByTestId('mixer-master').getByRole('slider')).toHaveCount(1);
@@ -120,9 +121,7 @@ test('pan drives preview and scrub, and export pans by the same law', async ({ p
   const before = await pans(page);
   const box = (await page.locator('input[aria-label="Timeline playhead"]').boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.25, box.y + box.height / 2);
-  await expect
-    .poll(async () => carrying(await pans(page), 1))
-    .toBe(carrying(before, 1) + 1);
+  await expect.poll(async () => carrying(await pans(page), 1)).toBe(carrying(before, 1) + 1);
 
   // Export parity: music hard right, voice centre, both at their track gains.
   await page.getByRole('button', { name: 'Export video', exact: true }).click();
@@ -136,9 +135,13 @@ test('pan drives preview and scrub, and export pans by the same law', async ({ p
   const file = info.outputPath(download.suggestedFilename());
   await download.saveAs(file);
   const pcm = (args: string[]) =>
-    execFileSync('ffmpeg', ['-v', 'error', ...args, '-f', 'f32le', '-ac', '2', '-ar', '48000', '-'], {
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    execFileSync(
+      'ffmpeg',
+      ['-v', 'error', ...args, '-f', 'f32le', '-ac', '2', '-ar', '48000', '-'],
+      {
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
   const audio = pcm(['-i', file]);
   let energy = 0;
   for (let i = 0; i + 4 <= audio.length; i += 4) energy += audio.readFloatLE(i) ** 2;

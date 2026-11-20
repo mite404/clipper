@@ -2,7 +2,14 @@ import { FPS, audible, gainFactor, type Clip, type Track, type TrackDef } from '
 import type { Asset } from './media';
 
 /** One sounding source at a paused playhead: the clip, its asset, where from, at what mix gain. */
-export type Slice = { clip: string; url: string; name: string; at: number; gain: number; pan: number };
+export type Slice = {
+  clip: string;
+  url: string;
+  name: string;
+  at: number;
+  gain: number;
+  pan: number;
+};
 
 /** How long one scrub slice sounds, and how often a held drag may restart one. */
 export const SLICE_MS = 90;

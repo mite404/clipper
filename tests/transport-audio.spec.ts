@@ -130,9 +130,7 @@ test('the transport toggles the timeline into an audio mixer in place', async ({
   await expect(page.getByTestId('mixer')).toHaveCount(0);
 });
 
-test('a locked lane refuses the mixer fader and pan by keyboard and by drag', async ({
-  page,
-}) => {
+test('a locked lane refuses the mixer fader and pan by keyboard and by drag', async ({ page }) => {
   await spyOnAudio(page);
   await openEditor(page);
   await page.getByRole('button', { name: 'Lock Music', exact: true }).click();
