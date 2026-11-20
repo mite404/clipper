@@ -44,7 +44,22 @@ import {
 } from '@ui-sdk/react/popover';
 import { WAVE_RATE, stillAt, type Asset } from './media';
 import type { Transcript } from './transcribe';
+import type { MeterState } from './audio-meter';
 import { FPS, clock } from './timeline-model';
+
+/** The twelve LEDs of a level reading; layout decides whether they run across or up. */
+export function MeterLeds({ level }: { level: MeterState }) {
+  return (
+    <>
+      {Array.from({ length: 12 }, (_, i) => (
+        <i
+          key={i}
+          style={{ opacity: i < level.lit || (level.peak > 0 && i === level.peak - 1) ? 1 : 0.18 }}
+        />
+      ))}
+    </>
+  );
+}
 
 /** Native icon button with the same label visible on hover and keyboard focus. */
 export function IconButton({

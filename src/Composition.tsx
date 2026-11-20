@@ -86,11 +86,17 @@ type TrackBusNodes = {
 // through here because an AudioParam is an external handle, not render data.
 const trackBuses = new Map<Track, TrackBusNodes>();
 
+/** Detach a bus's mix paths, leaving the strip meter's analyser tap on the gain connected. */
+function unwirePan(bus: TrackBusNodes) {
+  if (bus.panned === undefined) return;
+  bus.gain.disconnect(bus.panned ? bus.pan : bus.master);
+  bus.pan.disconnect();
+}
+
 /**
  * Wire a bus's downstream of its gain: direct to the master at centre, through the panner when
  * the track really pans. A centre StereoPannerNode would drop each channel 3 dB under the
- * equal-power law, so centre keeps the legacy direct connection. Only the mix paths are
- * reconnected; the strip meter's analyser tap on the gain stays connected.
+ * equal-power law, so centre keeps the legacy direct connection.
  */
 function wirePan(bus: TrackBusNodes, pan: number) {
   const panned = pan !== 0;
@@ -98,14 +104,24 @@ function wirePan(bus: TrackBusNodes, pan: number) {
     if (panned) bus.pan.pan.value = pan;
     return;
   }
-  if (bus.panned) {
-    bus.gain.disconnect(bus.pan);
-    bus.pan.disconnect();
-  } else if (bus.panned === false) bus.gain.disconnect(bus.master);
+  unwirePan(bus);
   bus.pan.pan.value = pan;
   if (panned) bus.gain.connect(bus.pan).connect(bus.master);
   else bus.gain.connect(bus.master);
   bus.panned = panned;
+}
+
+/** Create a track's preview bus on the shared context, or null where there is no context yet. */
+function createBus(
+  shared: { audioContext: AudioContext | null; gainNode: GainNode | null },
+  pan: number,
+): TrackBusNodes | null {
+  if (!shared.audioContext || !shared.gainNode) return null;
+  const gain = shared.audioContext.createGain();
+  const panner = shared.audioContext.createStereoPanner();
+  const nodes: TrackBusNodes = { gain, pan: panner, master: shared.gainNode };
+  wirePan(nodes, pan);
+  return nodes;
 }
 
 function TrackBus({
@@ -131,19 +147,15 @@ function TrackBus({
     if (live) wirePan(live, pan);
   }, [track, bus, pan]);
   useEffect(() => {
-    const context = shared?.audioContext;
-    const master = shared?.gainNode;
-    if (!context || !master) return;
-    const gain = context.createGain();
-    const panner = context.createStereoPanner();
-    const nodes: TrackBusNodes = { gain, pan: panner, master };
-    wirePan(nodes, panRef.current);
+    if (!shared) return;
+    const nodes = createBus(shared, panRef.current); // → TrackBusNodes | null
+    if (!nodes) return;
     trackBuses.set(track, nodes);
     onBus(track, nodes);
     return () => {
       trackBuses.delete(track);
-      gain.disconnect();
-      panner.disconnect();
+      nodes.gain.disconnect();
+      nodes.pan.disconnect();
       onBus(track, null);
     };
   }, [shared, onBus, track]);
@@ -159,6 +171,10 @@ function TrackBus({
     () => (shared && bus ? { ...shared, gainNode: bus.gain } : shared),
     [shared, bus],
   );
+  // Mount the clips only once the bus exists: swapping a mounted clip's gain node retargets its
+  // audio path and leaves the first chain connected, doubling the lane. Without a context at
+  // all (before the first play, or when rendering) the clips mount into the raw context.
+  if (shared && !bus) return null;
   return (
     <Internals.SharedAudioContext.Provider value={value}>
       {children}

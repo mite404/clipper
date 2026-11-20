@@ -51,6 +51,7 @@ import {
   FileDrop,
   IconButton,
   MediaLibrary,
+  MeterLeds,
   PresenceChip,
   TranscriptPanel,
   Waveform,
@@ -1478,14 +1479,40 @@ function TransportMeter({
   return (
     <div className="audio-meter" aria-label={`Audio level ${level.db} dB`}>
       <span>L</span>
-      {Array.from({ length: 12 }, (_, i) => (
-        <i
-          key={i}
-          style={{ opacity: i < level.lit || (level.peak > 0 && i === level.peak - 1) ? 1 : 0.18 }}
-        />
-      ))}
+      <MeterLeds level={level} />
       <span>R</span>
     </div>
+  );
+}
+
+// The recording gain's horizontal surface: the transport and the timeline toolbar hold one
+// instance each of the same control, never both in the toolbar's view at once.
+function MasterGainSlider({
+  className,
+  label,
+  gain,
+  onGain,
+}: {
+  className: string;
+  label: string;
+  gain: number;
+  onGain: (db: number) => void;
+}) {
+  return (
+    <label className={className}>
+      <Volume2 size={13} />
+      <input
+        aria-label={label}
+        type="range"
+        min={GAIN_LIMITS.min}
+        max={GAIN_LIMITS.max}
+        step={GAIN_LIMITS.step}
+        value={gain}
+        aria-valuetext={`${gain} dB`}
+        onChange={(event) => onGain(Number(event.target.value))}
+      />
+      <output>{gain} dB</output>
+    </label>
   );
 }
 
@@ -3267,20 +3294,12 @@ export function App() {
             </div>
             <div className="transport-audio">
               <TransportMeter analyser={meter} playing={speed > 0} />
-              <label className="master-gain">
-                <Volume2 size={13} />
-                <input
-                  aria-label="Master gain"
-                  type="range"
-                  min={GAIN_LIMITS.min}
-                  max={GAIN_LIMITS.max}
-                  step={GAIN_LIMITS.step}
-                  value={recordingGain}
-                  aria-valuetext={`${recordingGain} dB`}
-                  onChange={(event) => setRecordingGain(Number(event.target.value))}
-                />
-                <output>{recordingGain} dB</output>
-              </label>
+              <MasterGainSlider
+                className="master-gain"
+                label="Master gain"
+                gain={recordingGain}
+                onGain={setRecordingGain}
+              />
               <IconButton
                 label="Audio mixer"
                 aria-pressed={mixer}
@@ -3350,20 +3369,12 @@ export function App() {
             {/* The recording gain's timeline surface, under the transport's meter; the mixer's
                 master strip takes over when the pane is swapped. */}
             {!mixer && (
-              <label className="toolbar-master">
-                <Volume2 size={13} />
-                <input
-                  aria-label="Master output gain"
-                  type="range"
-                  min={GAIN_LIMITS.min}
-                  max={GAIN_LIMITS.max}
-                  step={GAIN_LIMITS.step}
-                  value={recordingGain}
-                  aria-valuetext={`${recordingGain} dB`}
-                  onChange={(event) => setRecordingGain(Number(event.target.value))}
-                />
-                <output>{recordingGain} dB</output>
-              </label>
+              <MasterGainSlider
+                className="toolbar-master"
+                label="Master output gain"
+                gain={recordingGain}
+                onGain={setRecordingGain}
+              />
             )}
           </div>
           {mixer ? (

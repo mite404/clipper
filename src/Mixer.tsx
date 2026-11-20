@@ -1,13 +1,31 @@
-import type { RefObject } from 'react';
+import type { ChangeEvent, RefObject } from 'react';
 import { AudioToggles, type TrackToggles } from './Timeline';
 import { useMeterLevel } from './audio-meter';
+import { MeterLeds } from './components';
 import { GAIN_LIMITS, PAN_LIMITS, gainDb, type Track, type TrackDef } from './timeline-model';
 
 type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
+// A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
+// control and no undo step can start; live edits and one committed gesture otherwise.
+function gesture<T extends HTMLInputElement>(
+  locked: boolean,
+  onValue: (value: number) => void,
+  onScrubStart?: () => void,
+  onScrubEnd?: (canceled: boolean) => void,
+) {
+  if (locked) return { disabled: true };
+  return {
+    disabled: false,
+    onPointerDown: onScrubStart,
+    onChange: (event: ChangeEvent<T>) => onValue(Number(event.target.value)),
+    onPointerUp: () => onScrubEnd?.(false),
+  };
+}
+
 // The strip's level column: the same twelve LEDs and five-second peak hold as the transport
-// meter, vertical, on the track's own post-pan tap, so a strip shows what its lane contributes
-// to what is heard (mute and solo already silence the tap's source).
+// meter, vertical, on the track's own tap, so a strip shows what its lane contributes to what is
+// heard (mute and solo already silence the tap's source).
 function StripMeter({
   analyser,
   live,
@@ -20,12 +38,7 @@ function StripMeter({
   const level = useMeterLevel(analyser, live);
   return (
     <div className="strip-meter" aria-label={`${label} level ${level.db} dB`}>
-      {Array.from({ length: 12 }, (_, i) => (
-        <i
-          key={i}
-          style={{ opacity: i < level.lit || (level.peak > 0 && i === level.peak - 1) ? 1 : 0.18 }}
-        />
-      ))}
+      <MeterLeds level={level} />
     </div>
   );
 }
@@ -35,6 +48,39 @@ function panText(pan: number): string {
   if (pan === 0) return 'C';
   const amount = Math.round(Math.abs(pan) * 100);
   return pan < 0 ? `L${amount}` : `R${amount}`;
+}
+
+/** A strip's pan slider: centre in the middle, the L/R readout beside it. */
+function PanControl({
+  label,
+  pan,
+  disabled,
+  onPan,
+  onScrubStart,
+  onScrubEnd,
+}: {
+  label: string;
+  pan: number;
+  disabled?: boolean;
+  onPan: (pan: number) => void;
+  onScrubStart: () => void;
+  onScrubEnd: (canceled: boolean) => void;
+}) {
+  return (
+    <label className="strip-pan">
+      <input
+        aria-label={label}
+        type="range"
+        min={PAN_LIMITS.min}
+        max={PAN_LIMITS.max}
+        step={PAN_LIMITS.step}
+        value={pan}
+        aria-valuetext={panText(pan)}
+        {...gesture(disabled === true, onPan, onScrubStart, onScrubEnd)}
+      />
+      <output>{panText(pan)}</output>
+    </label>
+  );
 }
 
 /** One fader column: vertical range input with its dB readout, max at the top. */
@@ -56,7 +102,6 @@ function Fader({
   onScrubStart?: () => void;
   onScrubEnd?: (canceled: boolean) => void;
 }) {
-  const locked = disabled === true;
   return (
     <label className="strip-gain">
       <input
@@ -68,10 +113,7 @@ function Fader({
         step={GAIN_LIMITS.step}
         value={db}
         aria-valuetext={text}
-        disabled={locked}
-        onPointerDown={locked || !onScrubStart ? undefined : onScrubStart}
-        onChange={locked ? undefined : (event) => onGain(Number(event.target.value))}
-        onPointerUp={locked || !onScrubEnd ? undefined : () => onScrubEnd(false)}
+        {...gesture(disabled === true, onGain, onScrubStart, onScrubEnd)}
       />
       <output>{text}</output>
     </label>
@@ -131,24 +173,14 @@ export function Mixer({
         return (
           <div className="strip" key={track.id} data-testid={`mixer-${track.id}`}>
             <span className="strip-name">{track.label}</span>
-            <label className="strip-pan">
-              <input
-                aria-label={`${track.label} pan`}
-                type="range"
-                min={PAN_LIMITS.min}
-                max={PAN_LIMITS.max}
-                step={PAN_LIMITS.step}
-                value={pan}
-                aria-valuetext={panText(pan)}
-                disabled={isLocked}
-                onPointerDown={isLocked ? undefined : onScrubStart}
-                onChange={
-                  isLocked ? undefined : (event) => onPan(track.id, Number(event.target.value))
-                }
-                onPointerUp={isLocked ? undefined : () => onScrubEnd(false)}
-              />
-              <output>{panText(pan)}</output>
-            </label>
+            <PanControl
+              label={`${track.label} pan`}
+              pan={pan}
+              disabled={isLocked}
+              onPan={(value) => onPan(track.id, value)}
+              onScrubStart={onScrubStart}
+              onScrubEnd={onScrubEnd}
+            />
             <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
             <div className="strip-body">
               <StripMeter
