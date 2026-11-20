@@ -5,7 +5,15 @@ export type VisualRole = 'background' | 'screen' | 'camera';
 /** One registry entry. Visual tracks are listed back to front, audio tracks in A order. */
 export type TrackDef =
   | { id: Track; label: string; kind: 'visual'; role: VisualRole }
-  | { id: Track; label: string; kind: 'audio'; gain: number; voice?: true };
+  | {
+      id: Track;
+      label: string;
+      kind: 'audio';
+      gain: number;
+      /** Stereo pan within PAN_LIMITS; absent means centre. */
+      pan?: number;
+      voice?: true;
+    };
 /**
  * Whether a track carries dialogue, so its transcribed clips become captions: an audio track
  * flagged `voice`, or the legacy Voiceover track, which files saved before the flag name `voice`.
@@ -103,6 +111,9 @@ export function clock(frame: number): string {
 
 /** The clip gain range and step, in dB. */
 export const GAIN_LIMITS = { min: -24, max: 12, step: 0.5 };
+
+/** The track pan range and step: full left to full right, centre at 0. */
+export const PAN_LIMITS = { min: -1, max: 1, step: 0.05 };
 
 /** The linear amplitude factor for a gain in dB; no gain is 1. */
 export const gainFactor = (db = 0): number => 10 ** (db / 20);

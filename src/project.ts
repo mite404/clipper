@@ -14,6 +14,7 @@ import {
   DEFAULT_TRACKS,
   FPS,
   GAIN_LIMITS,
+  PAN_LIMITS,
   SCALE_LIMITS,
   OUTPUT_FPS,
   MAX_CHAPTER_TITLE,
@@ -95,6 +96,10 @@ function trackDef(value: unknown, i: number): TrackDef {
       kind: 'audio',
       gain: number(item.gain, `tracks[${i}].gain`, 0, 16),
       ...(item.voice !== undefined && { voice: voiceFlag(item.voice, `tracks[${i}].voice`) }),
+      // Pan is optional; 0 is centre and drops out, so centred tracks save without it.
+      ...(item.pan === undefined || item.pan === 0
+        ? {}
+        : { pan: number(item.pan, `tracks[${i}].pan`, PAN_LIMITS.min, PAN_LIMITS.max) }),
     };
   if (item.voice !== undefined) throw new Error(`tracks[${i}].voice applies to audio tracks.`);
   if (item.kind !== 'visual') throw new Error(`tracks[${i}].kind must be visual or audio.`);

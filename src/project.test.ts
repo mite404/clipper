@@ -1256,6 +1256,49 @@ describe('the version 4 track registry', () => {
     expect(() => validateSources(opened, [{ ...asset, hasAudio: false }])).toThrow(/audio/i);
     expect(() => validateSources(opened, [{ ...asset, kind: 'audio' }])).toThrow(/video|image/i);
   });
+
+  it('round-trips a track pan, drops centre, and rejects pans outside -1..1', async () => {
+    const panned = registry.map((track) =>
+      track.id === 'audio-1' ? { ...track, pan: -0.5 } : track,
+    );
+    const opened = parseProject(JSON.stringify({ ...v4(), tracks: panned }));
+    expect(opened.edit.tracks.find((t) => t.id === 'audio-1')).toMatchObject({ pan: -0.5 });
+    // Centre is no pan: an explicit 0 parses to absent and saves without the key.
+    const centred = parseProject(
+      JSON.stringify({
+        ...v4(),
+        tracks: registry.map((track) => (track.kind === 'audio' ? { ...track, pan: 0 } : track)),
+      }),
+    );
+    expect(centred.edit.tracks.every((t) => t.kind !== 'audio' || !('pan' in t))).toBe(true);
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array([0, 1, 2, 255])], { type: 'video/mp4' }),
+    );
+    try {
+      const saved = await (
+        await serializeProject(opened.edit, [{ ...asset, url }], opened.muted, {
+          locked: opened.locked,
+          selectedTracks: opened.selectedTracks,
+        })
+      ).file.text();
+      const file = JSON.parse(saved);
+      expect(file.tracks.find((t: TrackDef) => t.id === 'audio-1')).toMatchObject({ pan: -0.5 });
+      expect(file.tracks.find((t: TrackDef) => t.id === 'music')).not.toHaveProperty('pan');
+      expect(parseProject(saved).edit).toEqual(opened.edit);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    for (const pan of [-1.05, 1.05, NaN]) {
+      expect(() =>
+        parseProject(
+          JSON.stringify({
+            ...v4(),
+            tracks: registry.map((track) => (track.kind === 'audio' ? { ...track, pan } : track)),
+          }),
+        ),
+      ).toThrow(/pan/i);
+    }
+  });
 });
 
 describe('chapters', () => {
