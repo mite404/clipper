@@ -2460,7 +2460,8 @@ p {
 /* In the ≤1250px band the transport's content needs ~625px: hide the master gain a few px before
    the tighter 620px rules take over, so the audio block's right edge keeps its hit area on screen. */
 @media (max-width: 625px) {
-  .master-gain {
+  .master-gain,
+  .toolbar-master {
     display: none;
   }
 }
