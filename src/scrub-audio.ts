@@ -2,7 +2,7 @@ import { FPS, audible, gainFactor, type Clip, type Track, type TrackDef } from '
 import type { Asset } from './media';
 
 /** One sounding source at a paused playhead: the clip, its asset, where from, at what mix gain. */
-export type Slice = { clip: string; url: string; name: string; at: number; gain: number };
+export type Slice = { clip: string; url: string; name: string; at: number; gain: number; pan: number };
 
 /** How long one scrub slice sounds, and how often a held drag may restart one. */
 export const SLICE_MS = 90;
@@ -10,8 +10,8 @@ export const RESTART_MS = 70;
 
 /**
  * The playback mix at `frame`, mirrored from Composition: only clips on audio tracks sound, each at
- * its track's gain times the clip's gain times the whole-recording gain, a muted track is silent,
- * and any solo narrows the mix to the solo tracks.
+ * its track's gain and pan times the clip's gain times the whole-recording gain, a muted track is
+ * silent, and any solo narrows the mix to the solo tracks.
  * @param master The whole-recording gain in dB; 0 leaves the mix untouched.
  */
 export function mixAt(
@@ -26,12 +26,14 @@ export function mixAt(
   const factor = gainFactor(master);
   const gains = new Map(
     tracks.flatMap((track) =>
-      track.kind === 'audio' ? [[track.id, track.gain * factor] as const] : [],
+      track.kind === 'audio'
+        ? [[track.id, { gain: track.gain * factor, pan: track.pan ?? 0 }] as const]
+        : [],
     ),
   );
   return clips.flatMap((clip) => {
-    const gain = gains.get(clip.track); // → number | undefined
-    if (gain === undefined || !audible(clip.track, muted, solo)) return [];
+    const mix = gains.get(clip.track); // → { gain, pan } | undefined
+    if (mix === undefined || !audible(clip.track, muted, solo)) return [];
     if (frame < clip.start || frame >= clip.start + clip.duration) return [];
     const asset = assets.find((a) => a.id === clip.assetId); // → Asset | undefined
     if (!asset?.hasAudio) return [];
@@ -41,7 +43,8 @@ export function mixAt(
         url: asset.url,
         name: asset.name,
         at: (clip.offset + frame - clip.start) / FPS,
-        gain: gain * gainFactor(clip.gain),
+        gain: mix.gain * gainFactor(clip.gain),
+        pan: mix.pan,
       },
     ];
   });
@@ -50,6 +53,7 @@ export function mixAt(
 type Entry = {
   element: HTMLAudioElement;
   gain: GainNode;
+  pan: StereoPannerNode;
   lastStart: number;
   restart?: ReturnType<typeof setTimeout>;
   stop?: ReturnType<typeof setTimeout>;
@@ -75,6 +79,7 @@ function start(entry: Entry, slice: Slice) {
   entry.pending = undefined;
   entry.lastStart = performance.now();
   entry.gain.gain.value = slice.gain;
+  entry.pan.pan.value = slice.pan;
   entry.element.currentTime = slice.at;
   // A rapid restart can interrupt an earlier play(); an aborted one is no error.
   void entry.element.play().catch(() => {});
@@ -93,9 +98,10 @@ function pooled(slice: Slice): Entry {
   element.dataset.asset = slice.name;
   element.style.display = 'none';
   const gain = context.createGain();
-  context.createMediaElementSource(element).connect(gain).connect(context.destination);
+  const pan = context.createStereoPanner();
+  context.createMediaElementSource(element).connect(gain).connect(pan).connect(context.destination);
   document.body.append(element);
-  const entry: Entry = { element, gain, lastStart: -Infinity };
+  const entry: Entry = { element, gain, pan, lastStart: -Infinity };
   pool.set(slice.clip, entry);
   return entry;
 }

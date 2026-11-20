@@ -141,6 +141,7 @@ async function mixAudio(
   inputs: Map<string, Input>,
   clips: Clip[],
   gains: Map<Track, number>,
+  pans: Map<Track, number>,
   frames: number,
   check: () => void,
 ): Promise<AudioBuffer> {
@@ -155,7 +156,10 @@ async function mixAudio(
     source.buffer = joined;
     const gain = mixer.createGain();
     gain.gain.value = (gains.get(clip.track) ?? 1) * gainFactor(clip.gain);
-    source.connect(gain).connect(mixer.destination);
+    // Pan composes where the track gain does, like the preview and scrub paths.
+    const pan = mixer.createStereoPanner();
+    pan.pan.value = pans.get(clip.track) ?? 0;
+    source.connect(gain).connect(pan).connect(mixer.destination);
     source.start(clip.start / FPS);
   }
   return mixer.startRendering();
@@ -458,6 +462,9 @@ export async function renderVideo({
   const gains = new Map(
     tracks.flatMap((t) => (t.kind === 'audio' ? [[t.id, t.gain * master]] : [])),
   );
+  const pans = new Map(
+    tracks.flatMap((t) => (t.kind === 'audio' && t.pan ? [[t.id, t.pan] as const] : [])),
+  );
   const audioClips = clips.filter(
     (clip) =>
       gains.has(clip.track) &&
@@ -525,7 +532,7 @@ export async function renderVideo({
   try {
     const cursorImages = await decodeCursorImages(assets);
     await openInputs(inputs, images, clips, assets, check, signal);
-    const mixed = audio && (await mixAudio(inputs, audioClips, gains, frames, check));
+    const mixed = audio && (await mixAudio(inputs, audioClips, gains, pans, frames, check));
     check();
     const visuals = [];
     for (const clip of clips.filter((clip) => isVisual(tracks, clip))) {

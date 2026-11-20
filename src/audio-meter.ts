@@ -77,7 +77,7 @@ export function sampleMeter(
  */
 export function tapMeter(
   audioContext: AudioContext | null | undefined,
-  gainNode: GainNode | null | undefined,
+  gainNode: AudioNode | null | undefined,
   onMeter: ((analyser: AnalyserNode | null) => void) | undefined,
 ): (() => void) | undefined {
   if (!onMeter || !audioContext || !gainNode) return undefined;

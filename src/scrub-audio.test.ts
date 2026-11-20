@@ -42,7 +42,7 @@ describe('mixAt', () => {
   it('sounds an audio-track clip under the frame at its source time and mix gain', () => {
     const clips = [clip('voice', { start: 60, offset: 30 })];
     expect(mixAt(90, clips, TRACKS, [], ASSETS)).toEqual([
-      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 2, gain: 1 },
+      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 2, gain: 1, pan: 0 },
     ]);
   });
 
@@ -50,6 +50,14 @@ describe('mixAt', () => {
     const clips = [clip('music', { track: 'music', gain: 12 })];
     const [slice] = mixAt(0, clips, TRACKS, [], ASSETS);
     expect(slice.gain).toBeCloseTo(0.22 * 10 ** (12 / 20), 6);
+  });
+
+  it('carries the track pan, centre without the field', () => {
+    const tracks = TRACKS.map((track) =>
+      track.id === 'music' && track.kind === 'audio' ? { ...track, pan: 0.75 } : track,
+    );
+    const [slice] = mixAt(0, [clip('music', { track: 'music' })], tracks, [], ASSETS);
+    expect(slice.pan).toBe(0.75);
   });
 
   it('treats a missing clip gain as 0 dB', () => {
@@ -83,7 +91,7 @@ describe('mixAt', () => {
   it('narrows the mix to solo tracks, mute still winning on a solo track', () => {
     const clips = [clip('voice'), clip('music', { track: 'music' })];
     expect(mixAt(0, clips, TRACKS, [], ASSETS, 0, ['voice'])).toEqual([
-      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 0, gain: 1 },
+      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 0, gain: 1, pan: 0 },
     ]);
     // Soloing one silences the other; mute wins on the solo track itself.
     expect(mixAt(0, clips, TRACKS, ['voice'], ASSETS, 0, ['voice'])).toEqual([]);
@@ -94,8 +102,8 @@ describe('mixAt', () => {
   it('lists every overlapping audio clip, two clips of one asset included', () => {
     const clips = [clip('voice'), clip('again', { assetId: 'voice', track: 'music', offset: 15 })];
     expect(mixAt(5, clips, TRACKS, [], ASSETS)).toEqual([
-      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 5 / FPS, gain: 1 },
-      { clip: 'again', url: 'blob:voice', name: 'voice', at: 20 / FPS, gain: 0.22 },
+      { clip: 'voice', url: 'blob:voice', name: 'voice', at: 5 / FPS, gain: 1, pan: 0 },
+      { clip: 'again', url: 'blob:voice', name: 'voice', at: 20 / FPS, gain: 0.22, pan: 0 },
     ]);
   });
 
