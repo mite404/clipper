@@ -41,6 +41,7 @@ function panText(pan: number): string {
 function Fader({
   label,
   db,
+  text,
   disabled,
   onGain,
   onScrubStart,
@@ -48,6 +49,8 @@ function Fader({
 }: {
   label: string;
   db: number;
+  /** The dB readout: registry factors land off the grid, so callers pick the precision. */
+  text: string;
   disabled?: boolean;
   onGain: (db: number) => void;
   onScrubStart?: () => void;
@@ -64,13 +67,13 @@ function Fader({
         max={GAIN_LIMITS.max}
         step={GAIN_LIMITS.step}
         value={db}
-        aria-valuetext={`${db} dB`}
+        aria-valuetext={text}
         disabled={locked}
         onPointerDown={locked || !onScrubStart ? undefined : onScrubStart}
         onChange={locked ? undefined : (event) => onGain(Number(event.target.value))}
         onPointerUp={locked || !onScrubEnd ? undefined : () => onScrubEnd(false)}
       />
-      <output>{db} dB</output>
+      <output>{text}</output>
     </label>
   );
 }
@@ -156,6 +159,7 @@ export function Mixer({
               <Fader
                 label={`${track.label} gain`}
                 db={db}
+                text={`${db.toFixed(1)} dB`}
                 disabled={isLocked}
                 onGain={(value) => onGain(track.id, value)}
                 onScrubStart={onScrubStart}
@@ -169,7 +173,12 @@ export function Mixer({
         <span className="strip-name">Master</span>
         <div className="strip-body">
           <StripMeter label="Master" live={playing} analyser={() => masterMeter.current} />
-          <Fader label="Master fader" db={masterGain} onGain={onMasterGain} />
+          <Fader
+            label="Master fader"
+            db={masterGain}
+            text={`${masterGain} dB`}
+            onGain={onMasterGain}
+          />
         </div>
       </div>
     </div>

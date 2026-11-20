@@ -1,0 +1,270 @@
+import { test, expect, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+type Spy = {
+  nodes: { node: GainNode }[];
+  pans: StereoPannerNode[];
+};
+
+// Records every GainNode and StereoPannerNode the page makes, so a test can read what the
+// preview's and the scrub pool's audio paths really hold, pan included.
+async function spyOnAudio(page: Page) {
+  await page.addInitScript(() => {
+    const spy: Spy = { nodes: [], pans: [] };
+    Object.assign(window, { audioSpy: spy });
+    const Gain = window.GainNode;
+    window.GainNode = class extends Gain {
+      constructor(context: BaseAudioContext, options?: GainOptions) {
+        super(context, options);
+        spy.nodes.push({ node: this });
+      }
+    };
+    const Panner = window.StereoPannerNode;
+    window.StereoPannerNode = class extends Panner {
+      constructor(context: BaseAudioContext, options?: StereoPannerOptions) {
+        super(context, options);
+        spy.pans.push(this);
+      }
+    };
+    // The scrub slice pool and the track buses build their nodes with factories, not constructors.
+    // oxlint-disable-next-line typescript/unbound-method -- the spy holds the original to wrap it, calling it with the receiver
+    const createGain = AudioContext.prototype.createGain;
+    AudioContext.prototype.createGain = function () {
+      const node = createGain.call(this);
+      spy.nodes.push({ node });
+      return node;
+    };
+    // oxlint-disable-next-line typescript/unbound-method -- the spy holds the original to wrap it, calling it with the receiver
+    const createStereoPanner = AudioContext.prototype.createStereoPanner;
+    AudioContext.prototype.createStereoPanner = function () {
+      const node = createStereoPanner.call(this);
+      spy.pans.push(node);
+      return node;
+    };
+  });
+}
+
+const pans = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { audioSpy: Spy }).audioSpy.pans.map((node) => node.pan.value),
+  );
+const carrying = (values: number[], wanted: number) =>
+  values.filter((value) => Math.abs(value - wanted) < 1e-3).length;
+
+async function openEditor(page: Page) {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+}
+
+async function savedProject(page: Page) {
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  return JSON.parse(readFileSync((await (await saved).path())!, 'utf8'));
+}
+
+const mixerToggle = (page: Page) => page.getByRole('button', { name: 'Audio mixer', exact: true });
+const lit = (page: Page, strip: string) =>
+  page
+    .getByTestId(strip)
+    .locator('.strip-meter i')
+    .evaluateAll((leds) => leds.filter((led) => getComputedStyle(led).opacity === '1').length);
+
+test('strips run in timeline order with names, the master pinned at the far right', async ({
+  page,
+}) => {
+  await openEditor(page);
+  // The timeline's own lane order, to compare against: voice above music.
+  const voiceLane = (await page.getByTestId('track-voice').boundingBox())!;
+  const musicLane = (await page.getByTestId('track-music').boundingBox())!;
+  expect(voiceLane.y).toBeLessThan(musicLane.y);
+
+  await mixerToggle(page).click();
+  const strips = await Promise.all(
+    ['mixer-voice', 'mixer-music', 'mixer-master'].map(
+      async (id) => (await page.getByTestId(id).boundingBox())!,
+    ),
+  );
+  // Left to right exactly as top to bottom, the master strip after the last track strip.
+  expect(strips[0].x).toBeLessThan(strips[1].x);
+  expect(strips[1].x).toBeLessThan(strips[2].x);
+  await expect(page.getByTestId('mixer-voice').locator('.strip-name')).toHaveText('Voiceover');
+  await expect(page.getByTestId('mixer-music').locator('.strip-name')).toHaveText('Music');
+  await expect(page.getByTestId('mixer-master').locator('.strip-name')).toHaveText('Master');
+  // A track strip carries pan, the lane toggles, meter and fader...
+  await expect(page.getByRole('slider', { name: 'Voiceover pan' })).toBeVisible();
+  await expect(page.getByTestId('mixer-voice').getByRole('button', { name: 'Mute Voiceover' }))
+    .toBeVisible();
+  // ...the master strip carries only its fader and meter: no pan, no solo/mute.
+  await expect(page.getByTestId('mixer-master').getByRole('button')).toHaveCount(0);
+  await expect(page.getByTestId('mixer-master').getByRole('slider')).toHaveCount(1);
+  await expect(page.getByRole('slider', { name: 'Master fader' })).toBeVisible();
+});
+
+test('pan drives preview and scrub, and export pans by the same law', async ({ page }, info) => {
+  test.setTimeout(240000);
+  await spyOnAudio(page);
+  await openEditor(page);
+  await mixerToggle(page).click();
+  const panSlider = page.getByRole('slider', { name: 'Music pan' });
+  await expect(panSlider).toHaveAttribute('aria-valuetext', 'C');
+  await panSlider.focus();
+  await panSlider.press('End');
+  await expect(panSlider).toHaveAttribute('aria-valuetext', 'R100');
+
+  // Preview parity: the music track's bus panner sits hard right, the voice's at centre.
+  await expect.poll(async () => carrying(await pans(page), 1)).toBeGreaterThan(0);
+
+  // Scrub parity: a ruler scrub pools one more node sounding at the same pan.
+  await mixerToggle(page).click();
+  const before = await pans(page);
+  const box = (await page.locator('input[aria-label="Timeline playhead"]').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.25, box.y + box.height / 2);
+  await expect
+    .poll(async () => carrying(await pans(page), 1))
+    .toBe(carrying(before, 1) + 1);
+
+  // Export parity: music hard right, voice centre, both at their track gains.
+  await page.getByRole('button', { name: 'Export video', exact: true }).click();
+  await page.getByRole('button', { name: 'Render video', exact: true }).click();
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Video exported', {
+    timeout: 180000,
+  });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Save video', exact: true }).click();
+  const download = await downloaded;
+  const file = info.outputPath(download.suggestedFilename());
+  await download.saveAs(file);
+  const pcm = (args: string[]) =>
+    execFileSync('ffmpeg', ['-v', 'error', ...args, '-f', 'f32le', '-ac', '2', '-ar', '48000', '-'], {
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  const audio = pcm(['-i', file]);
+  let energy = 0;
+  for (let i = 0; i + 4 <= audio.length; i += 4) energy += audio.readFloatLE(i) ** 2;
+  expect(Math.sqrt(energy / (audio.length / 4))).toBeGreaterThan(0.001);
+  // The reference is the 12 s demo mix as the law describes it: the mono voice duplicated at full
+  // gain (a centred panner is no panner), the mono music at 0.22 in the right channel only
+  // (pan 1: cos(π/2) = 0 left, sin(π/2) = 1 right).
+  const reference = pcm([
+    '-i',
+    'public/media/voice.wav',
+    '-i',
+    'public/media/music.wav',
+    '-filter_complex',
+    '[0:a]atrim=start=0:end=12,asetpts=PTS-STARTPTS,volume=1,pan=stereo|c0=c0|c1=c0[v];' +
+      '[1:a]atrim=start=0:end=12,asetpts=PTS-STARTPTS,volume=0.22,pan=stereo|c0=0*c0|c1=c0[m];' +
+      '[v][m]amix=inputs=2:normalize=0:duration=longest',
+  ]);
+  let squaredError = 0,
+    referenceEnergy = 0;
+  for (let i = 0; i + 4 <= Math.min(audio.length, reference.length); i += 4) {
+    const expected = reference.readFloatLE(i);
+    squaredError += (audio.readFloatLE(i) - expected) ** 2;
+    referenceEnergy += expected ** 2;
+  }
+  console.log(`pan export audio error ${Math.sqrt(squaredError / referenceEnergy)}`);
+  expect(Math.sqrt(squaredError / referenceEnergy)).toBeLessThan(0.12);
+});
+
+test('one master value across the transport, the toolbar and the strip, outside undo', async ({
+  page,
+}) => {
+  await openEditor(page);
+  // An undoable step the master surfaces must not join: a zoom at the playhead.
+  await page.getByRole('button', { name: 'Add zoom at playhead' }).click();
+  const transportSlider = page.getByRole('slider', { name: 'Master gain' });
+  const toolbarSlider = page.getByRole('slider', { name: 'Master output gain' });
+  await expect(toolbarSlider).toHaveAttribute('aria-valuetext', '0 dB');
+  await transportSlider.focus();
+  for (let i = 0; i < 4; i++) await transportSlider.press('ArrowUp');
+  await expect(transportSlider).toHaveAttribute('aria-valuetext', '2 dB');
+  await expect(toolbarSlider).toHaveAttribute('aria-valuetext', '2 dB');
+
+  // In the mixer view the toolbar surface hands over to the master strip's fader.
+  await mixerToggle(page).click();
+  await expect(toolbarSlider).toHaveCount(0);
+  const stripFader = page.getByRole('slider', { name: 'Master fader' });
+  await expect(stripFader).toHaveAttribute('aria-valuetext', '2 dB');
+  await stripFader.focus();
+  await stripFader.press('ArrowDown');
+  await expect(stripFader).toHaveAttribute('aria-valuetext', '1.5 dB');
+  await expect(transportSlider).toHaveAttribute('aria-valuetext', '1.5 dB');
+
+  // Undo takes the zoom, not the fader's gain.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(stripFader).toHaveAttribute('aria-valuetext', '1.5 dB');
+  // Back in the timeline view the toolbar surface returns, in sync.
+  await mixerToggle(page).click();
+  await expect(toolbarSlider).toHaveAttribute('aria-valuetext', '1.5 dB');
+});
+
+test('strip meters light with playback and respect the lane toggles', async ({ page }) => {
+  await openEditor(page);
+  await mixerToggle(page).click();
+  expect(await lit(page, 'mixer-voice')).toBe(0);
+  expect(await lit(page, 'mixer-master')).toBe(0);
+
+  await page.getByRole('button', { name: 'Play composition', exact: true }).click();
+  await expect(page.getByTestId('transport-state')).toHaveText('Playing · 1×');
+  await expect.poll(async () => lit(page, 'mixer-voice')).toBeGreaterThan(0);
+  await expect.poll(async () => lit(page, 'mixer-music')).toBeGreaterThan(0);
+  await expect.poll(async () => lit(page, 'mixer-master')).toBeGreaterThan(0);
+
+  // The meter shows what is heard: muting the lane silences its tap, the mix plays on.
+  await page.getByTestId('mixer-voice').getByRole('button', { name: 'Mute Voiceover' }).click();
+  await expect.poll(async () => lit(page, 'mixer-voice'), { timeout: 9000 }).toBe(0);
+  expect(await lit(page, 'mixer-music')).toBeGreaterThan(0);
+  await page.getByTestId('mixer-voice').getByRole('button', { name: 'Unmute Voiceover' }).click();
+  await expect.poll(async () => lit(page, 'mixer-voice')).toBeGreaterThan(0);
+
+  // Pausing reads silence once the five-second hold lapses, like the transport meter.
+  await page.getByRole('button', { name: 'Pause playback', exact: true }).click();
+  await expect(page.getByTestId('transport-state')).toHaveText('Paused');
+  await expect.poll(async () => lit(page, 'mixer-voice'), { timeout: 9000 }).toBe(0);
+  await expect.poll(async () => lit(page, 'mixer-master'), { timeout: 9000 }).toBe(0);
+});
+
+test('pan saves with the project and reopens; untouched projects carry no pan', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await spyOnAudio(page);
+  await openEditor(page);
+  // A project pan never touched saves as version 2 without a registry at all, byte-identical to
+  // before pan existed.
+  let file = await savedProject(page);
+  expect(file.version).toBe(2);
+  expect(file.tracks).toBeUndefined();
+
+  await mixerToggle(page).click();
+  const panSlider = page.getByRole('slider', { name: 'Music pan' });
+  await panSlider.focus();
+  await panSlider.press('End');
+  await expect(panSlider).toHaveAttribute('aria-valuetext', 'R100');
+  file = await savedProject(page);
+  expect(file.version).toBe(4);
+  const registry = file.tracks as { id: string; pan?: number }[];
+  expect(registry.find((track) => track.id === 'music')!.pan).toBe(1);
+  // Centre stays omitted, so the lane never panned saves exactly as it did before.
+  expect(registry.find((track) => track.id === 'voice')).not.toHaveProperty('pan');
+
+  await page.reload();
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'pan.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await mixerToggle(page).click();
+  await expect(page.getByRole('slider', { name: 'Music pan' })).toHaveAttribute(
+    'aria-valuetext',
+    'R100',
+  );
+  await expect(page.getByRole('slider', { name: 'Voiceover pan' })).toHaveAttribute(
+    'aria-valuetext',
+    'C',
+  );
+  // The reopened pan drives the preview path again.
+  await expect.poll(async () => carrying(await pans(page), 1)).toBeGreaterThan(0);
+});

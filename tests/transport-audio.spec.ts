@@ -92,17 +92,17 @@ test('the transport toggles the timeline into an audio mixer in place', async ({
   await expect(page.getByTestId('mixer-music')).toBeVisible();
   await expect(page.getByTestId('timeline-scroll')).toHaveCount(0);
 
-  // A fader drag edits live and commits one undo step on release.
+  // A fader drag edits live and commits one undo step on release. The fader is vertical: min at
+  // the bottom, max at the top.
   const fader = page.getByRole('slider', { name: 'Music gain' });
   await expect(fader).toHaveAttribute('aria-valuetext', '-13.2 dB');
   const box = (await fader.boundingBox())!;
-  const thumb = box.x + ((-13.2 + 24) / 36) * box.width;
-  await page.mouse.move(thumb, box.y + box.height / 2);
+  const thumb = box.y + box.height * (1 - (-13.2 + 24) / 36);
+  await page.mouse.move(box.x + box.width / 2, thumb);
   await page.mouse.down();
-  await page.mouse.move(thumb + box.width * 0.2, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2, thumb - box.height * 0.2, { steps: 5 });
   await page.mouse.up();
-  const readout = await page.getByTestId('mixer-music').locator('output').textContent();
-  const db = Number(readout!.replace(' dB', ''));
+  const db = Number((await fader.getAttribute('aria-valuetext'))!.replace(' dB', ''));
   expect(db).toBeGreaterThan(-13.2);
   const marker = 10 ** (db / 20);
   await expect.poll(async () => has(await gains(page), marker)).toBe(true);
@@ -130,7 +130,9 @@ test('the transport toggles the timeline into an audio mixer in place', async ({
   await expect(page.getByTestId('mixer')).toHaveCount(0);
 });
 
-test('a locked lane refuses the mixer fader by keyboard and by drag', async ({ page }) => {
+test('a locked lane refuses the mixer fader and pan by keyboard and by drag', async ({
+  page,
+}) => {
   await spyOnAudio(page);
   await openEditor(page);
   await page.getByRole('button', { name: 'Lock Music', exact: true }).click();
@@ -138,18 +140,20 @@ test('a locked lane refuses the mixer fader by keyboard and by drag', async ({ p
   const fader = page.getByRole('slider', { name: 'Music gain' });
   await expect(fader).toBeDisabled();
   await expect(fader).toHaveAttribute('aria-valuetext', '-13.2 dB');
+  // Pan is refused at the control the same way.
+  await expect(page.getByRole('slider', { name: 'Music pan' })).toBeDisabled();
 
   // Keyboard: focus() no-ops on a disabled control, so the key lands nowhere.
   await fader.focus();
   await page.keyboard.press('ArrowUp');
   await expect(fader).toHaveAttribute('aria-valuetext', '-13.2 dB');
 
-  // Drag: the same gesture that moves an unlocked fader.
+  // Drag: the same gesture that moves an unlocked fader, vertical.
   const box = (await fader.boundingBox())!;
-  const thumb = box.x + ((-13.2 + 24) / 36) * box.width;
-  await page.mouse.move(thumb, box.y + box.height / 2);
+  const thumb = box.y + box.height * (1 - (-13.2 + 24) / 36);
+  await page.mouse.move(box.x + box.width / 2, thumb);
   await page.mouse.down();
-  await page.mouse.move(thumb + box.width * 0.2, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2, thumb - box.height * 0.2, { steps: 5 });
   await page.mouse.up();
   await expect(fader).toHaveAttribute('aria-valuetext', '-13.2 dB');
 
