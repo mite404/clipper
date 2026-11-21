@@ -181,7 +181,9 @@ export function Mixer({
               onScrubStart={onScrubStart}
               onScrubEnd={onScrubEnd}
             />
-            <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
+            <div className="strip-toggles">
+              <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
+            </div>
             <div className="strip-body">
               <StripMeter
                 label={track.label}

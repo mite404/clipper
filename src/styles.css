@@ -1140,6 +1140,7 @@ p {
   align-items: center;
   gap: 10px;
   min-width: 96px;
+  min-height: min-content;
   padding: 10px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1171,9 +1172,12 @@ p {
   color: var(--muted-foreground);
   min-width: 24px;
 }
+.strip-toggles {
+  display: flex;
+  gap: 6px;
+}
 .strip-body {
   flex: 1;
-  min-height: 0;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -1199,6 +1203,7 @@ p {
 .strip-gain input {
   flex: 1;
   min-height: 120px;
+  margin: 0;
   writing-mode: vertical-lr;
   direction: rtl;
   accent-color: #c0d9ac;
