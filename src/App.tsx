@@ -1688,7 +1688,7 @@ export function App() {
   const meterTap = useCallback((analyser: AnalyserNode | null) => {
     meter.current = analyser;
   }, []);
-  // The mixer strips' per-track taps, post-pan, set by the Composition's TrackBus meters.
+  // The mixer strips' per-track taps, pre-pan, set by the Composition's TrackBus meters.
   const trackMeters = useRef(new Map<Track, AnalyserNode>());
   const trackMeterTap = useCallback((track: Track, analyser: AnalyserNode | null) => {
     if (analyser) trackMeters.current.set(track, analyser);

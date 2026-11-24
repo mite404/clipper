@@ -125,7 +125,7 @@ function Fader({
  * channel strips, left to right in the tracks' top-to-bottom order, with the sequence's master
  * strip pinned at the far right. A track strip carries the layer's name, a pan control, the
  * lane's mute and solo toggles (saving with the project, outside undo, like the lane headers),
- * a level column on the track's post-pan tap, and a gain fader on the 0.5 dB grid the clip gain
+ * a level column on the track's pre-pan tap, and a gain fader on the 0.5 dB grid the clip gain
  * uses. Fader and pan drags edit live and commit one undo step on release, through the scrub
  * gesture callbacks. A locked lane's fader and pan are disabled, like the clip gain's drag: the
  * drag rides the scrub gesture, which bypasses the lock change() enforces, so the guard belongs
