@@ -1165,7 +1165,11 @@ p {
     0 0 0 14px var(--card),
     23px 0 0 14px var(--card);
 }
+/* The name never widens its strip: it takes the strip's width from the controls and ellipsizes. */
 .strip-name {
+  contain: inline-size;
+  align-self: stretch;
+  text-align: center;
   font-family: 'IBM Plex Mono', monospace;
   font-size: 10px;
   color: var(--foreground);
