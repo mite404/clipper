@@ -1131,8 +1131,15 @@ p {
   min-height: 0;
   overflow-x: auto;
   padding: 18px 23px;
+}
+/* The scroller's content: at least the pane, and as tall as the tallest strip once a horizontal
+   scrollbar takes height from it, so every strip, the master included, stretches to one height. */
+.mixer-strips {
   display: flex;
   gap: 14px;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
 }
 .strip {
   display: flex;
@@ -1145,8 +1152,18 @@ p {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+/* Sticky at the mixer's right padding (a sticky inset counts from inside the scroller's padding),
+   so it stays reachable however many track strips scroll behind it; the card-coloured spread
+   hides them in the gap beside it and in that padding. */
 .strip.master {
   margin-left: auto;
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--card);
+  box-shadow:
+    0 0 0 14px var(--card),
+    23px 0 0 14px var(--card);
 }
 .strip-name {
   font-family: 'IBM Plex Mono', monospace;

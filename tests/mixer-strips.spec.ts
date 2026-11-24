@@ -271,3 +271,65 @@ test('pan saves with the project and reopens; untouched projects carry no pan', 
   // The reopened pan drives the preview path again.
   await expect.poll(async () => carrying(await pans(page), 1)).toBeGreaterThan(0);
 });
+
+test('the master strip stays pinned at the right edge while many track strips scroll', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openEditor(page);
+  // A pan writes the version 4 registry, which then carries sixteen more audio lanes: 18 in all.
+  await mixerToggle(page).click();
+  const panSlider = page.getByRole('slider', { name: 'Music pan' });
+  await panSlider.focus();
+  await panSlider.press('End');
+  const file = await savedProject(page);
+  for (let i = 0; i < 16; i++)
+    file.tracks.push({ id: `x${i}`, label: `Extra ${i}`, kind: 'audio', gain: 1 });
+  await page.reload();
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'many-tracks.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await mixerToggle(page).click();
+  // The reopen toast sits over the bottom-right strips until it times out; hit test after it.
+  const toasts = page.getByRole('region', { name: 'Notifications' }).locator('.toast');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toHaveCount(0, { timeout: 15000 });
+  const mixer = page.getByTestId('mixer');
+  await expect(mixer.locator('.strip')).toHaveCount(19);
+  const { scrollWidth, clientWidth } = await mixer.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  // The strip under a control's centre, so an overlap fails even when the control is in the box.
+  const stripAt = async (slider: string) => {
+    const box = (await page.getByRole('slider', { name: slider, exact: true }).boundingBox())!;
+    return page.evaluate(
+      ([x, y]) =>
+        document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'),
+      [box.x + box.width / 2, box.y + box.height / 2],
+    );
+  };
+  for (const at of [0, (scrollWidth - clientWidth) / 2, scrollWidth]) {
+    await mixer.evaluate((el, left) => (el.scrollLeft = left), at);
+    const area = (await mixer.boundingBox())!;
+    const master = (await page.getByTestId('mixer-master').boundingBox())!;
+    expect(master.x).toBeGreaterThanOrEqual(area.x);
+    expect(master.x + master.width).toBeLessThanOrEqual(area.x + area.width + 0.5);
+    expect(await stripAt('Master fader')).toBe('mixer-master');
+    expect(master.height).toBeCloseTo(
+      (await page.getByTestId('mixer-x15').boundingBox())!.height,
+      0,
+    );
+  }
+  // Scrolled to the end, the last track strip sits clear of the pinned master.
+  const last = (await page.getByTestId('mixer-x15').boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(
+    (await page.getByTestId('mixer-master').boundingBox())!.x,
+  );
+  expect(await stripAt('Extra 15 gain')).toBe('mixer-x15');
+});

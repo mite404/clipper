@@ -166,53 +166,55 @@ export function Mixer({
   const audio = tracks.filter((track): track is AudioTrack => track.kind === 'audio');
   return (
     <div className="mixer" role="region" aria-label="Audio mixer" data-testid="mixer">
-      {audio.map((track) => {
-        const db = gainDb(track.gain); // → dB on the fader grid
-        const pan = track.pan ?? 0; // → stereo position, centre when unset
-        const isLocked = locked.includes(track.id);
-        return (
-          <div className="strip" key={track.id} data-testid={`mixer-${track.id}`}>
-            <span className="strip-name">{track.label}</span>
-            <PanControl
-              label={`${track.label} pan`}
-              pan={pan}
-              disabled={isLocked}
-              onPan={(value) => onPan(track.id, value)}
-              onScrubStart={onScrubStart}
-              onScrubEnd={onScrubEnd}
-            />
-            <div className="strip-toggles">
-              <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
-            </div>
-            <div className="strip-body">
-              <StripMeter
-                label={track.label}
-                live={playing}
-                analyser={() => meters.current.get(track.id)}
-              />
-              <Fader
-                label={`${track.label} gain`}
-                db={db}
-                text={`${db.toFixed(1)} dB`}
+      <div className="mixer-strips">
+        {audio.map((track) => {
+          const db = gainDb(track.gain); // → dB on the fader grid
+          const pan = track.pan ?? 0; // → stereo position, centre when unset
+          const isLocked = locked.includes(track.id);
+          return (
+            <div className="strip" key={track.id} data-testid={`mixer-${track.id}`}>
+              <span className="strip-name">{track.label}</span>
+              <PanControl
+                label={`${track.label} pan`}
+                pan={pan}
                 disabled={isLocked}
-                onGain={(value) => onGain(track.id, value)}
+                onPan={(value) => onPan(track.id, value)}
                 onScrubStart={onScrubStart}
                 onScrubEnd={onScrubEnd}
               />
+              <div className="strip-toggles">
+                <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
+              </div>
+              <div className="strip-body">
+                <StripMeter
+                  label={track.label}
+                  live={playing}
+                  analyser={() => meters.current.get(track.id)}
+                />
+                <Fader
+                  label={`${track.label} gain`}
+                  db={db}
+                  text={`${db.toFixed(1)} dB`}
+                  disabled={isLocked}
+                  onGain={(value) => onGain(track.id, value)}
+                  onScrubStart={onScrubStart}
+                  onScrubEnd={onScrubEnd}
+                />
+              </div>
             </div>
+          );
+        })}
+        <div className="strip master" data-testid="mixer-master">
+          <span className="strip-name">Master</span>
+          <div className="strip-body">
+            <StripMeter label="Master" live={playing} analyser={() => masterMeter.current} />
+            <Fader
+              label="Master fader"
+              db={masterGain}
+              text={`${masterGain} dB`}
+              onGain={onMasterGain}
+            />
           </div>
-        );
-      })}
-      <div className="strip master" data-testid="mixer-master">
-        <span className="strip-name">Master</span>
-        <div className="strip-body">
-          <StripMeter label="Master" live={playing} analyser={() => masterMeter.current} />
-          <Fader
-            label="Master fader"
-            db={masterGain}
-            text={`${masterGain} dB`}
-            onGain={onMasterGain}
-          />
         </div>
       </div>
     </div>
