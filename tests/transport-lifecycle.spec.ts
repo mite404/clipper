@@ -198,3 +198,39 @@ test('shortcut guards, JKL shuttle and repeated arrow stepping stay intact', asy
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
 });
+
+test('play ticks repaint the playhead and timecode without re-rendering the App shell', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
+  const timecode = page.getByTestId('timecode');
+  await playhead.fill('0');
+  await page.locator('.app-header').click({ position: { x: 4, y: 4 } });
+  const before = await timecode.textContent();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('transport-state')).toHaveText('Playing · 1×');
+  // React swaps a host element's props object only when its parent rendered it anew, and Save is
+  // drawn straight from App, so each swap is one App render.
+  const appRenders = await page
+    .getByRole('button', { name: 'Save project', exact: true })
+    .evaluate(async (save) => {
+      const key = Object.keys(save).find((name) => name.startsWith('__reactProps$')) ?? '';
+      let last = Reflect.get(save, key);
+      let renders = 0;
+      const end = performance.now() + 2500;
+      while (performance.now() < end) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const now = Reflect.get(save, key);
+        if (now !== last) renders++;
+        last = now;
+      }
+      return renders;
+    });
+  await page.keyboard.press('k');
+  await expect(page.getByTestId('transport-state')).toHaveText('Paused');
+  expect(await timecode.textContent()).not.toBe(before);
+  expect(Number(await playhead.inputValue())).toBeGreaterThan(30);
+  expect(appRenders).toBeLessThanOrEqual(2);
+});

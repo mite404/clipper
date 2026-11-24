@@ -181,6 +181,7 @@ import { useMediaDrawer } from './useMediaDrawer';
 import { PanelResizeHandle, usePanelLayout } from './PanelResizeHandle';
 import { AgentPanel } from './AgentPanel';
 import { cancelForOpen, timelineLines, useSession } from './agent';
+import { Timecode, createFrameStore, useFrame, withFrame } from './frame-store';
 import { mixAt, playSlices, stopSlices } from './scrub-audio';
 import './styles.css';
 
@@ -1680,6 +1681,9 @@ function MasterGainSlider({
   );
 }
 
+// The timeline reads the playhead frame from the store, so a play tick repaints it alone.
+const PlayheadTimeline = withFrame(Timeline);
+
 /** Local-first video editing workspace. The Remotion player is the single forward playback clock. */
 export function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -1696,7 +1700,9 @@ export function App() {
   // The edit the last Save wrote, compared by identity: undoing back to it is saved again.
   const [savedEdit, setSavedEdit] = useState<Edit>(INITIAL_EDIT);
   const [selected, setSelected] = useState('s1');
-  const [frame, setFrame] = useState(0);
+  // The playhead frame lives outside App state, so a play tick repaints only what reads it.
+  const [frames] = useState(createFrameStore);
+  const setFrame = frames.set;
   const [speed, setSpeed] = useState(0);
   const [muted, setMuted] = useState<Track[]>([]);
   const [solo, setSolo] = useState<Track[]>([]);
@@ -1835,8 +1841,11 @@ export function App() {
     clips: edit.clips.map((c) => (c.id === selected ? setGain(c, db) : c)),
   });
   // A press on the screen video marks the selected zoom, else the one under the playhead.
-  const markZoom =
-    selectedZoom ?? edit.zooms.find((z) => frame >= z.start && frame < z.start + z.duration);
+  const underPlayhead = useFrame(
+    frames,
+    (frame) => edit.zooms.find((z) => frame >= z.start && frame < z.start + z.duration)?.id,
+  );
+  const markZoom = selectedZoom ?? edit.zooms.find((z) => z.id === underPlayhead);
   const stageGeometry = stageSize(edit.layout);
   const screenMask = maskRect('screen', edit.layout); // → stage rect the mouse target covers
   const selectedClip = edit.clips.find((c) => c.id === selected);
@@ -2314,7 +2323,7 @@ export function App() {
           ),
         );
     },
-    [duration, muted, solo, recordingGain],
+    [duration, muted, solo, recordingGain, setFrame],
   );
   // Cut every unlocked clip `target` accepts at the playhead as one undo step; none is no step.
   const cutAt = useCallback(
@@ -2585,7 +2594,7 @@ export function App() {
       ref.removeEventListener('ended', ended);
       ref.removeEventListener('pause', paused);
     };
-  }, [hasAssets]);
+  }, [hasAssets, setFrame]);
   // Flush the last rewind seek before a paused or changed-speed readout can paint.
   useLayoutEffect(() => {
     rewinding.current = speed < 0;
@@ -2637,7 +2646,7 @@ export function App() {
       rewinding.current = false;
       setFrame(frameRef.current);
     };
-  }, [speed, duration]);
+  }, [speed, duration, setFrame]);
 
   const addZoom = useCallback(() => {
     const start = frameRef.current;
@@ -3764,7 +3773,7 @@ export function App() {
               >
                 <Rows2 size={16} />
               </IconButton>
-              <span data-testid="timecode">{timecode(frame)}</span>
+              <Timecode frames={frames} />
               <span>/ {timecode(duration)}</span>
             </div>
             <div className="transport-buttons">
@@ -3778,7 +3787,7 @@ export function App() {
                 className="play-button"
                 aria-label={speed ? 'Pause playback' : 'Play composition'}
                 onClick={() => {
-                  if (frame >= duration - 1) seek(0, false);
+                  if (frames.get() >= duration - 1) seek(0, false);
                   setSpeed(speed ? 0 : 1);
                 }}
               >
@@ -3924,7 +3933,7 @@ export function App() {
           ) : (
             <ClipEditContext value={agentEdit}>
               <ClipHideMenu onToggle={toggleHidden}>
-                <Timeline
+                <PlayheadTimeline
                   headers={{
                     registry: edit.tracks,
                     tracks: trackToggles,
@@ -3945,7 +3954,7 @@ export function App() {
                   clips={edit.clips}
                   assets={assets}
                   zooms={edit.zooms}
-                  frame={frame}
+                  frames={frames}
                   duration={duration}
                   selected={selected}
                   onSelect={(id) => {
