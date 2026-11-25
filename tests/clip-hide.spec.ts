@@ -485,7 +485,7 @@ test('a stopped assistant act never refuses a direct bridge batch that runs befo
   // then the person presses Stop before either runs.
   await page.evaluate((target) => {
     type Bridge = { act: (input: unknown) => Promise<unknown> };
-    const w = window as unknown as { clipperAgent: Bridge; direct?: unknown };
+    const w = window as unknown as { clipperAgent: Bridge; direct?: unknown; assistant?: unknown };
     const bridge = w.clipperAgent;
     const act = bridge.act;
     bridge.act = (input) => {
@@ -496,6 +496,7 @@ test('a stopped assistant act never refuses a direct bridge batch that runs befo
       ];
       void act({ steps }).then((result) => (w.direct = result));
       const queued = act(input);
+      void queued.then((result) => (w.assistant = result));
       document.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click();
       return queued;
     };
@@ -513,4 +514,8 @@ test('a stopped assistant act never refuses a direct bridge batch that runs befo
       page.getByRole('button', { name: `A conversation at ${at} seconds` }),
     ).toBeVisible();
   await expect(page.getByRole('button', { name: 'A conversation at 2.0 seconds' })).toHaveCount(0);
+  // The stopped assistant's own act ran after the direct batch and was refused at its first step.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { assistant?: unknown }).assistant))
+    .toMatchObject({ ok: false, error: { step: 0 } });
 });
