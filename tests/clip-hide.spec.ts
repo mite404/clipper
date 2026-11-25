@@ -355,3 +355,63 @@ test('a clip hidden while the model thinks is gone from the transcript it then r
   expect(bodies[1]).toContain('"role":"tool"');
   expect(bodies[1]).not.toContain('music words');
 });
+
+test('opening another project cancels a held request, so it never reads the new transcript', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const file = await savedProject(page);
+  const music = (file.clips as { track: string; assetId: string; offset: number }[]).find(
+    (c) => c.track === 'music',
+  )!;
+  const at = music.offset / 30; // → source seconds where the use begins
+  // Project B also drops the second screen clip, so its opening shows on the timeline.
+  const withWords = (text: string, screenClips: number) => {
+    const project = structuredClone(file);
+    project.clips = project.clips.filter((c: { id: string }) => screenClips > 1 || c.id !== 's2');
+    project.media.find((m: { id: string }) => m.id === music.assetId).transcript = {
+      model: 'synthetic',
+      segments: [{ start: at + 1, end: at + 2, text }],
+    };
+    return {
+      name: 'p.clipper.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(project)),
+    };
+  };
+  const screens = page.getByTestId('track-screen').getByRole('button', { name: /seconds/ });
+  const open = async (text: string, screenClips: number) => {
+    await page.getByLabel('Open local project').setInputFiles(withWords(text, screenClips));
+    await expect(screens).toHaveCount(screenClips);
+  };
+  await open('only in project a', 2);
+
+  // Project A's request waits at the model until project B is open.
+  const bodies: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('https://openrouter.ai/api/v1/auth/key', (route) =>
+    route.fulfill({ json: { data: { label: 'clipper' } } }),
+  );
+  await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+    bodies.push(route.request().postData() ?? '');
+    await held;
+    const call = { id: '1', type: 'function', function: { name: 'transcript', arguments: '{}' } };
+    const message = { role: 'assistant', content: null, tool_calls: [call] };
+    await route.fulfill({ json: { choices: [{ message }] } }).catch(() => {});
+  });
+  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByLabel('OpenRouter key').fill('sk-test');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByLabel('Send transcript text with this request').check();
+  await page.getByRole('textbox', { name: 'Request' }).fill('What is said?');
+  await page.getByRole('textbox', { name: 'Request' }).press('Enter');
+  await expect.poll(() => bodies.length).toBe(1);
+  await open('ONLY IN PROJECT B', 1);
+  release();
+  // Give a leaking request time to call the transcript tool and send its result back.
+  await page.waitForTimeout(1000);
+  expect(bodies.join('')).not.toContain('ONLY IN PROJECT B');
+  expect(bodies).toHaveLength(1);
+  await expect(page.getByText('Request cancelled: another project was opened.')).toBeVisible();
+});

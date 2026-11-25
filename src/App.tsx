@@ -1752,10 +1752,13 @@ export function App() {
   // The undo step still open: a drag or a held key folds into it instead of adding steps.
   const gesture = useRef<Gesture | null>(null);
   // The committed clips and assets, for an assistant tool call that lands after later edits.
+  // Published in a layout effect so no paint, timer or await sees the previous commit's values.
   const spoken = useRef({ clips: edit.clips, assets });
-  useEffect(() => {
+  useLayoutEffect(() => {
     spoken.current = { clips: edit.clips, assets };
   }, [edit.clips, assets]);
+  // Counts opened projects; the assistant cancels a request that started in an earlier one.
+  const [project, setProject] = useState(0);
   // Returns false when a lock refused the edit, so callers report nothing else. Locks guard new
   // clip edits only, so zoom and layout edits always succeed: undo, open and demo loading
   // replace the edit without passing through here.
@@ -2674,6 +2677,7 @@ export function App() {
         recordingGain: project.gain,
       });
       setHistory([]);
+      setProject((count) => count + 1);
       setSelected(project.edit.clips[0]?.id ?? '');
       setSourceId(imported[0]?.id ?? '');
       seek(0, false);
@@ -3573,6 +3577,7 @@ export function App() {
         {/* Inside the workspace: fixed, so out of flow, and not counted as chrome when the
             panes measure the height left for them. */}
         <AgentPanel
+          project={project}
           open={assistantOpen}
           onClose={() => {
             setAssistantOpen(false);
