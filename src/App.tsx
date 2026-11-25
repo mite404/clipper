@@ -2379,8 +2379,9 @@ export function App() {
       // clicks still do.
       const file = target instanceof HTMLInputElement && target.type === 'file';
       if (file && key !== ' ') return;
-      // A menu keeps Enter, arrows and typing, and an open list keeps every key; Space still plays.
-      if (target?.closest('[data-slot="select-content"]')) return;
+      // A menu keeps Enter, arrows and typing, and an open list or clip menu keeps every key, so
+      // nothing acts on the selection behind it; Space still plays.
+      if (target?.closest('[data-slot="select-content"], [role="menu"]')) return;
       if (target?.closest('[data-slot="select-trigger"]') && key !== ' ') return;
       if (target instanceof HTMLInputElement && !slider && !file && target.type !== 'checkbox')
         return;
@@ -3573,10 +3574,15 @@ export function App() {
             assistantToggle()?.focus();
           }}
           lines={() =>
-            timelineLines(edit.clips, assets, (c) => {
-              const name = assets.find((a) => a.id === c.assetId)?.name ?? 'Missing media';
-              return `${name} at ${(c.start / FPS).toFixed(1)} seconds`;
-            })
+            // A hidden clip says nothing on the timeline; its source transcript stays as it is.
+            timelineLines(
+              edit.clips.filter((c) => !c.hidden),
+              assets,
+              (c) => {
+                const name = assets.find((a) => a.id === c.assetId)?.name ?? 'Missing media';
+                return `${name} at ${(c.start / FPS).toFixed(1)} seconds`;
+              },
+            )
           }
         />
       </div>

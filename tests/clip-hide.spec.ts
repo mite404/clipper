@@ -217,3 +217,89 @@ test('preview, Copy frame and the decoded export leave hidden clips out alike', 
   console.log(`hidden music export audio error ${Math.sqrt(squaredError / referenceEnergy)}`);
   expect(Math.sqrt(squaredError / referenceEnergy)).toBeLessThan(0.12);
 });
+
+test('an open clip menu keeps editor shortcuts off the selection behind it', async ({ page }) => {
+  await openEditor(page);
+  const clips = page.locator('.timeline-clip');
+  const count = await clips.count();
+  await clipOn(page, 'camera').click();
+  // The menu opens on another clip by keyboard; Delete inside it must not delete the selection.
+  await clipOn(page, 'music').focus();
+  await page.keyboard.press('Shift+F10');
+  const item = page.getByRole('menuitem', { name: 'Hide clip', exact: true });
+  await expect(item).toBeVisible();
+  for (const key of ['Delete', 'Backspace']) await page.keyboard.press(key);
+  await expect(clips).toHaveCount(count);
+  await page.keyboard.press('Escape');
+  await expect(item).toHaveCount(0);
+  await expect(clips).toHaveCount(count);
+  await expect(clipOn(page, 'camera')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the assistant transcript leaves out what hidden clips would say', async ({ page }) => {
+  await openEditor(page);
+  // One music use split at 3 s: the first piece hidden, the second shown, each with its words.
+  const file = await savedProject(page);
+  type SavedClip = {
+    id: string;
+    track: string;
+    assetId: string;
+    start: number;
+    offset: number;
+    duration: number;
+    hidden?: true;
+  };
+  const clips = file.clips as SavedClip[];
+  const music = clips.find((c) => c.track === 'music')!;
+  const at = music.offset / 30; // → source seconds where the use begins
+  file.media.find((m: { id: string }) => m.id === music.assetId).transcript = {
+    model: 'synthetic',
+    segments: [
+      { start: at + 1, end: at + 2, text: 'hidden words' },
+      { start: at + 5, end: at + 6, text: 'shown words' },
+    ],
+  };
+  clips.splice(
+    clips.indexOf(music),
+    1,
+    { ...music, duration: 90, hidden: true },
+    {
+      ...music,
+      id: `${music.id}-b`,
+      start: music.start + 90,
+      offset: music.offset + 90,
+      duration: music.duration - 90,
+    },
+  );
+  await reopen(page, file);
+  await expect(status(page)).toContainText('Project reopened');
+
+  // A mocked model asks for the transcript once, then answers.
+  const bodies: string[] = [];
+  const replies = [
+    {
+      tool_calls: [
+        { id: '1', type: 'function', function: { name: 'transcript', arguments: '{}' } },
+      ],
+    },
+    { content: 'Read it.' },
+  ];
+  await page.route('https://openrouter.ai/api/v1/auth/key', (route) =>
+    route.fulfill({ json: { data: { label: 'clipper' } } }),
+  );
+  await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+    bodies.push(route.request().postData() ?? '');
+    const message = { role: 'assistant', content: null, ...replies[bodies.length - 1] };
+    await route.fulfill({ json: { choices: [{ message }] } });
+  });
+  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByLabel('OpenRouter key').fill('sk-test');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByLabel('Send transcript text with this request').check();
+  await page.getByRole('textbox', { name: 'Request' }).fill('What is said?');
+  await page.getByRole('textbox', { name: 'Request' }).press('Enter');
+  await expect(page.getByText('Read it.')).toBeVisible();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toContain('shown words');
+  expect(bodies[1]).not.toContain('hidden words');
+});
