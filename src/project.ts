@@ -269,6 +269,13 @@ function clipSizing(item: Record<string, unknown>, at: string): Pick<Clip, 'fit'
   return { ...(item.fit !== undefined && { fit: item.fit }), ...(scale !== 1 && { scale }) };
 }
 
+// A hidden clip saves `hidden: true`; a shown one carries nothing, so older files open unchanged.
+function clipHidden(value: unknown, at: string): Pick<Clip, 'hidden'> {
+  if (value === undefined) return {};
+  if (value !== true) throw new Error(`${at}.hidden must be true when present.`);
+  return { hidden: true };
+}
+
 // Optional, so files without chapters open unchanged. Titles are trimmed; the list is put in order.
 function chapters(value: unknown): Chapter[] {
   const list = array(value === undefined ? [] : value, 'chapters').map((entry, i) => {
@@ -443,6 +450,7 @@ export function parseProject(text: string): {
       ...(item.originId === undefined ? {} : { originId: string(item.originId, 'clip.originId') }),
       ...clipGain(item.gain, `clips[${i}].gain`),
       ...clipSizing(item, `clips[${i}]`),
+      ...clipHidden(item.hidden, `clips[${i}]`),
     };
   });
   unique(

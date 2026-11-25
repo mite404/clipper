@@ -35,6 +35,8 @@ export type Clip = {
   fit?: 'contain' | 'cover';
   /** Size relative to the fit, within SCALE_LIMITS in 0.01 steps; absent means 1. */
   scale?: number;
+  /** Kept on the timeline but left out of preview, Copy frame and export; absent means shown. */
+  hidden?: true;
 };
 export type Zoom = {
   id: string;

@@ -414,6 +414,7 @@ export async function renderFrameImage({
   const check = () => signal?.throwIfAborted();
   check();
   const frames = Math.max(0, ...clips.map((clip) => clip.start + clip.duration));
+  clips = clips.filter((clip) => !clip.hidden); // hidden clips keep the length, nothing else
   if (frames <= 0) throw new Error('Add clips before copying a frame.');
   if (!Number.isInteger(frame) || frame < 0 || frame >= frames)
     throw new Error('That frame is outside the timeline.');
@@ -492,6 +493,7 @@ export async function renderVideo({
   check();
   const { height, scale } = rasterSize(width, layout);
   const frames = Math.max(0, ...clips.map((clip) => clip.start + clip.duration));
+  clips = clips.filter((clip) => !clip.hidden); // hidden clips keep the length, nothing else
   if (!Number.isInteger(frames) || frames <= 0) throw new Error('Add clips before exporting.');
   const rate = outputRate(fps); // → exact p/q
   const samples = outputFrames(frames, rate);
