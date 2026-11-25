@@ -166,11 +166,15 @@ export function Mixer({
   const audio = tracks.filter((track): track is AudioTrack => track.kind === 'audio');
   return (
     <div className="mixer" role="region" aria-label="Audio mixer" data-testid="mixer">
-      {/* Focus scrolls a partly clipped control fully into the strips' viewport; the browser's own
-          focus scroll leaves one that already shows a sliver where it is. */}
+      {/* Keyboard focus scrolls a partly clipped control fully into the strips' viewport; the
+          browser's own focus scroll leaves one that already shows a sliver where it is. A pointer
+          press never scrolls, so the control stays under the pointer that drags it. */}
       <div
         className="mixer-strips"
-        onFocus={(event) => event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
+        onFocus={({ target }) => {
+          if (target.matches(':focus-visible'))
+            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }}
       >
         {audio.map((track) => {
           const db = gainDb(track.gain); // → dB on the fader grid

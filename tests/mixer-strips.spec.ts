@@ -381,3 +381,33 @@ for (const width of [1280, 640, 390])
     expect(backward).toContain('Extra 7 pan');
     expect(backward.at(-1)).toBe('Voiceover pan');
   });
+
+test('a pointer drag on a thumb at the viewport edge never scrolls the strips under it', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 640, height: 800 });
+  await openManyTracks(page);
+  const strips = page.getByTestId('mixer').locator('.mixer-strips');
+  const pan = page.getByRole('slider', { name: 'Extra 8 pan', exact: true });
+  // Park the centred pan thumb 6 px inside the track viewport's right edge, focus elsewhere first.
+  await page.getByRole('slider', { name: 'Master fader', exact: true }).focus();
+  const edge = (await strips.boundingBox())!;
+  let box = (await pan.boundingBox())!;
+  await strips.evaluate(
+    (el, by) => (el.scrollLeft += by),
+    box.x + box.width / 2 - (edge.x + edge.width - 6),
+  );
+  box = (await pan.boundingBox())!;
+  const before = await strips.evaluate((el) => el.scrollLeft);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 3, y);
+  await page.mouse.up();
+  await expect(pan).toBeFocused();
+  expect(await strips.evaluate((el) => el.scrollLeft)).toBe(before);
+  // Three pixels on a 64 px track move the pan a little, not to the hard right.
+  expect(await pan.getAttribute('aria-valuetext')).toMatch(/^R([1-9]|[1-3]\d)$/);
+});
