@@ -1,3 +1,5 @@
+import { clampPan, type Bounds } from './framing';
+
 /** The most sub-samples one frame is drawn from, so the work per frame has a ceiling. */
 export const MAX_BLUR_SAMPLES = 8;
 
@@ -70,15 +72,29 @@ export function blurSamples(
 
 /**
  * The camera for one sub-sample: its scale from the view at the sample's zoom offset, its
- * translation from the view at the pan offset, so zoom and pan blur independently.
+ * translation from the view at the pan offset, so zoom and pan blur independently. The pan was
+ * clamped for the pan view's scale, so it is clamped again, with `framingAt`'s own clamp, for the
+ * scale it now has; the source then still covers the panel in every sample.
+ * @param bounds the source's pan limits, as `framingAt` uses them (the path's, else the whole mask)
  */
-export function composeCamera(zoomView: CameraView, panView: CameraView): CameraView {
-  return { scale: zoomView.scale, x: panView.x, y: panView.y };
+export function composeCamera(
+  zoomView: CameraView,
+  panView: CameraView,
+  bounds: Bounds,
+): CameraView {
+  const { scale } = zoomView;
+  return {
+    scale,
+    x: clampPan(panView.x, scale, bounds.left, bounds.right),
+    y: clampPan(panView.y, scale, bounds.top, bounds.bottom),
+  };
 }
 
 /**
  * The alpha to draw sub-sample `index` with, when each is drawn over the last: 1, 1/2, 1/3, ...
- * The finished frame is the plain average of every sub-sample.
+ * The finished frame is the plain average of every sub-sample. That holds when each whole, opaque
+ * sub-sample is composited once at this alpha; it does not hold if the alpha is applied to each
+ * layer inside a sub-sample, which would blend the layers with the backdrop at each step.
  * @throws {RangeError} When `index` is not a whole number from 0.
  */
 export function accumulationAlpha(index: number): number {

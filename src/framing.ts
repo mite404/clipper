@@ -31,7 +31,8 @@ function position(point: Point, timeMs: number, halfLife: number) {
 }
 
 // Pan limits that keep a source's cover rect over its whole mask, in percent of the mask.
-type Bounds = Path['bounds'];
+/** Pan limits that keep a source over its mask, in percent of the mask: its edges inside it. */
+export type Bounds = Path['bounds'];
 const MASK_BOUNDS: Bounds = { left: 0, right: 100, top: 0, bottom: 100 };
 
 // Sparse follow targets from a clip's telemetry over timeline frames [start, end), held still
@@ -142,6 +143,16 @@ function followFocus(path: Path, frame: number) {
   return position(path.points[Math.max(0, low - 1)], timeMs, path.halfLife);
 }
 
+/**
+ * A pan in percent of the mask, held where the source spanning `low` to `high` percent of it still
+ * covers the mask at `scale`. A source smaller than its mask on an axis leaves no room to pan
+ * there, so it stays centred.
+ */
+export function clampPan(pan: number, scale: number, low: number, high: number): number {
+  const [min, max] = [50 * (1 + scale) - high * scale, 50 * (scale - 1) - low * scale];
+  return min > max ? (min + max) / 2 : Math.max(min, Math.min(max, pan));
+}
+
 /** Evaluate the same prepared path for playback, arbitrary seeks and encoded frames. The pan
  * stops where the source's edge meets the mask's, so a zoom never reveals empty mask.
  */
@@ -157,14 +168,19 @@ export function framingAt(
   const bounds = path?.bounds ?? MASK_BOUNDS;
   const focus = path?.points.length ? followFocus(path, frame) : undefined;
   const weight = path ? (scale - 1) / (path.scale - 1) : 1;
-  // A clip smaller than its mask on an axis leaves no room to pan there, so it stays centred.
-  const clamp = (pan: number, low: number, high: number) => {
-    const [min, max] = [50 * (1 + scale) - high * scale, 50 * (scale - 1) - low * scale];
-    return min > max ? (min + max) / 2 : Math.max(min, Math.min(max, pan));
-  };
   return {
     scale,
-    x: clamp(focus ? (50 - focus.x) * scale * weight : camera.x, bounds.left, bounds.right),
-    y: clamp(focus ? (50 - focus.y) * scale * weight : camera.y, bounds.top, bounds.bottom),
+    x: clampPan(
+      focus ? (50 - focus.x) * scale * weight : camera.x,
+      scale,
+      bounds.left,
+      bounds.right,
+    ),
+    y: clampPan(
+      focus ? (50 - focus.y) * scale * weight : camera.y,
+      scale,
+      bounds.top,
+      bounds.bottom,
+    ),
   };
 }

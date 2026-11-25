@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { framingAt } from './framing';
+import { cameraTransform } from './stage';
+import type { Zoom } from './timeline-model';
 import {
   MAX_BLUR_SAMPLES,
   accumulationAlpha,
@@ -54,6 +57,13 @@ describe('blurSamples', () => {
     for (const { cursor, pan } of zoomOnly) expect([cursor, pan]).toEqual([0, 0]);
   });
 
+  it('scales each channel by the frame step on its own, whatever the other strengths are', () => {
+    const half = blurSamples({ cursor: 1, zoom: 0.5, pan: 0.25 }, 6, 0.5); // → 3 samples at 60 fps
+    expect(half.map((s) => s.cursor)).toEqual([-0.25, 0, 0.25]);
+    expect(half.map((s) => s.zoom)).toEqual([-0.125, 0, 0.125]);
+    expect(half.map((s) => s.pan)).toEqual([-0.0625, 0, 0.0625]);
+  });
+
   it('measures the shutter in output frames: a 60 fps frame is half a 30 fps timeline frame', () => {
     const fast = blurSamples({ cursor: 1, zoom: 1, pan: 1 }, 8, 0.5); // → 4 samples
     expect(fast).toHaveLength(4);
@@ -72,19 +82,61 @@ describe('blurSamples', () => {
   });
 });
 
+const WHOLE = { left: 0, right: 100, top: 0, bottom: 100 };
+
 describe('composeCamera', () => {
   it('takes the scale from the zoom view and the translation from the pan view', () => {
+    // A scale of 1.5 leaves 25 percent of pan each way, a scale of 2 leaves 50; 30 and 40 overshoot.
     const zoom = { scale: 1.5, x: 10, y: 20 };
     const pan = { scale: 2, x: 30, y: 40 };
-    expect(composeCamera(zoom, pan)).toEqual({ scale: 1.5, x: 30, y: 40 });
-    expect(composeCamera(pan, zoom)).toEqual({ scale: 2, x: 10, y: 20 });
+    expect(composeCamera(zoom, pan, WHOLE)).toEqual({ scale: 1.5, x: 25, y: 25 });
+    expect(composeCamera(pan, zoom, WHOLE)).toEqual({ scale: 2, x: 10, y: 20 });
+    expect(composeCamera(zoom, { ...pan, x: 5, y: -10 }, WHOLE)).toEqual({
+      scale: 1.5,
+      x: 5,
+      y: -10,
+    });
   });
 
   it('is the sharp camera when both views are, and leaves its inputs alone', () => {
     const sharp = { scale: 2, x: -15, y: 5 };
     const copy = structuredClone(sharp);
-    expect(composeCamera(sharp, sharp)).toEqual(copy);
+    expect(composeCamera(sharp, sharp, WHOLE)).toEqual(copy);
     expect(sharp).toEqual(copy);
+  });
+
+  it('keeps the source covering the panel at every sample of a zoom out of the left edge', () => {
+    // 1x to 2x over 10 ticks, focused on the left edge: the sharp camera never uncovers it.
+    const zoom: Zoom = { id: 'z', start: 0, duration: 60, scale: 2, x: 0, y: 50, rampIn: 10 };
+    const panel = { x: 0, y: 0, width: 880, height: 495 };
+    const outside: string[] = [];
+    for (const tick of [3, 5, 7, 9.5])
+      for (const sample of blurSamples({ cursor: 0, zoom: 1, pan: 0 }, 16, 0.5)) {
+        const camera = composeCamera(
+          framingAt([zoom], [], tick + sample.zoom),
+          framingAt([zoom], [], tick + sample.pan),
+          WHOLE,
+        );
+        const view = cameraTransform(panel, camera);
+        const [right, bottom] = [
+          view.x + panel.width * view.scale,
+          view.y + panel.height * view.scale,
+        ];
+        if (
+          view.x > 1e-9 ||
+          view.y > 1e-9 ||
+          right < panel.width - 1e-9 ||
+          bottom < panel.height - 1e-9
+        )
+          outside.push(`${tick}@${sample.zoom}: left ${view.x}`);
+      }
+    expect(outside).toEqual([]);
+  });
+
+  it('centres the camera on an axis where the source is smaller than the panel', () => {
+    const narrow = { left: 20, right: 80, top: 0, bottom: 100 };
+    const camera = composeCamera({ scale: 1.2, x: 0, y: 0 }, { scale: 1.2, x: 40, y: 0 }, narrow);
+    expect(camera.x).toBeCloseTo(0, 9); // → no room to pan: the midpoint of an empty range
   });
 });
 
