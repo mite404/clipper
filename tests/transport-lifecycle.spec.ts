@@ -216,7 +216,9 @@ test('play ticks repaint the playhead and timecode without re-rendering the App 
   const appRenders = await page
     .getByRole('button', { name: 'Save project', exact: true })
     .evaluate(async (save) => {
-      const key = Object.keys(save).find((name) => name.startsWith('__reactProps$')) ?? '';
+      const key = Object.keys(save).find((name) => name.startsWith('__reactProps$'));
+      // Without React's props key every read is undefined and the count would pass at zero.
+      if (!key) throw new Error('React props key not found on the Save button.');
       let last = Reflect.get(save, key);
       let renders = 0;
       const end = performance.now() + 2500;
