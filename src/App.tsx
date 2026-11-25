@@ -1751,6 +1751,11 @@ export function App() {
   const backgroundOwned = useRef(new Set<string>());
   // The undo step still open: a drag or a held key folds into it instead of adding steps.
   const gesture = useRef<Gesture | null>(null);
+  // The committed clips and assets, for an assistant tool call that lands after later edits.
+  const spoken = useRef({ clips: edit.clips, assets });
+  useEffect(() => {
+    spoken.current = { clips: edit.clips, assets };
+  }, [edit.clips, assets]);
   // Returns false when a lock refused the edit, so callers report nothing else. Locks guard new
   // clip edits only, so zoom and layout edits always succeed: undo, open and demo loading
   // replace the edit without passing through here.
@@ -2379,8 +2384,8 @@ export function App() {
       // clicks still do.
       const file = target instanceof HTMLInputElement && target.type === 'file';
       if (file && key !== ' ') return;
-      // A menu keeps Enter, arrows and typing, and an open list or clip menu keeps every key, so
-      // nothing acts on the selection behind it; Space still plays.
+      // An open list or clip menu keeps every key, Space included, so nothing acts on the selection
+      // behind it. A closed menu trigger keeps Enter, arrows and typing; Space there still plays.
       if (target?.closest('[data-slot="select-content"], [role="menu"]')) return;
       if (target?.closest('[data-slot="select-trigger"]') && key !== ' ') return;
       if (target instanceof HTMLInputElement && !slider && !file && target.type !== 'checkbox')
@@ -3574,12 +3579,14 @@ export function App() {
             assistantToggle()?.focus();
           }}
           lines={() =>
-            // A hidden clip says nothing on the timeline; its source transcript stays as it is.
+            // Read when the model calls for it, from the timeline as it is then. A hidden clip says
+            // nothing on the timeline; its source transcript stays as it is.
             timelineLines(
-              edit.clips.filter((c) => !c.hidden),
-              assets,
+              spoken.current.clips.filter((c) => !c.hidden),
+              spoken.current.assets,
               (c) => {
-                const name = assets.find((a) => a.id === c.assetId)?.name ?? 'Missing media';
+                const name =
+                  spoken.current.assets.find((a) => a.id === c.assetId)?.name ?? 'Missing media';
                 return `${name} at ${(c.start / FPS).toFixed(1)} seconds`;
               },
             )

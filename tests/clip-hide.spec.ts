@@ -303,3 +303,55 @@ test('the assistant transcript leaves out what hidden clips would say', async ({
   expect(bodies[1]).toContain('shown words');
   expect(bodies[1]).not.toContain('hidden words');
 });
+
+test('a clip hidden while the model thinks is gone from the transcript it then reads', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const file = await savedProject(page);
+  const music = (file.clips as { track: string; assetId: string; offset: number }[]).find(
+    (c) => c.track === 'music',
+  )!;
+  const at = music.offset / 30; // → source seconds where the use begins
+  file.media.find((m: { id: string }) => m.id === music.assetId).transcript = {
+    model: 'synthetic',
+    segments: [{ start: at + 1, end: at + 2, text: 'music words' }],
+  };
+  await reopen(page, file);
+  await expect(status(page)).toContainText('Project reopened');
+
+  // The model's transcript call waits until Music's only use is hidden after the request was sent.
+  const bodies: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const replies = [
+    {
+      tool_calls: [
+        { id: '1', type: 'function', function: { name: 'transcript', arguments: '{}' } },
+      ],
+    },
+    { content: 'Read it.' },
+  ];
+  await page.route('https://openrouter.ai/api/v1/auth/key', (route) =>
+    route.fulfill({ json: { data: { label: 'clipper' } } }),
+  );
+  await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+    bodies.push(route.request().postData() ?? '');
+    if (bodies.length === 1) await held;
+    const message = { role: 'assistant', content: null, ...replies[bodies.length - 1] };
+    await route.fulfill({ json: { choices: [{ message }] } });
+  });
+  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByLabel('OpenRouter key').fill('sk-test');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByLabel('Send transcript text with this request').check();
+  await page.getByRole('textbox', { name: 'Request' }).fill('What is said?');
+  await page.getByRole('textbox', { name: 'Request' }).press('Enter');
+  await expect.poll(() => bodies.length).toBe(1);
+  await toggle(page, clipOn(page, 'music'), 'Hide clip');
+  release();
+  await expect(page.getByText('Read it.')).toBeVisible();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toContain('"role":"tool"');
+  expect(bodies[1]).not.toContain('music words');
+});
