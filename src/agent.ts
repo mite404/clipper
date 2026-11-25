@@ -9,24 +9,28 @@ import { FPS, type Clip } from './timeline-model';
 // Phase 1's whole vocabulary: a clip's trims and cut. Everything else the bridge sees is read-only.
 const ACTIONS = new Set(['trimStart', 'trimEnd', 'split']);
 
-// The request whose act the bridge is running. The SDK awaits between steps, so each step checks
-// it: once the request is stopped or another project opens, its remaining steps are refused.
-let acting: AbortSignal | undefined;
+// Each assistant step's args array, to the request it belongs to. The SDK queues batches and
+// awaits between steps, then hands allow the same args array, so a step is refused once its own
+// request is stopped or replaced. Direct bridge batches carry no request and stay independent.
+const owners = new WeakMap<object, AbortSignal>();
 
 /** The page's one bridge, created before the editor renders so it sees every clip. */
 export const agent = createAgent({
   allow: (step) =>
-    !acting?.aborted && step.component === 'clip' && ACTIONS.has(step.action) && !step.confirm,
+    !owners.get(step.args)?.aborted &&
+    step.component === 'clip' &&
+    ACTIONS.has(step.action) &&
+    !step.confirm,
 });
 
-/** Runs a request's act on the bridge, taking no step after `signal` aborts. */
-export async function actFor(signal: AbortSignal, input: Parameters<typeof agent.act>[0]) {
-  acting = signal;
-  try {
-    return await agent.act(input);
-  } finally {
-    acting = undefined;
-  }
+/** Runs a request's act on the bridge, taking none of its steps after `signal` aborts. */
+export function actFor(signal: AbortSignal, input: Parameters<typeof agent.act>[0]) {
+  const steps = (input.steps ?? []).map((step) => {
+    const args = [...(step.args ?? [])]; // → a fresh array, owned by this request alone
+    owners.set(args, signal);
+    return { ...step, args };
+  });
+  return agent.act({ ...input, steps });
 }
 
 /** Why a request ended when another project opened, as opposed to Stop. */
