@@ -824,6 +824,7 @@ p {
 .compose-caption {
   display: flex;
   justify-content: space-between;
+  gap: 6px;
   margin-top: 12px;
   font-size: 8px;
   color: var(--muted-foreground);
