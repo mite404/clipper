@@ -407,7 +407,7 @@ test('dragging either edge of a zoom draws over its neighbours and overwrites th
   await dragEdge(a, 'right', -300);
   expect(await framesOf(a)).toEqual([0, 6]);
   // A block that short shows only its grips, never clipped text under them; it keeps its name.
-  const label = a.locator('span:not(.zoom-grip)');
+  const label = a.locator('.zoom-hold > span');
   await expect(label).toBeHidden();
   await expect(a).toHaveAttribute('aria-label', 'Select zoom');
   await undo.click();

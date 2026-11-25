@@ -828,7 +828,8 @@ function ZoomBlock({
   useEffect(() => () => stopRamp.current?.(), []);
   const tentative = { ...zoom, ...heldRamp, ...sized };
   const length = tentative.duration;
-  const ramps = zoomRamps(tentative);
+  // An instant zoom plays no ramps, so its hold is drawn over the whole region.
+  const ramps = tentative.instant ? { rampIn: 0, rampOut: 0 } : zoomRamps(tentative);
   const enter = (ramps.rampIn / length) * 100;
   const exit = 100 - (ramps.rampOut / length) * 100;
   const style = {
@@ -883,8 +884,12 @@ function ZoomBlock({
         setPreview(undefined);
       }}
     >
-      <ZoomIn size={12} />
-      <span>{zoom.scale.toFixed(1)}× zoom</span>
+      {/* The hold is the solid, labelled full-zoom span; each ramp fades out from it to the
+          region's edge, drawn by the block's own background. */}
+      <span className="zoom-hold">
+        <ZoomIn size={12} />
+        <span>{zoom.scale.toFixed(1)}× zoom</span>
+      </span>
       {(['rampIn', 'rampOut'] as const).map((side) => (
         <i
           key={side}

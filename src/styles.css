@@ -1588,6 +1588,33 @@ p {
   position: absolute;
   top: 6px;
   height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #d1bce7;
+  font-size: 8px;
+  white-space: nowrap;
+}
+/* CLIP-9d: each ramp is a slimmer bar fading out from the hold to the region's edge; its length
+   shows how long and how fast the zoom eases in or out. */
+.zoom-block:not([data-instant='true']) {
+  background: linear-gradient(
+      90deg,
+      transparent 0%,
+      #494059 var(--ramp-in),
+      transparent var(--ramp-in) var(--ramp-out),
+      #494059 var(--ramp-out),
+      transparent 100%
+    )
+    center / 100% 14px no-repeat;
+}
+/* The hold: the solid, labelled span at full zoom, between the two ramps. A hold the ramps squeeze
+   to nothing keeps a 2px sliver at the peak. */
+.zoom-hold {
+  position: absolute;
+  inset: 0 calc(100% - var(--ramp-out)) 0 var(--ramp-in);
+  min-width: 2px;
+  box-sizing: border-box;
   background: #494059;
   border: 1px solid #806b9f;
   border-radius: 4px;
@@ -1595,32 +1622,22 @@ p {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  color: #d1bce7;
   overflow: hidden;
-  font-size: 8px;
-  white-space: nowrap;
   container-type: inline-size;
 }
-.zoom-block:not([data-instant='true']) {
-  background-image: linear-gradient(
-    90deg,
-    #252031 0%,
-    #494059 var(--ramp-in),
-    #494059 var(--ramp-out),
-    #252031 100%
-  );
-}
 /* Below the width two grips and the label need, the icon and label would pile under the grips as
-   clipped text, so a short block shows only its grips. It keeps its accessible name, and the
+   clipped text, so a short hold shows only its grips. The zoom keeps its accessible name, and the
    Inspector shows the scale. */
 @container (max-width: 96px) {
-  .zoom-block > :not(.zoom-grip, .zoom-ramp-grip) {
+  .zoom-hold > * {
     display: none;
   }
 }
 .zoom-block.selected {
-  border-color: #d0b5f1;
   filter: brightness(1.4);
+}
+.zoom-block.selected .zoom-hold {
+  border-color: #d0b5f1;
 }
 /* Stagger the ramp grips so both remain draggable even when the ramps meet. The middle
    of the block and the ends remain available for moving and resizing the region. */
@@ -3678,9 +3695,12 @@ input[type='number'],
 /* Clip and zoom focus sits inside the block, so a thin lane never clips it, and in the timeline
    accent, so it reads on every track colour and never looks like the selected border. */
 .timeline-clip:focus-visible,
-.zoom-block:focus-visible {
+.zoom-block:focus-visible .zoom-hold {
   outline: 2px solid var(--green);
   outline-offset: -2px;
+}
+.zoom-block:focus-visible {
+  outline: none;
 }
 
 /* CLIP-22: editor-only PiP corner targets over the live preview. Free corners show on hover or
