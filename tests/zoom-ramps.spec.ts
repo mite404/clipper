@@ -72,3 +72,40 @@ test('a zoom draws a solid hold with each ramp fading out to the region edge', a
   await page.getByRole('checkbox', { name: 'Instant zoom' }).check();
   expect(await holdFrames()).toEqual([0, 0]);
 });
+
+test('zoom grips never take a pointer outside the region', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openEditor(page);
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('60');
+  await page.getByRole('button', { name: 'Add zoom', exact: true }).click();
+  const zoom = page.getByRole('button', { name: 'Select zoom', exact: true });
+  const enter = page.getByRole('spinbutton', { name: 'Ramp in frames' });
+  for (const frames of ['0', '1']) {
+    await enter.fill(frames);
+    await enter.press('Enter');
+    const region = (await zoom.boundingBox())!;
+    // Just left of the region, near its top, is outside every zoom target.
+    const inside = await page.evaluate(
+      ([x, y]) => !!document.elementFromPoint(x, y)?.closest('.zoom-block'),
+      [region.x - 1, region.y + 3],
+    );
+    expect(inside).toBe(false);
+  }
+});
+
+test('a focused zoom outlines its whole region, however small its hold', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEditor(page);
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('60');
+  await page.getByRole('button', { name: 'Add zoom', exact: true }).click();
+  const zoom = page.getByRole('button', { name: 'Select zoom', exact: true });
+  for (const name of ['Ramp in frames', 'Ramp out frames']) {
+    const field = page.getByRole('spinbutton', { name });
+    await field.fill('60');
+    await field.press('Enter');
+  }
+  // After keyboard input, focus shows its ring.
+  await zoom.focus();
+  await expect(zoom).toHaveCSS('outline-style', 'solid');
+  await expect(zoom).toHaveCSS('outline-width', '2px');
+});

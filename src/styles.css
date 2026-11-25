@@ -1594,6 +1594,8 @@ p {
   color: #d1bce7;
   font-size: 8px;
   white-space: nowrap;
+  /* Grips and hold stay inside the region, for the pointer as much as the eye. */
+  overflow: hidden;
 }
 /* CLIP-9d: each ramp is a slimmer bar fading out from the hold to the region's edge; its length
    shows how long and how fast the zoom eases in or out. */
@@ -3695,12 +3697,9 @@ input[type='number'],
 /* Clip and zoom focus sits inside the block, so a thin lane never clips it, and in the timeline
    accent, so it reads on every track colour and never looks like the selected border. */
 .timeline-clip:focus-visible,
-.zoom-block:focus-visible .zoom-hold {
+.zoom-block:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: -2px;
-}
-.zoom-block:focus-visible {
-  outline: none;
 }
 
 /* CLIP-22: editor-only PiP corner targets over the live preview. Free corners show on hover or
