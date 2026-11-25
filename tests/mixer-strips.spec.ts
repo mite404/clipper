@@ -382,7 +382,7 @@ for (const width of [1280, 640, 390])
     expect(backward.at(-1)).toBe('Voiceover pan');
   });
 
-test('a pointer drag on a thumb at the viewport edge never scrolls the strips under it', async ({
+test('a pointer drag at the viewport edge never scrolls; a later arrow key reveals the control', async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -410,4 +410,11 @@ test('a pointer drag on a thumb at the viewport edge never scrolls the strips un
   expect(await strips.evaluate((el) => el.scrollLeft)).toBe(before);
   // Three pixels on a 64 px track move the pan a little, not to the hard right.
   expect(await pan.getAttribute('aria-valuetext')).toMatch(/^R([1-9]|[1-3]\d)$/);
+
+  // Arrow keys on the pointer-focused pan scroll it fully into the track viewport.
+  await page.keyboard.press('ArrowRight');
+  await expect(pan).toBeFocused();
+  const after = (await pan.boundingBox())!;
+  expect(after.x).toBeGreaterThanOrEqual(edge.x);
+  expect(after.x + after.width).toBeLessThanOrEqual(edge.x + edge.width);
 });

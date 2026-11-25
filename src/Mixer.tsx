@@ -134,6 +134,10 @@ function Fader({
  * @param onGain Takes each fader position in dB during a drag, and through history otherwise.
  * @param onPan Takes each pan position within PAN_LIMITS during a drag, like onGain.
  */
+// Scrolls a mixer control fully into the strips' viewport, moving it no further than needed.
+const reveal = (control: Element) =>
+  control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
 export function Mixer({
   tracks,
   toggles,
@@ -166,15 +170,16 @@ export function Mixer({
   const audio = tracks.filter((track): track is AudioTrack => track.kind === 'audio');
   return (
     <div className="mixer" role="region" aria-label="Audio mixer" data-testid="mixer">
-      {/* Keyboard focus scrolls a partly clipped control fully into the strips' viewport; the
-          browser's own focus scroll leaves one that already shows a sliver where it is. A pointer
-          press never scrolls, so the control stays under the pointer that drags it. */}
+      {/* Keyboard focus and keyboard adjustment scroll a partly clipped control fully into the
+          strips' viewport; the browser's own focus scroll leaves one that already shows a sliver
+          where it is. A pointer press never scrolls, so the control stays under the pointer that
+          drags it. */}
       <div
         className="mixer-strips"
         onFocus={({ target }) => {
-          if (target.matches(':focus-visible'))
-            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          if (target.matches(':focus-visible')) reveal(target);
         }}
+        onKeyDown={({ target }) => reveal(target as Element)}
       >
         {audio.map((track) => {
           const db = gainDb(track.gain); // → dB on the fader grid
