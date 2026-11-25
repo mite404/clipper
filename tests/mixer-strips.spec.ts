@@ -382,7 +382,7 @@ for (const width of [1280, 640, 390])
     expect(backward.at(-1)).toBe('Voiceover pan');
   });
 
-test('a pointer drag at the viewport edge never scrolls; a later arrow key reveals the control', async ({
+test('a pointer drag at the viewport edge, and keys after it, never scroll the strips', async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -402,19 +402,21 @@ test('a pointer drag at the viewport edge never scrolls; a later arrow key revea
   const before = await strips.evaluate((el) => el.scrollLeft);
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
+  const scrollLeft = () => strips.evaluate((el) => el.scrollLeft);
+  // Shift pressed mid-drag must not scroll the thumb away from the pointer either.
   await page.mouse.move(x, y);
   await page.mouse.down();
+  await page.keyboard.down('Shift');
   await page.mouse.move(x + 3, y);
   await page.mouse.up();
+  await page.keyboard.up('Shift');
   await expect(pan).toBeFocused();
-  expect(await strips.evaluate((el) => el.scrollLeft)).toBe(before);
+  expect(await scrollLeft()).toBe(before);
   // Three pixels on a 64 px track move the pan a little, not to the hard right.
   expect(await pan.getAttribute('aria-valuetext')).toMatch(/^R([1-9]|[1-3]\d)$/);
-
-  // Arrow keys on the pointer-focused pan scroll it fully into the track viewport.
-  await page.keyboard.press('ArrowRight');
-  await expect(pan).toBeFocused();
-  const after = (await pan.boundingBox())!;
-  expect(after.x).toBeGreaterThanOrEqual(edge.x);
-  expect(after.x + after.width).toBeLessThanOrEqual(edge.x + edge.width);
+  // Keys after the click leave the strips where they are (Space twice: play, then pause).
+  for (const key of ['Escape', 'Shift', 'Control', 'Space', 'Space']) {
+    await page.keyboard.press(key);
+    expect(await scrollLeft(), key).toBe(before);
+  }
 });

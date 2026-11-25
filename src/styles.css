@@ -1143,6 +1143,9 @@ p {
   display: flex;
   gap: 14px;
   overflow-x: auto;
+  /* Native focus scrolling treats a control in this margin as hidden, so Tab brings a clipped
+     control fully into view instead of leaving a sliver at the edge. */
+  scroll-padding-inline: 96px;
 }
 .strip {
   display: flex;
