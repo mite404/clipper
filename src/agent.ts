@@ -9,10 +9,43 @@ import { FPS, type Clip } from './timeline-model';
 // Phase 1's whole vocabulary: a clip's trims and cut. Everything else the bridge sees is read-only.
 const ACTIONS = new Set(['trimStart', 'trimEnd', 'split']);
 
+// The request whose act the bridge is running. The SDK awaits between steps, so each step checks
+// it: once the request is stopped or another project opens, its remaining steps are refused.
+let acting: AbortSignal | undefined;
+
 /** The page's one bridge, created before the editor renders so it sees every clip. */
 export const agent = createAgent({
-  allow: (step) => step.component === 'clip' && ACTIONS.has(step.action) && !step.confirm,
+  allow: (step) =>
+    !acting?.aborted && step.component === 'clip' && ACTIONS.has(step.action) && !step.confirm,
 });
+
+/** Runs a request's act on the bridge, taking no step after `signal` aborts. */
+export async function actFor(signal: AbortSignal, input: Parameters<typeof agent.act>[0]) {
+  acting = signal;
+  try {
+    return await agent.act(input);
+  } finally {
+    acting = undefined;
+  }
+}
+
+/** Why a request ended when another project opened, as opposed to Stop. */
+export const OPENED = 'project opened';
+let request: AbortController | undefined;
+
+/** Starts a request; Stop aborts the controller it returns. */
+export function beginRequest() {
+  request = new AbortController();
+  return request;
+}
+
+/** Ends `controller`'s request on any exit (reply, error, Stop or another project opening). */
+export function endRequest(controller: AbortController) {
+  if (request === controller) request = undefined;
+}
+
+/** Cancels the running request, before the opening project's edit and assets commit. */
+export const cancelForOpen = () => request?.abort(OPENED);
 
 /** Where the model runs: an OpenAI-compatible `/chat/completions` base URL and a model id. */
 export type Provider = { baseUrl: string; model: string; key: string };

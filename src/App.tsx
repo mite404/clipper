@@ -158,7 +158,7 @@ import {
 import { useMediaDrawer } from './useMediaDrawer';
 import { PanelResizeHandle, usePanelLayout } from './PanelResizeHandle';
 import { AgentPanel } from './AgentPanel';
-import { timelineLines, useSession } from './agent';
+import { cancelForOpen, timelineLines, useSession } from './agent';
 import { mixAt, playSlices, stopSlices } from './scrub-audio';
 import './styles.css';
 
@@ -1757,8 +1757,6 @@ export function App() {
   useLayoutEffect(() => {
     spoken.current = { clips: edit.clips, assets };
   }, [edit.clips, assets]);
-  // Counts opened projects; the assistant cancels a request that started in an earlier one.
-  const [project, setProject] = useState(0);
   // Returns false when a lock refused the edit, so callers report nothing else. Locks guard new
   // clip edits only, so zoom and layout edits always succeed: undo, open and demo loading
   // replace the edit without passing through here.
@@ -2644,6 +2642,9 @@ export function App() {
           throw new Error(`Image kind does not match embedded media ${media.name}.`);
       }
       validateSources(project.edit, imported);
+      // Synchronously, before the new edit and assets commit: no tool of a request started in this
+      // project may read the next one. A failed or declined open leaves the request running.
+      cancelForOpen();
       const previous = assets;
       setAssets(imported);
       const opened = {
@@ -2677,7 +2678,6 @@ export function App() {
         recordingGain: project.gain,
       });
       setHistory([]);
-      setProject((count) => count + 1);
       setSelected(project.edit.clips[0]?.id ?? '');
       setSourceId(imported[0]?.id ?? '');
       seek(0, false);
@@ -3577,7 +3577,6 @@ export function App() {
         {/* Inside the workspace: fixed, so out of flow, and not counted as chrome when the
             panes measure the height left for them. */}
         <AgentPanel
-          project={project}
           open={assistantOpen}
           onClose={() => {
             setAssistantOpen(false);

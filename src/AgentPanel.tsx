@@ -6,13 +6,17 @@ import { Choice, IconButton } from './components';
 import { DictationModal } from './DictationModal';
 import { appendDictation } from './dictation';
 import {
+  actFor,
   agent,
+  beginRequest,
   canConnect,
   canSend,
   connectAgent,
   disconnectSession,
+  endRequest,
   errorMessage,
   noteSessionCall,
+  OPENED,
   OPENROUTER_MODELS,
   PRESETS,
   runRequest,
@@ -45,11 +49,15 @@ function stepLine({ tool, input, output }: Progress): string {
 }
 
 // The model's tools, run against the bridge; the transcript only when the person ticked it.
-function toolRunner(transcript: boolean, lines: () => TimelineLine[]): ToolRunner {
+function toolRunner(
+  transcript: boolean,
+  lines: () => TimelineLine[],
+  signal: AbortSignal,
+): ToolRunner {
   const tools: Record<string, (args: unknown) => unknown> = {
     snapshot: () => agent.snapshot(),
     query: (args) => agent.query(args as Parameters<typeof agent.query>[0]),
-    act: (args) => agent.act(args as Parameters<typeof agent.act>[0]),
+    act: (args) => actFor(signal, args as Parameters<typeof agent.act>[0]),
   };
   if (transcript) tools.transcript = () => lines();
   return async (name, args) => {
@@ -59,8 +67,6 @@ function toolRunner(transcript: boolean, lines: () => TimelineLine[]): ToolRunne
   };
 }
 
-// Why a request was aborted when another project opened, as opposed to Stop.
-const OPENED = 'project opened';
 // What the log says when a request ends in an error; nothing after Stop, which the person chose.
 function failure(signal: AbortSignal, error: unknown): string | null {
   if (signal.reason === OPENED) return 'Request cancelled: another project was opened.';
@@ -69,20 +75,14 @@ function failure(signal: AbortSignal, error: unknown): string | null {
 }
 
 // The request log and one request at a time, which Stop aborts. Opening another project aborts it
-// too, so its tools never read the new project.
-function useAgentRun(lines: () => TimelineLine[], project: number) {
+// too (cancelForOpen), so its tools never read the new project.
+function useAgentRun(lines: () => TimelineLine[]) {
   const [log, setLog] = useState<Entry[]>([]);
   const [running, setRunning] = useState<AbortController | null>(null);
   const add = (entry: Entry) => setLog((all) => [...all, entry]);
-  const opened = useRef(project);
-  useEffect(() => {
-    if (opened.current === project) return;
-    opened.current = project;
-    running?.abort(OPENED);
-  }, [project, running]);
 
   const run = async (provider: Provider, request: string, transcript: boolean) => {
-    const controller = new AbortController();
+    const controller = beginRequest();
     setRunning(controller);
     add({ kind: 'you', text: request });
     const options = {
@@ -91,7 +91,7 @@ function useAgentRun(lines: () => TimelineLine[], project: number) {
         add({ kind: 'step', step });
         noteSessionCall();
       },
-      run: toolRunner(transcript, lines),
+      run: toolRunner(transcript, lines, controller.signal),
     };
     try {
       add({ kind: 'model', text: await runRequest(provider, request, options, controller.signal) });
@@ -99,6 +99,7 @@ function useAgentRun(lines: () => TimelineLine[], project: number) {
       const text = failure(controller.signal, error);
       if (text) add({ kind: 'error', text });
     } finally {
+      endRequest(controller);
       setRunning(null);
     }
   };
@@ -277,18 +278,15 @@ function ConnectSection({
 /**
  * The Assistant drawer. Its key lives only in this component's memory and is gone on reload.
  * @param lines the transcript lines on the timeline, sent only when the person ticks the box
- * @param project changes each time a project opens, which cancels a running request
  */
 export function AgentPanel({
   open,
   onClose,
   lines,
-  project,
 }: {
   open: boolean;
   onClose: () => void;
   lines: () => TimelineLine[];
-  project: number;
 }) {
   const [preset, setPreset] = useState<Preset>('openrouter');
   const [model, setModel] = useState<string>(OPENROUTER_MODELS[0]);
@@ -296,7 +294,7 @@ export function AgentPanel({
   const [draft, setDraft] = useState('');
   const [transcript, setTranscript] = useState(false);
   const [dictating, setDictating] = useState(false);
-  const { log, running, run } = useAgentRun(lines, project);
+  const { log, running, run } = useAgentRun(lines);
   const provider = { baseUrl: PRESETS[preset].baseUrl, model, key };
   const connection = useAgentConnection(provider, running);
   const { session, disconnect } = connection;

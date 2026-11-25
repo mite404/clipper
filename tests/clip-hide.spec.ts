@@ -415,3 +415,48 @@ test('opening another project cancels a held request, so it never reads the new 
   expect(bodies).toHaveLength(1);
   await expect(page.getByText('Request cancelled: another project was opened.')).toBeVisible();
 });
+
+test("stopping a request between an act's steps drops the steps not yet taken", async ({
+  page,
+}) => {
+  await openEditor(page);
+  const ref = 'A conversation at 0.0 seconds';
+  const bodies: string[] = [];
+  await page.route('https://openrouter.ai/api/v1/auth/key', (route) =>
+    route.fulfill({ json: { data: { label: 'clipper' } } }),
+  );
+  await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+    bodies.push(route.request().postData() ?? '');
+    const steps = [
+      { ref, action: 'split', args: [8] },
+      { ref, action: 'split', args: [4] },
+    ];
+    const call = {
+      id: '1',
+      type: 'function',
+      function: { name: 'act', arguments: JSON.stringify({ steps }) },
+    };
+    await route.fulfill({
+      json: { choices: [{ message: { role: 'assistant', tool_calls: [call] } }] },
+    });
+  });
+  // The person presses Stop the moment the first step lands, while the bridge awaits the second.
+  await page.evaluate(() => {
+    const stop = new MutationObserver(() => {
+      if (!document.querySelector('[aria-label="A conversation at 8.0 seconds"]')) return;
+      stop.disconnect();
+      document.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click();
+    });
+    stop.observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByLabel('OpenRouter key').fill('sk-test');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Request' }).fill('Cut it twice.');
+  await page.getByRole('textbox', { name: 'Request' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'A conversation at 8.0 seconds' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('button', { name: 'A conversation at 4.0 seconds' })).toHaveCount(0);
+  expect(bodies).toHaveLength(1);
+});
