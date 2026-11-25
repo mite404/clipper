@@ -272,13 +272,10 @@ test('pan saves with the project and reopens; untouched projects carry no pan', 
   await expect.poll(async () => carrying(await pans(page), 1)).toBeGreaterThan(0);
 });
 
-test('the master strip stays pinned at the right edge while many track strips scroll', async ({
-  page,
-}) => {
-  test.setTimeout(120000);
-  await page.setViewportSize({ width: 1280, height: 800 });
+// Reopens the demo with sixteen more audio lanes, 18 in all: a pan writes the version 4 registry
+// the extra lanes go into. Leaves the mixer open with the reopen toast gone.
+async function openManyTracks(page: Page) {
   await openEditor(page);
-  // A pan writes the version 4 registry, which then carries sixteen more audio lanes: 18 in all.
   await mixerToggle(page).click();
   const panSlider = page.getByRole('slider', { name: 'Music pan' });
   await panSlider.focus();
@@ -298,38 +295,89 @@ test('the master strip stays pinned at the right edge while many track strips sc
   const toasts = page.getByRole('region', { name: 'Notifications' }).locator('.toast');
   await expect(toasts).toHaveCount(1);
   await expect(toasts).toHaveCount(0, { timeout: 15000 });
+  await expect(page.getByTestId('mixer').locator('.strip')).toHaveCount(19);
+}
+
+// The strip under a control's centre, so an overlap fails even when the control is in the box.
+const stripAt = async (page: Page, slider: string) => {
+  const box = (await page.getByRole('slider', { name: slider, exact: true }).boundingBox())!;
+  return page.evaluate(
+    ([x, y]) =>
+      document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'),
+    [box.x + box.width / 2, box.y + box.height / 2],
+  );
+};
+
+test('the master strip stays pinned at the right edge while many track strips scroll', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openManyTracks(page);
   const mixer = page.getByTestId('mixer');
-  await expect(mixer.locator('.strip')).toHaveCount(19);
-  const { scrollWidth, clientWidth } = await mixer.evaluate((el) => ({
+  const strips = mixer.locator('.mixer-strips');
+  const { scrollWidth, clientWidth } = await strips.evaluate((el) => ({
     scrollWidth: el.scrollWidth,
     clientWidth: el.clientWidth,
   }));
   expect(scrollWidth).toBeGreaterThan(clientWidth);
-  // The strip under a control's centre, so an overlap fails even when the control is in the box.
-  const stripAt = async (slider: string) => {
-    const box = (await page.getByRole('slider', { name: slider, exact: true }).boundingBox())!;
-    return page.evaluate(
-      ([x, y]) =>
-        document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'),
-      [box.x + box.width / 2, box.y + box.height / 2],
-    );
-  };
   for (const at of [0, (scrollWidth - clientWidth) / 2, scrollWidth]) {
-    await mixer.evaluate((el, left) => (el.scrollLeft = left), at);
+    await strips.evaluate((el, left) => (el.scrollLeft = left), at);
     const area = (await mixer.boundingBox())!;
     const master = (await page.getByTestId('mixer-master').boundingBox())!;
+    const track = (await page.getByTestId('mixer-x15').boundingBox())!;
     expect(master.x).toBeGreaterThanOrEqual(area.x);
     expect(master.x + master.width).toBeLessThanOrEqual(area.x + area.width + 0.5);
-    expect(await stripAt('Master fader')).toBe('mixer-master');
-    expect(master.height).toBeCloseTo(
-      (await page.getByTestId('mixer-x15').boundingBox())!.height,
-      0,
-    );
+    expect(await stripAt(page, 'Master fader')).toBe('mixer-master');
+    // Master spans the track strips' height; it may run past them only by their scrollbar.
+    expect(master.y).toBeCloseTo(track.y, 0);
+    expect(master.y + master.height).toBeGreaterThanOrEqual(track.y + track.height - 0.5);
   }
   // Scrolled to the end, the last track strip sits clear of the pinned master.
   const last = (await page.getByTestId('mixer-x15').boundingBox())!;
   expect(last.x + last.width).toBeLessThanOrEqual(
     (await page.getByTestId('mixer-master').boundingBox())!.x,
   );
-  expect(await stripAt('Extra 15 gain')).toBe('mixer-x15');
+  expect(await stripAt(page, 'Extra 15 gain')).toBe('mixer-x15');
 });
+
+for (const width of [1280, 640, 390])
+  test(`Tab and Shift+Tab reach every lane's controls uncovered at ${width}px`, async ({
+    page,
+  }) => {
+    test.setTimeout(180000);
+    await page.setViewportSize({ width, height: 800 });
+    await openManyTracks(page);
+    // Every focused control inside the mixer must sit in the viewport and be the element at its
+    // own centre: nothing, the master strip included, may cover it.
+    const focused = () =>
+      page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el?.closest('[data-testid="mixer"]')) return null;
+        const box = el.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const y = box.top + box.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return {
+          name: el.getAttribute('aria-label') ?? el.textContent,
+          inView: box.left >= 0 && box.right <= innerWidth,
+          uncovered: !!hit && (hit === el || el.contains(hit) || hit.contains(el)),
+        };
+      });
+    const visit = async (key: 'Tab' | 'Shift+Tab', start: string) => {
+      await page.getByRole('slider', { name: start, exact: true }).focus();
+      const seen: string[] = [];
+      for (let state = await focused(); state; state = await focused()) {
+        expect(state, `${key} to ${state.name}`).toMatchObject({ inView: true, uncovered: true });
+        seen.push(String(state.name));
+        await page.keyboard.press(key);
+      }
+      return seen;
+    };
+    const forward = await visit('Tab', 'Voiceover pan');
+    expect(forward).toContain('Extra 15 gain');
+    expect(forward.at(-1)).toBe('Master fader');
+    const backward = await visit('Shift+Tab', 'Master fader');
+    expect(backward).toContain('Extra 7 pan');
+    expect(backward.at(-1)).toBe('Voiceover pan');
+  });

@@ -166,7 +166,12 @@ export function Mixer({
   const audio = tracks.filter((track): track is AudioTrack => track.kind === 'audio');
   return (
     <div className="mixer" role="region" aria-label="Audio mixer" data-testid="mixer">
-      <div className="mixer-strips">
+      {/* Focus scrolls a partly clipped control fully into the strips' viewport; the browser's own
+          focus scroll leaves one that already shows a sliver where it is. */}
+      <div
+        className="mixer-strips"
+        onFocus={(event) => event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
+      >
         {audio.map((track) => {
           const db = gainDb(track.gain); // → dB on the fader grid
           const pan = track.pan ?? 0; // → stereo position, centre when unset
@@ -204,17 +209,17 @@ export function Mixer({
             </div>
           );
         })}
-        <div className="strip master" data-testid="mixer-master">
-          <span className="strip-name">Master</span>
-          <div className="strip-body">
-            <StripMeter label="Master" live={playing} analyser={() => masterMeter.current} />
-            <Fader
-              label="Master fader"
-              db={masterGain}
-              text={`${masterGain} dB`}
-              onGain={onMasterGain}
-            />
-          </div>
+      </div>
+      <div className="strip master" data-testid="mixer-master">
+        <span className="strip-name">Master</span>
+        <div className="strip-body">
+          <StripMeter label="Master" live={playing} analyser={() => masterMeter.current} />
+          <Fader
+            label="Master fader"
+            db={masterGain}
+            text={`${masterGain} dB`}
+            onGain={onMasterGain}
+          />
         </div>
       </div>
     </div>

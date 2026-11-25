@@ -1129,17 +1129,20 @@ p {
 .mixer {
   flex: 1;
   min-height: 0;
-  overflow-x: auto;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(max-content, 1fr);
+  column-gap: 14px;
   padding: 18px 23px;
 }
-/* The scroller's content: at least the pane, and as tall as the tallest strip once a horizontal
-   scrollbar takes height from it, so every strip, the master included, stretches to one height. */
+/* Only the track strips scroll; the master strip sits beside their viewport, so no track control
+   is ever under it, and focus scrolls a control into view where it can be seen. The grid row is
+   as tall as the taller of the two, so the master spans the strips and their scrollbar. */
 .mixer-strips {
   display: flex;
   gap: 14px;
-  width: max-content;
-  min-width: 100%;
-  min-height: 100%;
+  overflow-x: auto;
 }
 .strip {
   display: flex;
@@ -1151,19 +1154,6 @@ p {
   padding: 10px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-}
-/* Sticky at the mixer's right padding (a sticky inset counts from inside the scroller's padding),
-   so it stays reachable however many track strips scroll behind it; the card-coloured spread
-   hides them in the gap beside it and in that padding. */
-.strip.master {
-  margin-left: auto;
-  position: sticky;
-  right: 0;
-  z-index: 1;
-  background: var(--card);
-  box-shadow:
-    0 0 0 14px var(--card),
-    23px 0 0 14px var(--card);
 }
 /* The name never widens its strip: it takes the strip's width from the controls and ellipsizes. */
 .strip-name {
