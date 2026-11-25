@@ -1,0 +1,219 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+// Stage points in 1920 × 1080 output pixels: inside the screen mask, inside the camera mask, and
+// the backdrop corner. Side by side puts the screen left and the camera right.
+const POINTS: [number, number][] = [
+  [600, 540],
+  [1500, 540],
+  [20, 20],
+];
+
+async function openEditor(page: Page) {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+}
+
+const clipOn = (page: Page, track: string, seconds = 0) =>
+  page
+    .getByTestId(`track-${track}`)
+    .getByRole('button', { name: new RegExp(`at ${seconds.toFixed(1)} seconds`) });
+const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
+const status = (page: Page) => page.locator('.app-footer [role="status"]');
+
+async function toggle(page: Page, clip: Locator, item: 'Hide clip' | 'Show clip') {
+  await clip.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+async function savedProject(page: Page) {
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  return JSON.parse(readFileSync((await (await saved).path())!, 'utf8'));
+}
+
+async function reopen(page: Page, file: unknown) {
+  await page.reload();
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'hide.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+}
+
+// Copy frame at `frame`, decoding the clipboard PNG's pixels at POINTS.
+async function copiedAt(page: Page, frame: number) {
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill(String(frame));
+  // Clear the clipboard so an earlier copy's status and image can't stand in for this one.
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.getByRole('button', { name: 'Copy frame', exact: true }).click();
+  await expect(status(page)).toContainText(`Frame ${frame} copied`);
+  await expect
+    .poll(() => page.evaluate(async () => (await navigator.clipboard.read())[0]?.types))
+    .toContain('image/png');
+  return page.evaluate(async (points) => {
+    const [item] = await navigator.clipboard.read();
+    const bitmap = await createImageBitmap(await item.getType('image/png'));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    return points.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+  }, POINTS);
+}
+
+const close = (a: number[], b: number[], tolerance: number) =>
+  a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
+
+test('a hidden clip keeps its dimmed place, saves, reopens, undoes, and respects locks', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await openEditor(page);
+  const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
+  const end = await playhead.getAttribute('max');
+  const s2 = clipOn(page, 'screen', 6);
+
+  await toggle(page, s2, 'Hide clip');
+  await expect(s2).toHaveAccessibleName(/, hidden$/);
+  await expect(s2).toHaveAttribute('data-hidden', 'true');
+  expect(await s2.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
+  expect(await s2.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+  // The last screen clip hidden: the timeline keeps its length and its two screen clips.
+  await expect(playhead).toHaveAttribute('max', end!);
+  await expect(
+    page.getByTestId('track-screen').getByRole('button', { name: /seconds/ }),
+  ).toHaveCount(2);
+
+  // One undo step brings it back.
+  await undo(page).click();
+  await expect(s2).not.toHaveAccessibleName(/hidden/);
+
+  // The keyboard opens the same menu: Shift+F10 on the focused clip.
+  await s2.focus();
+  await page.keyboard.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Hide clip', exact: true }).press('Enter');
+  await expect(s2).toHaveAccessibleName(/, hidden$/);
+
+  // Only the hidden clip carries the field; the shown ones save as they always did.
+  const file = await savedProject(page);
+  const saved = file.clips as { id: string; hidden?: boolean }[];
+  expect(saved.find((c) => c.id === 's2')!.hidden).toBe(true);
+  expect(saved.filter((c) => 'hidden' in c).map((c) => c.id)).toEqual(['s2']);
+
+  await reopen(page, file);
+  await expect(status(page)).toContainText('Project reopened');
+  await expect(s2).toHaveAccessibleName(/, hidden$/);
+  await toggle(page, s2, 'Show clip');
+  await expect(s2).not.toHaveAccessibleName(/hidden/);
+
+  // A locked lane offers the item disabled, and nothing changes.
+  await page.getByRole('button', { name: 'Lock Screen recording', exact: true }).click();
+  await s2.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Hide clip', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.keyboard.press('Escape');
+  await expect(s2).not.toHaveAccessibleName(/hidden/);
+
+  // Only `true` is a hidden clip; anything else is a malformed file.
+  saved.find((c) => c.id === 's2')!.hidden = false;
+  await reopen(page, file);
+  await expect(status(page)).toContainText('Could not open project.');
+  await expect(status(page)).toContainText('hidden must be true');
+});
+
+test('preview, Copy frame and the decoded export leave hidden clips out alike', async ({
+  page,
+}, info) => {
+  test.setTimeout(300000);
+  await openEditor(page);
+  // Frame 270 sits in the second screen clip, under the full-length camera.
+  const shown = await copiedAt(page, 270);
+  const screen = clipOn(page, 'screen', 6);
+  await toggle(page, screen, 'Hide clip');
+  await toggle(page, clipOn(page, 'camera'), 'Hide clip');
+  await toggle(page, clipOn(page, 'music'), 'Hide clip');
+
+  // Preview: the hidden screen and camera clips mount no video at that frame.
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('270');
+  await expect(page.getByTestId('screen-content').locator('video')).toHaveCount(0);
+  await expect(page.getByTestId('camera-content').locator('video')).toHaveCount(0);
+
+  // Copy frame: both masks fall back to what lies under them, the backdrop stays.
+  const hidden = await copiedAt(page, 270);
+  expect(close(hidden[0], shown[0], 6)).toBe(false);
+  expect(close(hidden[1], shown[1], 6)).toBe(false);
+  expect(close(hidden[2], shown[2], 6)).toBe(true);
+
+  await page.getByRole('button', { name: 'Export video', exact: true }).click();
+  await page.getByRole('button', { name: 'Render video', exact: true }).click();
+  await expect(status(page)).toContainText('Video exported', { timeout: 240000 });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Save video', exact: true }).click();
+  const download = await downloaded;
+  const file = info.outputPath(download.suggestedFilename());
+  await download.saveAs(file);
+
+  // The hidden last clips keep the timeline's 12 s.
+  const seconds = Number(
+    execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'csv=p=0',
+      file,
+    ]).toString(),
+  );
+  expect(seconds).toBeGreaterThan(11.9);
+  expect(seconds).toBeLessThan(12.2);
+
+  // The decoded frame at 9 s matches the copied one at the same points.
+  const rgb = execFileSync(
+    'ffmpeg',
+    ['-v', 'error', '-ss', '9', '-i', file, '-frames:v', '1', '-s', '1920x1080'].concat([
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgb24',
+      '-',
+    ]),
+    { maxBuffer: 16 * 1024 * 1024 },
+  );
+  for (const [i, [x, y]] of POINTS.entries()) {
+    const at = (y * 1920 + x) * 3;
+    expect(close([rgb[at], rgb[at + 1], rgb[at + 2]], hidden[i], 12)).toBe(true);
+  }
+
+  // Audio: the hidden Music clip is absent, so the mix is the voice alone.
+  const pcm = (args: string[]) =>
+    execFileSync(
+      'ffmpeg',
+      ['-v', 'error', ...args, '-f', 'f32le', '-ac', '2', '-ar', '48000', '-'],
+      {
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+  const audio = pcm(['-i', file]);
+  const reference = pcm([
+    '-i',
+    'public/media/voice.wav',
+    '-af',
+    'atrim=start=0:end=12,asetpts=PTS-STARTPTS,pan=stereo|c0=c0|c1=c0',
+  ]);
+  let squaredError = 0,
+    referenceEnergy = 0;
+  for (let i = 0; i + 4 <= Math.min(audio.length, reference.length); i += 4) {
+    const expected = reference.readFloatLE(i);
+    squaredError += (audio.readFloatLE(i) - expected) ** 2;
+    referenceEnergy += expected ** 2;
+  }
+  console.log(`hidden music export audio error ${Math.sqrt(squaredError / referenceEnergy)}`);
+  expect(Math.sqrt(squaredError / referenceEnergy)).toBeLessThan(0.12);
+});

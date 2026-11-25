@@ -1700,6 +1700,28 @@ p {
   border: 1px solid #d3d7ed;
   z-index: 1;
 }
+/* CLIP-2d: a hidden clip keeps its place, dimmed inside a dashed outline drawn over its border. */
+.clip-menu-area {
+  display: contents;
+}
+.timeline-clip[data-hidden] {
+  opacity: 0.45;
+  outline: 1px dashed var(--foreground);
+  outline-offset: -1px;
+}
+.clip-menu [data-slot='menu-item'] {
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  outline: none;
+}
+.clip-menu [data-slot='menu-item'][data-highlighted] {
+  background: #ffffff12;
+}
+.clip-menu [data-slot='menu-item'][data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
 /* A press never scales a timeline item. :active also reaches the grips inside a clip, so without
    this a trim drag shrinks the whole clip. */
 .timeline-clip:active:not(:disabled),

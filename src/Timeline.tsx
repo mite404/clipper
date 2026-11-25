@@ -30,6 +30,7 @@ import {
   type RefObject,
 } from 'react';
 import { bindDrag, createAutoScroll } from '@ui-sdk/core';
+import { Menu, MenuContent, MenuContextTrigger, MenuItem } from '@ui-sdk/react/menu';
 import { stillAt, type Asset } from './media';
 import { AgentClip } from './clip-primitive';
 import { moveZoom, resizeZoom } from './zoom-generation';
@@ -346,7 +347,7 @@ const TOGGLES = [
 // The frame Razor would cut at under the pointer, snapped to clip edges. Hover and click share it,
 // so the playhead a hover leaves is the frame the click cuts.
 function razorAt(event: MouseEvent<HTMLElement>, targets: number[], duration: number): number {
-  const lane = event.currentTarget.parentElement!.getBoundingClientRect(); // → lane box in px
+  const lane = event.currentTarget.closest('.timeline-lane')!.getBoundingClientRect(); // → lane box in px
   const at = Math.round(((event.clientX - lane.left) / lane.width) * duration); // → frame
   return snapFrame(at, targets, (SNAP_PIXELS / lane.width) * duration);
 }
@@ -408,7 +409,10 @@ function dragClip(
   },
 ) {
   if (!on.held || event.button !== 0) return;
-  const from = { x: event.clientX, width: event.currentTarget.parentElement!.clientWidth };
+  const from = {
+    x: event.clientX,
+    width: event.currentTarget.closest('.timeline-lane')!.clientWidth,
+  };
   let to = clip; // → Clip where a release would put it
   bindDrag(event.currentTarget, event.nativeEvent, {
     threshold: DRAG_THRESHOLD,
@@ -966,6 +970,39 @@ type Razor = {
   hover?: (frame: number) => void;
 };
 const NO_RAZOR: Razor = {};
+// A timeline clip's accessible name: its media, its start, and whether it is hidden.
+const clipLabel = (clip: Clip, name = 'Missing media') =>
+  `${name} at ${(clip.start / FPS).toFixed(1)} seconds${clip.hidden ? ', hidden' : ''}`;
+
+// What a clip's context menu acts on; one menu serves every clip.
+type ClipMenu = { id: string; hidden: boolean; locked: boolean };
+
+/**
+ * Wraps a Timeline so each clip opens a context menu (right-click or Shift+F10) whose one item
+ * hides or shows that clip, disabled on a locked lane. A Timeline outside it has no clip menu.
+ */
+export function ClipHideMenu({
+  onToggle,
+  children,
+}: {
+  onToggle: (id: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Menu>
+      {children}
+      <MenuContent<ClipMenu> className="select-menu clip-menu" collisionPadding={8}>
+        {({ payload }) =>
+          payload && (
+            <MenuItem disabled={payload.locked} onSelect={() => onToggle(payload.id)}>
+              {payload.hidden ? 'Show clip' : 'Hide clip'}
+            </MenuItem>
+          )
+        }
+      </MenuContent>
+    </Menu>
+  );
+}
 
 // The chapters as flags on the ruler: a press seeks to one and selects it.
 function ChapterFlags({
@@ -1167,79 +1204,89 @@ export function Timeline({
                   ? trimClip(originalClip, drag.edge, drag.delta, bounds)
                   : originalClip;
               return (
-                <AgentClip
+                <MenuContextTrigger
                   key={clip.id}
-                  clipId={clip.id}
-                  track={clip.track}
-                  start={clip.start}
-                  duration={clip.duration}
-                  offset={clip.offset}
-                  className={`timeline-clip ${selected === clip.id ? 'selected' : ''}`}
-                  aria-label={`${asset?.name ?? 'Missing media'} at ${(clip.start / FPS).toFixed(1)} seconds`}
-                  aria-pressed={selected === clip.id}
-                  data-clip={clip.id}
-                  onPointerDown={(event) => {
-                    pressX.current = event.clientX;
-                    dragClip(event, clip, duration, {
-                      held: !onRazor && !tracks.locked.includes(id),
-                      lane: (x, y) => laneAt(registry, tracks.locked, x, y, track.kind),
-                      select: () => onSelect(clip.id),
-                      preview,
-                      commit,
-                    });
+                  payload={{
+                    id: clip.id,
+                    hidden: !!clip.hidden,
+                    locked: tracks.locked.includes(id),
                   }}
-                  onPointerMove={hoverCut(
-                    onRazorHover,
-                    tracks.locked.includes(id),
-                    clip,
-                    snapTargets,
-                    duration,
-                  )}
-                  onClick={(event) => {
-                    const at = onRazor
-                      ? razorFrame(event, pressX.current, snapTargets, duration)
-                      : null;
-                    if (at === null) onSelect(clip.id);
-                    else onRazor?.(clip.id, at);
-                  }}
-                  style={{
-                    left: `${(clip.start / duration) * 100}%`,
-                    width: `${(clip.duration / duration) * 100}%`,
-                  }}
+                  className="clip-menu-area"
                 >
-                  <span className="clip-title">
-                    <span className="clip-name">{asset?.name ?? 'Missing media'}</span>
-                    <span className="clip-length">{clock(clip.duration)}</span>
-                  </span>
-                  {audio ? (
-                    <Waveform
-                      peaks={asset?.peaks ?? []}
-                      offset={clip.offset}
-                      duration={clip.duration}
-                      gain={gainFactor(clip.gain)}
-                      progress={(frame - clip.start) / clip.duration}
-                    />
-                  ) : (
-                    // A start-trim drag keeps the committed frame; release swaps it once.
-                    asset?.thumbnail && <ClipStill asset={asset} frame={originalClip.offset} />
-                  )}
-                  {!tracks.locked.includes(id) &&
-                    (['left', 'right'] as const).map((edge) => (
-                      <TrimGrip
-                        key={edge}
-                        clip={clip}
-                        edge={edge}
-                        bounds={bounds}
-                        duration={duration}
-                        disabled={!!onRazor}
-                        clips={clips}
-                        assets={assets}
-                        onTrim={onTrim}
-                        onSelect={onSelect}
-                        onPreview={setDrag}
+                  <AgentClip
+                    clipId={clip.id}
+                    track={clip.track}
+                    start={clip.start}
+                    duration={clip.duration}
+                    offset={clip.offset}
+                    className={`timeline-clip ${selected === clip.id ? 'selected' : ''}`}
+                    data-hidden={clip.hidden}
+                    aria-label={clipLabel(clip, asset?.name)}
+                    aria-pressed={selected === clip.id}
+                    data-clip={clip.id}
+                    onPointerDown={(event) => {
+                      pressX.current = event.clientX;
+                      dragClip(event, clip, duration, {
+                        held: !onRazor && !tracks.locked.includes(id),
+                        lane: (x, y) => laneAt(registry, tracks.locked, x, y, track.kind),
+                        select: () => onSelect(clip.id),
+                        preview,
+                        commit,
+                      });
+                    }}
+                    onPointerMove={hoverCut(
+                      onRazorHover,
+                      tracks.locked.includes(id),
+                      clip,
+                      snapTargets,
+                      duration,
+                    )}
+                    onClick={(event) => {
+                      const at = onRazor
+                        ? razorFrame(event, pressX.current, snapTargets, duration)
+                        : null;
+                      if (at === null) onSelect(clip.id);
+                      else onRazor?.(clip.id, at);
+                    }}
+                    style={{
+                      left: `${(clip.start / duration) * 100}%`,
+                      width: `${(clip.duration / duration) * 100}%`,
+                    }}
+                  >
+                    <span className="clip-title">
+                      <span className="clip-name">{asset?.name ?? 'Missing media'}</span>
+                      <span className="clip-length">{clock(clip.duration)}</span>
+                    </span>
+                    {audio ? (
+                      <Waveform
+                        peaks={asset?.peaks ?? []}
+                        offset={clip.offset}
+                        duration={clip.duration}
+                        gain={gainFactor(clip.gain)}
+                        progress={(frame - clip.start) / clip.duration}
                       />
-                    ))}
-                </AgentClip>
+                    ) : (
+                      // A start-trim drag keeps the committed frame; release swaps it once.
+                      asset?.thumbnail && <ClipStill asset={asset} frame={originalClip.offset} />
+                    )}
+                    {!tracks.locked.includes(id) &&
+                      (['left', 'right'] as const).map((edge) => (
+                        <TrimGrip
+                          key={edge}
+                          clip={clip}
+                          edge={edge}
+                          bounds={bounds}
+                          duration={duration}
+                          disabled={!!onRazor}
+                          clips={clips}
+                          assets={assets}
+                          onTrim={onTrim}
+                          onSelect={onSelect}
+                          onPreview={setDrag}
+                        />
+                      ))}
+                  </AgentClip>
+                </MenuContextTrigger>
               );
             })}
         </DropZone>

@@ -65,7 +65,7 @@ import {
   readMedia,
   unreadableNamesake,
 } from './media';
-import { CREATE, Timeline } from './Timeline';
+import { ClipHideMenu, CREATE, Timeline } from './Timeline';
 import { ClipEditContext } from './clip-primitive';
 import { transcribe, type Transcript } from './transcribe';
 import {
@@ -1697,6 +1697,7 @@ export function App() {
   const compositionProps = useMemo(
     () => ({
       ...edit,
+      clips: edit.clips.filter((clip) => !clip.hidden),
       zooms: markingMouse ? [] : edit.zooms,
       assets,
       muted,
@@ -1973,7 +1974,7 @@ export function App() {
         playSlices(
           mixAt(
             target,
-            editRef.current.clips,
+            editRef.current.clips.filter((clip) => !clip.hidden),
             editRef.current.tracks,
             muted,
             assetsRef.current,
@@ -2057,6 +2058,22 @@ export function App() {
         discrete,
       );
     },
+    [edit, change],
+  );
+  // Hide or show one whole clip as one undo step; change() refuses it on a locked lane.
+  const toggleHidden = useCallback(
+    (id: string) =>
+      change(
+        {
+          ...edit,
+          clips: edit.clips.map((clip) => {
+            if (clip.id !== id) return clip;
+            const { hidden, ...shown } = clip;
+            return hidden ? shown : { ...shown, hidden: true };
+          }),
+        },
+        true,
+      ),
     [edit, change],
   );
   // Chapters are one undo step per change; none left means the edit carries no list at all.
@@ -3395,40 +3412,42 @@ export function App() {
             />
           ) : (
             <ClipEditContext value={agentEdit}>
-              <Timeline
-                headers={{
-                  registry: edit.tracks,
-                  tracks: trackToggles,
-                  onToggleTrack: toggleTrackIn,
-                  onMoveTrack: moveTrackBy,
-                }}
-                drop={dragging && { media: placed(dragging), onDrop: place }}
-                clips={edit.clips}
-                assets={assets}
-                zooms={edit.zooms}
-                frame={frame}
-                duration={duration}
-                selected={selected}
-                onSelect={(id) => {
-                  setSelected(id);
-                }}
-                onSeek={seek}
-                zoomRef={timelineZoom}
-                ruler={{ chapters, points }}
-                onTrim={putClip}
-                razor={tool === 'razor' ? { cut: razor, hover: razorHover } : undefined}
-                zoomEdits={{
-                  move: (id, start) =>
-                    change({ ...edit, zooms: moveZoom(edit.zooms, id, start, duration) }),
-                  resize: (id, edge, frame) =>
-                    change({ ...edit, zooms: resizeZoom(edit.zooms, id, edge, frame, duration) }),
-                  ramp: (zoom) =>
-                    change(
-                      { ...edit, zooms: edit.zooms.map((z) => (z.id === zoom.id ? zoom : z)) },
-                      true,
-                    ),
-                }}
-              />
+              <ClipHideMenu onToggle={toggleHidden}>
+                <Timeline
+                  headers={{
+                    registry: edit.tracks,
+                    tracks: trackToggles,
+                    onToggleTrack: toggleTrackIn,
+                    onMoveTrack: moveTrackBy,
+                  }}
+                  drop={dragging && { media: placed(dragging), onDrop: place }}
+                  clips={edit.clips}
+                  assets={assets}
+                  zooms={edit.zooms}
+                  frame={frame}
+                  duration={duration}
+                  selected={selected}
+                  onSelect={(id) => {
+                    setSelected(id);
+                  }}
+                  onSeek={seek}
+                  zoomRef={timelineZoom}
+                  ruler={{ chapters, points }}
+                  onTrim={putClip}
+                  razor={tool === 'razor' ? { cut: razor, hover: razorHover } : undefined}
+                  zoomEdits={{
+                    move: (id, start) =>
+                      change({ ...edit, zooms: moveZoom(edit.zooms, id, start, duration) }),
+                    resize: (id, edge, frame) =>
+                      change({ ...edit, zooms: resizeZoom(edit.zooms, id, edge, frame, duration) }),
+                    ramp: (zoom) =>
+                      change(
+                        { ...edit, zooms: edit.zooms.map((z) => (z.id === zoom.id ? zoom : z)) },
+                        true,
+                      ),
+                  }}
+                />
+              </ClipHideMenu>
             </ClipEditContext>
           )}
           <div className="sequence-footer">

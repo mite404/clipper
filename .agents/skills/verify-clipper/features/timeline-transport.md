@@ -60,8 +60,9 @@ runs the held-pause journey (five pauses after 430 to 590 ms of playback; each r
 displayed timecode to rise by one on the arrow key and to return on Previous frame), the
 modified-key and delete/undo/clamp journeys, the one-step slider undo and the 50-edit limit. `all`
 also runs `tests/split-tools.spec.ts` for Split targets, Cmd+K and Alt+K, Razor snapping, and locks
-refusing split, delete, trim and insert while toggles save, dirty and reopen. Run
-`.agents/skills/verify-clipper/scripts/verify.mjs performance` separately for five production
+refusing split, delete, trim and insert while toggles save, dirty and reopen, and
+`tests/clip-hide.spec.ts` for whole-clip Hide/Show (CLIP-2d) across preview, Copy frame and export.
+Run `.agents/skills/verify-clipper/scripts/verify.mjs performance` separately for five production
 playback responsiveness checks without trace/video overhead.
 
 REF-31 adds `tests/transport-lifecycle.spec.ts` to `editor`: a held Space toggles once until it is
