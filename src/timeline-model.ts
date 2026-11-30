@@ -5,7 +5,14 @@ export type VisualRole = 'background' | 'screen' | 'camera';
 /** One registry entry. Visual tracks are listed back to front, audio tracks in A order. */
 export type TrackDef =
   | { id: Track; label: string; kind: 'visual'; role: VisualRole }
-  | { id: Track; label: string; kind: 'audio'; gain: number };
+  | { id: Track; label: string; kind: 'audio'; gain: number; voice?: true };
+/**
+ * Whether a track carries dialogue, so its transcribed clips become captions: an audio track
+ * flagged `voice`, or the legacy Voiceover track, which files saved before the flag name `voice`.
+ * The flag is written only when set, so those files stay as they are.
+ */
+export const isVoice = (track: TrackDef): boolean =>
+  track.kind === 'audio' && (track.voice === true || track.id === 'voice');
 export type Clip = {
   id: string;
   assetId: string;

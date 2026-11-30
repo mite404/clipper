@@ -54,6 +54,15 @@ function listChanges(
   return before.flatMap((item, i) => fieldChanges(`${prefix}.${item.id}`, item, after[i]));
 }
 
+// null means captions were added, removed, shown or hidden, or items were added, removed or
+// replaced: never part of a drag. A style or an item changing in value is, when it is a number.
+function captionChanges(before: Edit['captions'], after: Edit['captions']): Change[] | null {
+  if (!before || !after) return before === after ? [] : null;
+  if (Boolean(before.hidden) !== Boolean(after.hidden)) return null;
+  const items = listChanges('captions.items', before.items, after.items);
+  return items && [...fieldChanges('captions.style', before.style, after.style), ...items];
+}
+
 /**
  * Decides whether a proposed edit is no change, a new undo step, or more of the open one.
  * A step stays open while the same numeric values keep changing less than 800 ms apart.
@@ -71,13 +80,19 @@ export function classifyChange(
 ): HistoryStep {
   const clips = listChanges('clips', current.clips, next.clips); // → Change[] | null
   const zooms = listChanges('zooms', current.zooms, next.zooms); // → Change[] | null
+  const captions = captionChanges(current.captions, next.captions); // → Change[] | null
   // A created or reordered track, or a chapter added, removed or renamed, is a step of its own,
   // never part of a drag.
   const registry =
     JSON.stringify(current.tracks) !== JSON.stringify(next.tracks) ||
     JSON.stringify(current.chapters ?? []) !== JSON.stringify(next.chapters ?? []);
-  if (!clips || !zooms || registry) return { kind: 'push', gesture: null };
-  const changes = [...clips, ...zooms, ...fieldChanges('layout', current.layout, next.layout)];
+  if (!clips || !zooms || !captions || registry) return { kind: 'push', gesture: null };
+  const changes = [
+    ...clips,
+    ...zooms,
+    ...captions,
+    ...fieldChanges('layout', current.layout, next.layout),
+  ];
   if (!changes.length) return { kind: 'none' };
   if (discrete) return { kind: 'push', gesture: null };
   const continues =

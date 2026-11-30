@@ -30,6 +30,7 @@ import {
   shownChapters,
   DEFAULT_TRACKS,
   insertClip,
+  isVoice,
   lockedChange,
   maxTimelineScale,
   nextTimelineScale,
@@ -1157,5 +1158,36 @@ describe('the background image', () => {
     expect(isReferenced('img3', [{ clips: now }, { clips: before }, { clips: older }])).toBe(true);
     expect(isReferenced('img4', [{ clips: now }, { clips: before }, { clips: older }])).toBe(false);
     expect(isReferenced('img1', [])).toBe(false);
+  });
+});
+
+describe('voice tracks', () => {
+  const audio = (id: string, over: object = {}): TrackDef => ({
+    id,
+    label: id,
+    kind: 'audio',
+    gain: 1,
+    ...over,
+  });
+
+  it('counts an audio track flagged voice, and the legacy track with the id voice', () => {
+    expect(isVoice(audio('voice-2', { voice: true }))).toBe(true);
+    expect(isVoice(audio('voice'))).toBe(true); // → a file saved before the flag
+    expect(isVoice(DEFAULT_TRACKS.find((t) => t.id === 'voice')!)).toBe(true);
+  });
+
+  it('leaves out other audio, and a video track even when it carries the flag', () => {
+    expect(isVoice(audio('music'))).toBe(false);
+    expect(isVoice(audio('audio-1', { voice: undefined }))).toBe(false);
+    for (const track of DEFAULT_TRACKS.filter((t) => t.id !== 'voice'))
+      expect([track.id, isVoice(track)]).toEqual([track.id, false]);
+    const visual = { id: 'voice', label: 'V', kind: 'visual', role: 'screen', voice: true };
+    expect(isVoice(visual as TrackDef)).toBe(false);
+  });
+
+  it('writes no flag on the default tracks or a track it creates, so legacy files stay as they are', () => {
+    expect(DEFAULT_TRACKS.some((t) => 'voice' in t)).toBe(false);
+    const created = createTrack(DEFAULT_TRACKS, 'audio');
+    expect(created.tracks.find((t) => t.id === created.id)).not.toHaveProperty('voice');
   });
 });

@@ -8,6 +8,7 @@ import {
   type Edit,
 } from './project';
 import { cursorFixture } from './cursor.fixture';
+import { DEFAULT_SUBTITLE_STYLE } from './subtitle-style';
 import { DEFAULT_TRACKS, type TrackDef } from './timeline-model';
 import type { CursorTrack } from './cursor';
 import { resolveZooms } from './zoom-generation';
@@ -1332,6 +1333,153 @@ describe('chapters', () => {
       // Without chapters, the file never mentions them.
       const plain = await (await serializeProject(edit, [{ ...asset, url }], [])).file.text();
       expect(plain).not.toContain('chapters');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+});
+
+describe('voice tracks', () => {
+  const flagged = { id: 'voice-2', label: 'Voice 2', kind: 'audio', gain: 1, voice: true };
+  const plain = { id: 'audio-1', label: 'Audio', kind: 'audio', gain: 1 };
+  const v4 = (extra: unknown[]) => ({
+    ...project(),
+    version: 4,
+    tracks: [...structuredClone(DEFAULT_TRACKS), ...extra],
+  });
+  const withTrack = (change: object) => JSON.stringify(v4([{ ...flagged, ...change }]));
+
+  it('opens a flagged track with its flag, and one without it with none', () => {
+    const { tracks } = parseProject(JSON.stringify(v4([flagged, plain]))).edit;
+    expect(tracks.find((t) => t.id === 'voice-2')).toEqual(flagged);
+    expect(tracks.find((t) => t.id === 'audio-1')).not.toHaveProperty('voice');
+  });
+
+  it('opens a legacy file with no flag on any default track', () => {
+    const { tracks } = parseProject(JSON.stringify(project())).edit;
+    expect(tracks).toEqual(DEFAULT_TRACKS);
+    expect(JSON.stringify(tracks)).not.toContain('"voice":true');
+  });
+
+  it('saves the flag and reopens it, and a file without it never gains one', async () => {
+    const url = URL.createObjectURL(new Blob([new Uint8Array([0, 1])], { type: 'video/mp4' }));
+    try {
+      const save = async (text: string) => {
+        const opened = parseProject(text);
+        return (
+          await serializeProject(opened.edit, [{ ...asset, url }], opened.muted, {
+            locked: opened.locked,
+            selectedTracks: opened.selectedTracks,
+          })
+        ).file.text();
+      };
+      const withFlag = await save(JSON.stringify(v4([flagged])));
+      expect(JSON.parse(withFlag).tracks.at(-1)).toEqual(flagged);
+      expect(await save(withFlag)).toBe(withFlag);
+      // Saved before the flag existed: the voice track has none and gets none.
+      const before = await save(JSON.stringify(v4([plain])));
+      expect(before).not.toContain('"voice":true');
+      expect(JSON.parse(before).tracks.find((t: { id: string }) => t.id === 'voice')).toEqual(
+        DEFAULT_TRACKS.find((t) => t.id === 'voice'),
+      );
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  it.each([
+    ['false, which is never written', { voice: false }],
+    ['a string', { voice: 'yes' }],
+    ['a number', { voice: 1 }],
+    ['an array', { voice: [true] }],
+    ['null', { voice: null }],
+  ])('refuses a voice flag that is %s', (_name, change) => {
+    expect(() => parseProject(withTrack(change))).toThrow(/voice/);
+  });
+
+  it('refuses the flag on a video track', () => {
+    const visual = { id: 'bg', label: 'Bg', kind: 'visual', role: 'background', voice: true };
+    expect(() => parseProject(JSON.stringify(v4([visual])))).toThrow(/voice/);
+  });
+});
+
+describe('captions', () => {
+  const items = [
+    { id: 'a', start: 0, duration: 30, text: 'one\ntwo', speaker: 'Ann', clipId: 'clip' },
+    { id: 'b', start: 30, duration: 30, text: 'three' },
+  ];
+  const withCaptions = (captions: unknown) => JSON.stringify({ ...project(), captions });
+  const parsed = (captions: unknown) => parseProject(withCaptions(captions)).edit.captions;
+
+  it('opens a file without captions unchanged, with no captions key at all', () => {
+    expect('captions' in parseProject(JSON.stringify(project())).edit).toBe(false);
+  });
+
+  it('opens captions through the parser, filling the style from the default', () => {
+    expect(parsed({ items })).toEqual({ style: DEFAULT_SUBTITLE_STYLE, items });
+    expect(parsed({ items: [] })).toEqual({ style: DEFAULT_SUBTITLE_STYLE, items: [] });
+    expect(parsed({ items, hidden: true })).toMatchObject({ hidden: true });
+    expect(parsed({ items, style: { size: 40 } })?.style.size).toBe(40);
+  });
+
+  it.each([
+    ['null', null, /^captions/],
+    ['an array', [], /^captions/],
+    ['items that are not a list', { items: {} }, /^captions/],
+    ['an unknown field', { items, bogus: 1 }, /^captions/],
+    ['overlapping items', { items: [items[0], { ...items[1], start: 29 }] }, /^captions/],
+    ['a repeated ID', { items: [items[0], { ...items[1], id: 'a' }] }, /^captions/],
+    ['a fractional frame', { items: [{ ...items[0], start: 0.5 }] }, /^captions/],
+    ['text that is not clean', { items: [{ ...items[0], text: ' one' }] }, /^captions/],
+    ['a bad style', { items, style: { size: 1 } }, /^subtitleStyle/],
+    ['hidden that is false', { items, hidden: false }, /^captions/],
+  ])('refuses %s', (_name, captions, message) => {
+    expect(() => parseProject(withCaptions(captions))).toThrow(message);
+  });
+
+  it('saves and reopens them, a second save is byte-identical, and the version stays', async () => {
+    const url = URL.createObjectURL(new Blob([new Uint8Array([0, 1])], { type: 'video/mp4' }));
+    try {
+      const captions = {
+        style: { ...DEFAULT_SUBTITLE_STYLE, size: 40 },
+        items,
+        hidden: true as const,
+      };
+      const first = await (
+        await serializeProject({ ...edit, captions }, [{ ...asset, url }], [])
+      ).file.text();
+      expect(JSON.parse(first).version).toBe(2);
+      expect(JSON.parse(first).captions).toEqual(captions);
+      const reopened = parseProject(first);
+      expect(reopened.edit.captions).toEqual(captions);
+      const second = await (
+        await serializeProject(reopened.edit, [{ ...asset, url }], [])
+      ).file.text();
+      expect(second).toBe(first);
+      // Without captions, the file never mentions them.
+      const plain = await (await serializeProject(edit, [{ ...asset, url }], [])).file.text();
+      expect(plain).not.toContain('captions');
+      // Empty captions are still captions: turned on, nothing built yet.
+      const empty = await (
+        await serializeProject(
+          { ...edit, captions: { style: DEFAULT_SUBTITLE_STYLE, items: [] } },
+          [{ ...asset, url }],
+          [],
+        )
+      ).file.text();
+      expect(JSON.parse(empty).captions.items).toEqual([]);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  it('refuses to save captions that would not open again', async () => {
+    const url = URL.createObjectURL(new Blob([new Uint8Array([0, 1])], { type: 'video/mp4' }));
+    try {
+      const bad = { style: DEFAULT_SUBTITLE_STYLE, items: [items[0], { ...items[1], start: 10 }] };
+      await expect(
+        serializeProject({ ...edit, captions: bad }, [{ ...asset, url }], []),
+      ).rejects.toThrow(/^captions/);
     } finally {
       URL.revokeObjectURL(url);
     }

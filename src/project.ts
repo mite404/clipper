@@ -31,6 +31,7 @@ import {
 import { parseCursorTrack, type CursorTrack } from './cursor';
 import { screenTracks } from './cursor-render';
 import type { Transcript } from './transcribe';
+import { parseCaptions, type Captions } from './subtitle-style';
 
 /** The undoable edit. `tracks` is the ordered registry every clip's `track` resolves through. */
 export type Edit = {
@@ -40,6 +41,8 @@ export type Edit = {
   tracks: TrackDef[];
   /** In frame order, one per frame; absent when there are none. */
   chapters?: Chapter[];
+  /** Burned-in subtitles stored as items on the timeline; absent when there are none. */
+  captions?: Captions;
 };
 /** A source anchor from files saved before zooms were pinned (D-1); only open reads it. */
 export type ZoomAnchor = { assetId: string; clipId: string; start: number; x: number; y: number };
@@ -75,12 +78,25 @@ function frame(value: unknown, field: string, min = 0): number {
   return result;
 }
 
+// The voice flag is written only when set, so false is not a value a file may hold.
+function voiceFlag(value: unknown, field: string): true {
+  if (value !== true) throw new Error(`${field} must be true when present.`);
+  return true;
+}
+
 function trackDef(value: unknown, i: number): TrackDef {
   const item = object(value, `tracks[${i}]`);
   const id = string(item.id, `tracks[${i}].id`);
   const label = string(item.label, `tracks[${i}].label`);
   if (item.kind === 'audio')
-    return { id, label, kind: 'audio', gain: number(item.gain, `tracks[${i}].gain`, 0, 16) };
+    return {
+      id,
+      label,
+      kind: 'audio',
+      gain: number(item.gain, `tracks[${i}].gain`, 0, 16),
+      ...(item.voice !== undefined && { voice: voiceFlag(item.voice, `tracks[${i}].voice`) }),
+    };
+  if (item.voice !== undefined) throw new Error(`tracks[${i}].voice applies to audio tracks.`);
   if (item.kind !== 'visual') throw new Error(`tracks[${i}].kind must be visual or audio.`);
   if (item.role !== 'background' && item.role !== 'screen' && item.role !== 'camera')
     throw new Error(`tracks[${i}].role must be background, screen or camera.`);
@@ -472,6 +488,7 @@ export function parseProject(text: string): {
 
   const layout = layoutOf(root.layout); // → Layout
   const marked = chapters(root.chapters);
+  const captions = root.captions === undefined ? undefined : parseCaptions(root.captions);
   // Track toggles validate like muted. Files saved before locks and track selection omit them.
   const toggles = (field: 'muted' | 'solo' | 'locked' | 'selectedTracks', fallback?: unknown[]) => {
     const list = array(root[field] === undefined ? fallback : root[field], field).map(track);
@@ -479,7 +496,14 @@ export function parseProject(text: string): {
     return list;
   };
   return {
-    edit: { clips, zooms, layout, tracks, ...(marked.length && { chapters: marked }) },
+    edit: {
+      clips,
+      zooms,
+      layout,
+      tracks,
+      ...(marked.length && { chapters: marked }),
+      ...(captions && { captions }),
+    },
     media,
     muted: toggles('muted'),
     solo: toggles('solo', []),

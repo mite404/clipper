@@ -4,6 +4,7 @@ import {
   MAX_FRAMES,
   audible,
   covers,
+  isVoice,
   type Clip,
   type Track,
   type TrackDef,
@@ -77,12 +78,6 @@ export function cuesForUse(use: Use, segments: Segment[]): Cue[] {
   });
 }
 
-// ponytail: a stand-in for TrackDef until the registry carries `voice` (CLIP-33 2b), which then
-// makes this just TrackDef.
-type VoiceTrack = TrackDef & { voice?: true };
-// The one rule for which tracks are dialogue.
-const isVoice = (track: VoiceTrack) => track.kind === 'audio' && track.voice === true;
-
 /** A clip that carries dialogue, with the segments of its source. */
 export type VoiceUse = { clip: Clip; segments: Segment[]; rank: number };
 
@@ -93,7 +88,7 @@ export type VoiceUse = { clip: Clip; segments: Segment[]; rank: number };
  */
 export function voiceUses(
   clips: Clip[],
-  tracks: VoiceTrack[],
+  tracks: TrackDef[],
   muted: Track[],
   solo: Track[],
   sources: { id: string; transcript?: { segments: Segment[] } }[],

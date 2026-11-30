@@ -1,7 +1,8 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { classifyChange, sameCursor, type Gesture } from './history';
 import type { CursorTrack } from './cursor';
 import type { Edit } from './project';
+import { DEFAULT_SUBTITLE_STYLE, type Caption } from './subtitle-style';
 import { DEFAULT_TRACKS, createTrack, moveTrack } from './timeline-model';
 
 const base: Edit = {
@@ -191,4 +192,135 @@ it('treats cursor tracks as one undo value only for equal recording, offset and 
   ).toBe(false);
   expect(sameCursor(track, undefined)).toBe(false);
   expect(sameCursor(undefined, track)).toBe(false);
+});
+
+describe('captions', () => {
+  const [a, b, c]: Caption[] = [
+    { id: 'a', start: 0, duration: 30, text: 'one' },
+    { id: 'b', start: 30, duration: 30, text: 'two', speaker: 'Ann' },
+    { id: 'c', start: 90, duration: 30, text: 'three', speaker: 'Ann' },
+  ];
+  const captioned = (edit: Edit, items: Caption[], style = DEFAULT_SUBTITLE_STYLE): Edit => ({
+    ...edit,
+    captions: { style, items },
+  });
+  const start = captioned(base, [a, b, c]);
+  const items = (edit: Edit) => edit.captions!.items;
+  const mapItem = (edit: Edit, id: string, change: object): Edit =>
+    captioned(
+      edit,
+      items(edit).map((item) => (item.id === id ? { ...item, ...change } : item)),
+      edit.captions!.style,
+    );
+  const nudge = (edit: Edit) => mapItem(edit, 'b', { start: items(edit)[1].start + 1 });
+
+  it('makes captions turned on, hidden, shown and removed each a step of its own', () => {
+    const hidden = (edit: Edit): Edit => ({
+      ...edit,
+      captions: { ...edit.captions!, hidden: true },
+    });
+    const shown = (edit: Edit): Edit => {
+      const { hidden: _hidden, ...captions } = edit.captions!;
+      return { ...edit, captions };
+    };
+    const removed = (edit: Edit): Edit => {
+      const { captions: _captions, ...rest } = edit;
+      return rest;
+    };
+    expect(
+      run(base, [
+        [0, (edit) => captioned(edit, [a])],
+        [10, hidden],
+        [20, shown],
+        [30, removed],
+      ]),
+    ).toEqual(['push', 'push', 'push', 'push']);
+  });
+
+  it('merges the number changes of a caption nudge, and makes a text edit its own step', () => {
+    expect(
+      run(start, [
+        [0, nudge],
+        [10, nudge],
+        [20, (edit) => mapItem(edit, 'b', { text: 'dos' })],
+        [30, nudge],
+      ]),
+    ).toEqual(['push', 'merge', 'push', 'push']);
+  });
+
+  it('merges a clip drag that carries its captions, as it merges without them', () => {
+    const carry = (edit: Edit): Edit => ({
+      ...nudge(edit),
+      clips: edit.clips.map((clip) =>
+        clip.id === 'a' ? { ...clip, start: clip.start + 1 } : clip,
+      ),
+    });
+    expect(
+      run(start, [
+        [0, carry],
+        [10, carry],
+        [20, carry],
+      ]),
+    ).toEqual(['push', 'merge', 'merge']);
+  });
+
+  it('merges the number drag of a subtitle style and makes a colour change its own step', () => {
+    const style = (edit: Edit, change: object) =>
+      captioned(edit, items(edit), { ...edit.captions!.style, ...change });
+    expect(
+      run(start, [
+        [0, (edit) => style(edit, { size: 33 })],
+        [10, (edit) => style(edit, { size: 34 })],
+        [20, (edit) => style(edit, { color: '#ffcc00' })],
+        [30, (edit) => style(edit, { size: 35 })],
+      ]),
+    ).toEqual(['push', 'merge', 'push', 'push']);
+  });
+
+  it('makes a speaker rename across every caption one step, even mid-drag', () => {
+    const rename = (edit: Edit): Edit =>
+      captioned(
+        edit,
+        items(edit).map((item) => (item.speaker === 'Ann' ? { ...item, speaker: 'Annie' } : item)),
+        edit.captions!.style,
+      );
+    expect(run(start, [[0, rename]])).toEqual(['push']);
+    expect(
+      run(start, [
+        [0, nudge],
+        [10, rename],
+        [20, nudge],
+      ]),
+    ).toEqual(['push', 'push', 'push']);
+  });
+
+  it('makes captions split, merged, deleted or rebuilt a step of their own, even mid-drag', () => {
+    const split = (edit: Edit) =>
+      captioned(
+        edit,
+        [a, { ...b, duration: 10 }, { ...b, id: 'b2', start: 40, duration: 20 }, c],
+        edit.captions!.style,
+      );
+    const merged = (edit: Edit) => captioned(edit, [a, c], edit.captions!.style);
+    const rebuilt = (edit: Edit) =>
+      captioned(
+        edit,
+        items(edit).map((item) => ({ ...item, id: `n-${item.id}` })),
+        edit.captions!.style,
+      );
+    expect(
+      run(start, [
+        [0, nudge],
+        [10, split],
+        [20, nudge],
+        [30, merged],
+        [40, rebuilt],
+      ]),
+    ).toEqual(['push', 'push', 'push', 'push', 'push']);
+  });
+
+  it('ignores a caption edit that is equal in value', () => {
+    const same = (edit: Edit) => JSON.parse(JSON.stringify(edit)) as Edit;
+    expect(run(start, [[0, same]])).toEqual(['none']);
+  });
 });
