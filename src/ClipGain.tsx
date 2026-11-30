@@ -21,6 +21,7 @@ export function ClipGain({
     onScrub: (db: number) => void;
     onStart: () => void;
     onEnd: (canceled: boolean) => void;
+    onMove: (apply: () => void) => void;
   };
   label?: string;
 }) {

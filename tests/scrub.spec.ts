@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 async function openEditor(page: Page) {
   await page.goto('/');
@@ -201,4 +202,212 @@ test('a zoom scrubs by frames, stops at its neighbour and says so once', async (
   // The whole drag, from 6 s to where it stopped, is one undo step.
   await undo(page).click();
   await expect(start).toHaveValue('6');
+});
+
+// REF-73: a drag owns only its own pointer moves. Any other edit, Undo included, first ends it as
+// one step from its start value (none at net zero), then applies; the drag then ignores moves
+// until release.
+
+// Presses a label's text and returns how to move the held pointer `dx` px from the press.
+async function press(page: Page, label: Locator) {
+  await label.scrollIntoViewIfNeeded();
+  const box = (await label.boundingBox())!;
+  const [x, y] = [box.x + 3, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return (dx: number) => page.mouse.move(x + dx, y, { steps: 6 });
+}
+const radiusOf = (page: Page) => page.getByRole('slider', { name: 'Corner radius' });
+const warnsOnUnload = (page: Page) =>
+  page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+async function savedLayout(page: Page) {
+  const saving = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  return JSON.parse(readFileSync((await (await saving).path())!, 'utf8')).layout;
+}
+// A typed radius of 30 as its own step, past the 800 ms window a drag could fold into.
+async function typedRadius(page: Page) {
+  await radiusOf(page).fill('30');
+  await page.waitForTimeout(900);
+}
+
+test('Undo mid-drag takes the drag back, and the release adds nothing', async ({ page }) => {
+  await openEditor(page);
+  await typedRadius(page);
+  const move = await press(page, radiusLabel(page));
+  await move(20);
+  await expect(radiusOf(page)).toHaveValue('40');
+  await undo(page).dispatchEvent('click');
+  await expect(radiusOf(page)).toHaveValue('30');
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('30');
+  await undo(page).click();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a drag carried on after Undo changes nothing more', async ({ page }) => {
+  await openEditor(page);
+  await typedRadius(page);
+  const move = await press(page, radiusLabel(page));
+  await move(20);
+  await undo(page).dispatchEvent('click');
+  await expect(radiusOf(page)).toHaveValue('30');
+  await move(60);
+  await expect(radiusOf(page)).toHaveValue('30');
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('30');
+  await undo(page).click();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('another Inspector control keyed mid-drag ends the drag as its own step', async ({ page }) => {
+  await openEditor(page);
+  const shadow = page.getByRole('slider', { name: 'Panel shadow', exact: true });
+  await expect(shadow).toHaveValue('0');
+  const move = await press(page, radiusLabel(page));
+  await move(12);
+  await expect(radiusOf(page)).toHaveValue('28');
+  await shadow.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(shadow).toHaveValue('1');
+  await move(40);
+  await expect(radiusOf(page)).toHaveValue('28');
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('28');
+  await expect(shadow).toHaveValue('1');
+  await undo(page).click();
+  await expect(shadow).toHaveValue('0');
+  await expect(radiusOf(page)).toHaveValue('28');
+  await undo(page).click();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+});
+
+// Presses a mixer strip's vertical fader low down and returns how to sweep it up, still held, to
+// a reading, and how to move it far away.
+async function holdFader(page: Page, name: string) {
+  const fader = page.getByRole('slider', { name, exact: true });
+  const box = (await fader.boundingBox())!;
+  const x = box.x + box.width / 2;
+  let y = box.y + box.height * 0.75;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return {
+    fader,
+    to: async (db: string) => {
+      for (; y > box.y; y--) {
+        await page.mouse.move(x, y);
+        if ((await fader.getAttribute('aria-valuetext')) === db) return;
+      }
+      throw new Error(`No pixel reads ${db}`);
+    },
+    away: () => page.mouse.move(x, box.y + box.height * 0.05, { steps: 6 }),
+  };
+}
+
+test('another fader keyed mid fader drag ends the drag as its own step', async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  const music = page.getByRole('slider', { name: 'Music gain' });
+  const { fader: voice, to, away } = await holdFader(page, 'Voiceover gain');
+  await to('-2.0 dB');
+  const before = (await music.getAttribute('aria-valuetext'))!;
+  await music.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(music).not.toHaveAttribute('aria-valuetext', before);
+  const keyed = (await music.getAttribute('aria-valuetext'))!;
+  await away();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await page.mouse.up();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await expect(music).toHaveAttribute('aria-valuetext', keyed);
+  await undo(page).click();
+  await expect(music).toHaveAttribute('aria-valuetext', before);
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a drag back to its start value adds no step and reads as saved', async ({ page }) => {
+  await openEditor(page);
+  // Empty history: nothing to undo, nothing to warn about.
+  let move = await press(page, radiusLabel(page));
+  await move(40);
+  await expect(radiusOf(page)).toHaveValue('42');
+  await move(0);
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+  expect(await warnsOnUnload(page)).toBe(false);
+  // With history, after a Save: still saved, and Undo still takes the typed edit.
+  await typedRadius(page);
+  await savedLayout(page);
+  move = await press(page, radiusLabel(page));
+  await move(40);
+  await expect(radiusOf(page)).toHaveValue('50');
+  await move(0);
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('30');
+  expect(await warnsOnUnload(page)).toBe(false);
+  await undo(page).click();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a screen mask X drag from no mask is one step, cleared on the way or not', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const x = page.getByLabel('screen mask x');
+  const start = Number(await x.inputValue());
+  const label = page.locator('.crop-controls label', { has: x });
+  expect((await savedLayout(page)).screenMask).toBeUndefined();
+  let move = await press(page, label);
+  await move(18);
+  await page.mouse.up();
+  await expect(x).toHaveValue(String(start + 9));
+  expect((await savedLayout(page)).screenMask.x).toBe(start + 9);
+  await undo(page).click();
+  await expect(x).toHaveValue(String(start));
+  expect((await savedLayout(page)).screenMask).toBeUndefined();
+  await expect(undo(page)).toBeDisabled();
+  // Back at the start the bounds match the default and the mask clears; the drag carries on.
+  move = await press(page, label);
+  await move(18);
+  await move(0);
+  await move(8);
+  await page.mouse.up();
+  await expect(x).toHaveValue(String(start + 4));
+  expect((await savedLayout(page)).screenMask.x).toBe(start + 4);
+  await undo(page).click();
+  await expect(x).toHaveValue(String(start));
+  expect((await savedLayout(page)).screenMask).toBeUndefined();
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a screen mask X drag right after a typed Y keeps the Y', async ({ page }) => {
+  await openEditor(page);
+  const x = page.getByLabel('screen mask x');
+  const y = page.getByLabel('screen mask y');
+  const [x0, y0] = [Number(await x.inputValue()), Number(await y.inputValue())];
+  // The press on X's label blurs Y, which commits it just before the drag starts.
+  await y.fill(String(y0 + 7));
+  const move = await press(page, page.locator('.crop-controls label', { has: x }));
+  await move(10);
+  await page.mouse.up();
+  await expect(x).toHaveValue(String(x0 + 5));
+  await expect(y).toHaveValue(String(y0 + 7));
+  await undo(page).click();
+  await expect(x).toHaveValue(String(x0));
+  await expect(y).toHaveValue(String(y0 + 7));
+  await undo(page).click();
+  await expect(y).toHaveValue(String(y0));
+  await expect(undo(page)).toBeDisabled();
 });

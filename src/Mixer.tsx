@@ -1,4 +1,4 @@
-import type { ChangeEvent, RefObject } from 'react';
+import type { ChangeEvent, PointerEvent, RefObject } from 'react';
 import { AudioToggles, type TrackToggles } from './Timeline';
 import { useMeterLevel } from './audio-meter';
 import { MeterLeds } from './components';
@@ -6,20 +6,38 @@ import { GAIN_LIMITS, PAN_LIMITS, gainDb, type Track, type TrackDef } from './ti
 
 type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
+// The app's scrub-gesture callbacks a slider shares.
+type Scrub = {
+  onScrubStart: () => void;
+  onScrubEnd: (canceled: boolean) => void;
+  /** Runs one of the drag's own moves, so the app can tell it from other edits. */
+  onScrubMove: (apply: () => void) => void;
+};
+
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
-// control and no undo step can start; live edits and one committed gesture otherwise.
+// control and no undo step can start; live edits and one committed gesture otherwise. Only the
+// pressed slider's changes are the drag's own (`data-held`); any other is an edit of its own.
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
-  onScrubStart?: () => void,
-  onScrubEnd?: (canceled: boolean) => void,
+  scrub?: Scrub,
 ) {
   if (locked) return { disabled: true };
   return {
     disabled: false,
-    onPointerDown: onScrubStart,
-    onChange: (event: ChangeEvent<T>) => onValue(Number(event.target.value)),
-    onPointerUp: () => onScrubEnd?.(false),
+    onPointerDown: (event: PointerEvent<T>) => {
+      event.currentTarget.dataset.held = '';
+      scrub?.onScrubStart();
+    },
+    onChange: (event: ChangeEvent<T>) => {
+      const apply = () => onValue(Number(event.target.value));
+      if (scrub && 'held' in event.currentTarget.dataset) scrub.onScrubMove(apply);
+      else apply();
+    },
+    onPointerUp: (event: PointerEvent<T>) => {
+      delete event.currentTarget.dataset.held;
+      scrub?.onScrubEnd(false);
+    },
   };
 }
 
@@ -56,15 +74,13 @@ function PanControl({
   pan,
   disabled,
   onPan,
-  onScrubStart,
-  onScrubEnd,
+  scrub,
 }: {
   label: string;
   pan: number;
   disabled?: boolean;
   onPan: (pan: number) => void;
-  onScrubStart: () => void;
-  onScrubEnd: (canceled: boolean) => void;
+  scrub: Scrub;
 }) {
   return (
     <label className="strip-pan">
@@ -76,7 +92,7 @@ function PanControl({
         step={PAN_LIMITS.step}
         value={pan}
         aria-valuetext={panText(pan)}
-        {...gesture(disabled === true, onPan, onScrubStart, onScrubEnd)}
+        {...gesture(disabled === true, onPan, scrub)}
       />
       <output>{panText(pan)}</output>
     </label>
@@ -90,8 +106,7 @@ function Fader({
   text,
   disabled,
   onGain,
-  onScrubStart,
-  onScrubEnd,
+  scrub,
 }: {
   label: string;
   db: number;
@@ -99,8 +114,8 @@ function Fader({
   text: string;
   disabled?: boolean;
   onGain: (db: number) => void;
-  onScrubStart?: () => void;
-  onScrubEnd?: (canceled: boolean) => void;
+  /** Absent on the master fader, which is outside undo. */
+  scrub?: Scrub;
 }) {
   return (
     <label className="strip-gain">
@@ -113,7 +128,7 @@ function Fader({
         step={GAIN_LIMITS.step}
         value={db}
         aria-valuetext={text}
-        {...gesture(disabled === true, onGain, onScrubStart, onScrubEnd)}
+        {...gesture(disabled === true, onGain, scrub)}
       />
       <output>{text}</output>
     </label>
@@ -146,9 +161,8 @@ export function Mixer({
   onGain,
   onPan,
   onMasterGain,
-  onScrubStart,
-  onScrubEnd,
-}: {
+  ...scrub
+}: Scrub & {
   tracks: TrackDef[];
   toggles: TrackToggles;
   locked: Track[];
@@ -160,8 +174,6 @@ export function Mixer({
   onGain: (track: Track, db: number) => void;
   onPan: (track: Track, pan: number) => void;
   onMasterGain: (db: number) => void;
-  onScrubStart: () => void;
-  onScrubEnd: (canceled: boolean) => void;
 }) {
   const audio = tracks.filter((track): track is AudioTrack => track.kind === 'audio');
   return (
@@ -179,8 +191,7 @@ export function Mixer({
                 pan={pan}
                 disabled={isLocked}
                 onPan={(value) => onPan(track.id, value)}
-                onScrubStart={onScrubStart}
-                onScrubEnd={onScrubEnd}
+                scrub={scrub}
               />
               <div className="strip-toggles">
                 <AudioToggles track={track} tracks={toggles} onToggleTrack={onToggleTrack} />
@@ -197,8 +208,7 @@ export function Mixer({
                   text={`${db.toFixed(1)} dB`}
                   disabled={isLocked}
                   onGain={(value) => onGain(track.id, value)}
-                  onScrubStart={onScrubStart}
-                  onScrubEnd={onScrubEnd}
+                  scrub={scrub}
                 />
               </div>
             </div>

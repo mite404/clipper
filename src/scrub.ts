@@ -47,7 +47,13 @@ type ScrubField = StepRange & {
   onStart?: () => void;
   /** The drag ended; when `canceled`, the caller puts the start value back. */
   onEnd?: (canceled: boolean) => void;
+  /** Runs each pointer move's onScrub, so the caller can tell the drag's own edits from others. */
+  onMove?: (apply: () => void) => void;
 };
+
+// Each label's field from its latest render: a drag reads its callbacks from there, so an edit
+// committed as the press lands (a blurred draft) is not overwritten by press-time state.
+const latest = new WeakMap<Element, ScrubField>();
 
 /**
  * Props for a field's `<label>`: drag it sideways to change the value. The input inside keeps its
@@ -60,28 +66,32 @@ type ScrubField = StepRange & {
 export function scrub(field: ScrubField) {
   return {
     'data-scrub': '',
+    ref: (label: HTMLElement | null) => void (label && latest.set(label, field)),
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.button !== 0 || event.pointerType === 'touch') return;
       if ((event.target as Element).closest('input, select')) return;
+      const label = event.currentTarget;
+      const now = () => latest.get(label) ?? field; // → the field's latest callbacks
       let raw = field.value;
       let value = field.value;
       let started = false;
-      bindDrag(event.currentTarget, event.nativeEvent, {
+      bindDrag(label, event.nativeEvent, {
         threshold: DRAG_THRESHOLD,
         cancelOnEscape: true,
         onStart: () => {
           started = true;
-          field.onStart?.();
+          now().onStart?.();
         },
         onMove: ({ movementX, event: move }) => {
           raw = scrubBy(raw, movementX, move, field);
           const next = scrubSnap(raw, field);
           if (next === value) return;
           value = next;
-          field.onScrub(next);
+          const { onScrub, onMove = (apply) => apply() } = now();
+          onMove(() => onScrub(next));
         },
         // bindDrag also ends a plain click, which only the native label should answer.
-        onEnd: (_event, canceled) => started && field.onEnd?.(canceled),
+        onEnd: (_event, canceled) => started && now().onEnd?.(canceled),
       });
     },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {

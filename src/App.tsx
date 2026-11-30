@@ -1187,6 +1187,7 @@ export function Inspector({
   duration,
   onScrubStart,
   onScrubEnd,
+  onScrubMove,
   background,
   children,
 }: {
@@ -1199,13 +1200,22 @@ export function Inspector({
   /** A label drag starts and ends: its edits apply live and the app records them as one undo step. */
   onScrubStart?: () => void;
   onScrubEnd?: (canceled: boolean) => void;
+  /** Runs one of the drag's own moves, so the app can tell it from other edits. */
+  onScrubMove?: (apply: () => void) => void;
   /** The background image control, shown under the backdrop colours. */
   background?: ReactNode;
   children?: ReactNode;
 }) {
   // Props that make a field's label draggable, from the field's value, bounds and setter.
   const drag = (value: number, range: StepRange, onScrub: (value: number) => void) =>
-    scrub({ ...range, value, onScrub, onStart: onScrubStart, onEnd: onScrubEnd });
+    scrub({
+      ...range,
+      value,
+      onScrub,
+      onStart: onScrubStart,
+      onEnd: onScrubEnd,
+      onMove: onScrubMove,
+    });
   return (
     <aside id="inspector-pane" className="inspector">
       <div className="section-title">
@@ -1767,10 +1777,11 @@ export function App() {
         setMessage(`${labelOf(edit.tracks, refused)} is locked.`);
         return false;
       }
-      const step = classifyChange(edit, proposed, gesture.current, performance.now(), discrete); // → HistoryStep
+      const { now } = endScrub(); // → the edit this change applies over
+      const step = classifyChange(now, proposed, gesture.current, performance.now(), discrete); // → HistoryStep
       if (step.kind === 'none') return true;
       gesture.current = step.gesture;
-      if (step.kind === 'push') setHistory((previous) => [...previous.slice(-49), edit]);
+      if (step.kind === 'push') setHistory((previous) => [...previous.slice(-49), now]);
       setEdit(proposed);
       return true;
     },
@@ -1794,6 +1805,7 @@ export function App() {
   const commitCursor = (assetId: string, url: string, cursor: CursorTrack | undefined) => {
     const source = latestAssets.current.find((a) => a.id === assetId);
     if (!source || source.url !== url || sameCursor(source.cursor, cursor)) return false;
+    endScrub();
     gesture.current = null;
     setHistory((previous) => [...previous.slice(-49), { assetId, cursor: source.cursor }]);
     setAssets((all) => all.map((a) => (a.id === assetId ? { ...a, cursor } : a)));
@@ -1880,23 +1892,47 @@ export function App() {
     const clip = showingClip(shown, tracks, frameRef.current);
     return assets.find((a) => a.id === clip?.assetId);
   };
-  // A label drag edits live from the edit it started on: no history until it ends, then one step,
-  // or the start edit back when it is cancelled. `latest` is the last edit it made.
-  const scrubbing = useRef<{ from: Edit; latest: Edit } | null>(null);
-  const scrubStart = () => (scrubbing.current = { from: edit, latest: edit });
+  // A label or fader drag edits live from the edit it started on: no history until it ends, then
+  // one step, or the start edit back when it is cancelled. It owns only its own pointer moves: any
+  // other edit, Undo included, ends it first, and it then ignores moves until release (`over`).
+  // `latest` is the last edit it made. No merging or rebasing: what ended it stays its own step.
+  const scrubbing = useRef<{ from: Edit; latest: Edit; over: boolean } | null>(null);
+  // True while one of the drag's own moves runs.
+  const moving = useRef(false);
+  const scrubStart = () => (scrubbing.current = { from: edit, latest: edit, over: false });
+  // Ends a live drag: one step from its start value, or at net zero none and the start edit back,
+  // so the project reads as saved. `now` is the edit after it and `step` the step it made.
+  function endScrub(): { now: Edit; step?: Edit } {
+    const drag = scrubbing.current;
+    if (!drag || drag.over) return { now: editRef.current };
+    drag.over = true;
+    gesture.current = null;
+    if (classifyChange(drag.from, drag.latest, null, 0).kind === 'none') {
+      setEdit(drag.from);
+      return { now: drag.from };
+    }
+    setHistory((previous) => [...previous.slice(-49), drag.from]);
+    return { now: drag.latest, step: drag.from };
+  }
   const scrubEnd = (canceled: boolean) => {
     const drag = scrubbing.current;
+    if (canceled && drag && !drag.over) setEdit(drag.from);
+    else endScrub();
     scrubbing.current = null;
-    if (!drag) return;
-    if (canceled) return setEdit(drag.from);
-    if (classifyChange(drag.from, drag.latest, null, 0).kind === 'none') return;
-    gesture.current = null;
-    setHistory((previous) => [...previous.slice(-49), drag.from]);
   };
-  // Inspector edits go live during a drag and through history otherwise.
+  const scrubMove = (apply: () => void) => {
+    moving.current = true;
+    try {
+      apply();
+    } finally {
+      moving.current = false;
+    }
+  };
+  // Inspector edits: a drag's own moves go live, anything else through history.
   const inspect = (proposed: Edit) => {
     const drag = scrubbing.current;
-    if (!drag) return change(proposed);
+    if (!drag || !moving.current) return change(proposed);
+    if (drag.over) return;
     drag.latest = proposed;
     setEdit(proposed);
   };
@@ -1923,7 +1959,12 @@ export function App() {
   // past the lock that change() enforces.
   const gainScrub =
     selectedClip && !locked.includes(selectedClip.track)
-      ? { onScrub: (db: number) => inspect(gainEdit(db)), onStart: scrubStart, onEnd: scrubEnd }
+      ? {
+          onScrub: (db: number) => inspect(gainEdit(db)),
+          onStart: scrubStart,
+          onEnd: scrubEnd,
+          onMove: scrubMove,
+        }
       : undefined;
   // Saved state is the identity of the saved edit and cursor tracks, never the undo history, which
   // keeps only 50 steps: undo restores earlier edits by identity, so undoing back reads as saved.
@@ -1954,7 +1995,10 @@ export function App() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [working]);
   const undo = useCallback(() => {
-    const previous = history.at(-1);
+    // A live drag ends first, as its own step that this Undo then takes back.
+    const { step } = endScrub();
+    const steps = step ? [...history, step] : history;
+    const previous = steps.at(-1);
     if (!previous) return;
     if (isCursorStep(previous)) {
       gesture.current = null;
@@ -1964,7 +2008,7 @@ export function App() {
         all.map((a) => (a.id === previous.assetId ? { ...a, cursor: previous.cursor } : a)),
       );
     } else setEdit(previous);
-    setHistory(history.slice(0, -1));
+    setHistory(steps.slice(0, -1));
     setMessage('Undid last edit.');
   }, [history]);
   // A paused seek sounds a short slice of the mix, so edit points can be found by ear. Seeks that
@@ -2659,6 +2703,7 @@ export function App() {
           project.edit.tracks,
         ),
       };
+      endScrub();
       setEdit(opened);
       setSavedEdit(opened);
       setMuted(project.muted);
@@ -3421,6 +3466,7 @@ export function App() {
               onMasterGain={setRecordingGain}
               onScrubStart={scrubStart}
               onScrubEnd={scrubEnd}
+              onScrubMove={scrubMove}
             />
           ) : (
             <ClipEditContext value={agentEdit}>
@@ -3476,6 +3522,7 @@ export function App() {
           onLayout={(layout) => inspect({ ...edit, layout })}
           onScrubStart={scrubStart}
           onScrubEnd={scrubEnd}
+          onScrubMove={scrubMove}
           background={
             <BackgroundImageControl
               current={background}
