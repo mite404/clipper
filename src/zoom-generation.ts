@@ -1,15 +1,9 @@
 import type { Asset } from './media';
 import { screenTracks } from './cursor-render';
 import type { AnchoredZoom, ZoomAnchor } from './project';
-import {
-  ZOOM_LIMITS,
-  overwrite,
-  zoomsOverlap,
-  type Clip,
-  type TrackDef,
-  type Zoom,
-} from './timeline-model';
+import { ZOOM_LIMITS, zoomsOverlap, type Clip, type TrackDef, type Zoom } from './timeline-model';
 import { clipRect, cropPosition, maskRect, type Layout } from './stage';
+import { moveSpan, resizeSpan } from './span-edit';
 
 function focus(source: ZoomAnchor, asset: Asset, layout: Layout, clip: Clip) {
   const mask = maskRect('screen', layout);
@@ -91,14 +85,8 @@ export function resolveZooms(
  * It stops at frame 0 and the sequence end.
  * @param total the sequence length in frames
  */
-export function moveZoom(zooms: Zoom[], id: string, start: number, total: number): Zoom[] {
-  const zoom = zooms.find((z) => z.id === id);
-  if (!zoom) return zooms;
-  // A zoom the sequence already ends inside keeps its end as the bound, so no move pulls it left.
-  const high = Math.max(total, zoom.start + zoom.duration) - zoom.duration; // → latest start
-  const next = Math.max(0, Math.min(high, Math.round(start))); // → frame
-  return overwrite(zooms, { ...zoom, start: next }, () => true, ZOOM_LIMITS.minFrames);
-}
+export const moveZoom = (zooms: Zoom[], id: string, start: number, total: number): Zoom[] =>
+  moveSpan(zooms, id, start, total, ZOOM_LIMITS.minFrames);
 
 /**
  * Move one edge of a zoom to a timeline frame, the other edge staying put, overwriting the zooms
@@ -107,21 +95,10 @@ export function moveZoom(zooms: Zoom[], id: string, start: number, total: number
  * @param frame where the dragged edge should sit
  * @param total the sequence length in frames
  */
-export function resizeZoom(
+export const resizeZoom = (
   zooms: Zoom[],
   id: string,
   edge: 'left' | 'right',
   frame: number,
   total: number,
-): Zoom[] {
-  const zoom = zooms.find((z) => z.id === id);
-  if (!zoom) return zooms;
-  const min = ZOOM_LIMITS.minFrames;
-  const end = zoom.start + zoom.duration;
-  const at = Math.round(frame);
-  // A zoom the sequence already ends inside keeps its end as the bound, so no edit pulls it left.
-  const stop =
-    edge === 'right' ? Math.max(zoom.start + min, Math.min(Math.max(total, end), at)) : end;
-  const start = edge === 'left' ? Math.max(0, Math.min(end - min, at)) : zoom.start; // → frame
-  return overwrite(zooms, { ...zoom, start, duration: stop - start }, () => true, min);
-}
+): Zoom[] => resizeSpan(zooms, id, edge, frame, total, ZOOM_LIMITS.minFrames);
