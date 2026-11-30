@@ -51,9 +51,13 @@ import {
 } from './timeline-model';
 import { cursorDrawing, decodeCursorImages } from './cursor-render';
 import { prepareFraming, framingAt } from './framing';
+import { loadCaptionFont, paintCaptions } from './subtitle-paint';
+import type { Captions } from './subtitle-style';
 
 export type RenderVideoOptions = {
   clips: Clip[];
+  /** Burned-in subtitles, drawn on top of every layer; absent or hidden draws none. */
+  captions?: Captions;
   assets: Asset[];
   zooms: Zoom[];
   layout: Layout;
@@ -287,6 +291,31 @@ function drawFrame(
   }
 }
 
+// One composition frame: the layers, then the captions over all of them. Copy frame and export
+// both draw through it, so the two place everything alike.
+function drawComposition(
+  context: CanvasRenderingContext2D,
+  {
+    clips,
+    captions,
+    assets,
+    zooms,
+    layout,
+    tracks,
+  }: Pick<RenderVideoOptions, 'clips' | 'captions' | 'assets' | 'zooms' | 'layout'> & {
+    tracks: TrackDef[];
+  },
+  paths: ReturnType<typeof prepareFraming>,
+  frame: number,
+  layers: Layer[],
+  cursorImages: Awaited<ReturnType<typeof decodeCursorImages>>,
+): void {
+  const camera = framingAt(zooms, paths, frame);
+  const cursor = cursorDrawing(clips, assets, frame, layout, cursorImages, tracks);
+  drawFrame(context, layout, tracks, camera, layers, cursor);
+  paintCaptions(context, captions, frame, stageSize(layout));
+}
+
 // Open every clip's local media once, keyed by asset, so decoding never touches a stale URL.
 async function openInputs(
   inputs: Map<string, Input>,
@@ -316,7 +345,7 @@ async function openInputs(
 
 export type RenderFrameImageOptions = Pick<
   RenderVideoOptions,
-  'clips' | 'assets' | 'zooms' | 'layout' | 'tracks' | 'width' | 'signal'
+  'clips' | 'assets' | 'zooms' | 'layout' | 'tracks' | 'width' | 'signal' | 'captions'
 > & { frame: number };
 
 // Validate a timed visual once before asking its decoder for frames. `first` is where its first
@@ -373,6 +402,7 @@ async function nextCanvas(frames: Frames, assets: Asset[], clip: Clip, frame: nu
  */
 export async function renderFrameImage({
   clips,
+  captions,
   assets,
   zooms,
   layout,
@@ -398,6 +428,7 @@ export async function renderFrameImage({
   try {
     const visible = clips.filter((clip) => isVisual(tracks, clip) && covers(clip, frame));
     const cursorImages = await decodeCursorImages(assets);
+    await loadCaptionFont(captions);
     await openInputs(inputs, images, visible, assets, check, signal);
     const layers: Layer[] = [];
     for (const clip of visible) {
@@ -407,13 +438,13 @@ export async function renderFrameImage({
     }
     context.setTransform(scale, 0, 0, scale, 0, 0);
     const paths = prepareFraming(zooms, clips, assets, layout, tracks);
-    drawFrame(
+    drawComposition(
       context,
-      layout,
-      tracks,
-      framingAt(zooms, paths, frame),
+      { clips, captions, assets, zooms, layout, tracks },
+      paths,
+      frame,
       layers,
-      cursorDrawing(clips, assets, frame, layout, cursorImages, tracks),
+      cursorImages,
     );
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('The browser could not encode the frame as PNG.');
@@ -443,6 +474,7 @@ function sampleSpan(index: number, rate: { p: number; q: number }, end: number, 
  */
 export async function renderVideo({
   clips,
+  captions,
   assets,
   zooms,
   layout,
@@ -536,6 +568,7 @@ export async function renderVideo({
   const iterators: Frames[] = [];
   try {
     const cursorImages = await decodeCursorImages(assets);
+    await loadCaptionFont(captions);
     await openInputs(inputs, images, clips, assets, check, signal);
     const mixed = audio && (await mixAudio(inputs, audioClips, gains, pans, frames, check));
     check();
@@ -581,13 +614,13 @@ export async function renderVideo({
         check();
         if (sample) layers.push({ track: clip.track, image: sample.canvas, sizing: clip });
       }
-      drawFrame(
+      drawComposition(
         context,
-        layout,
-        tracks,
-        framingAt(zooms, paths, frame),
+        { clips, captions, assets, zooms, layout, tracks },
+        paths,
+        frame,
         layers,
-        cursorDrawing(clips, assets, frame, layout, cursorImages, tracks),
+        cursorImages,
       );
       const span = sampleSpan(index, rate, frames / FPS, selected === 'webm');
       if (span.duration > 0) await video.add(span.start, span.duration);

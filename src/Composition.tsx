@@ -12,6 +12,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -40,9 +41,13 @@ import {
 import { cursorFrame } from './cursor-render';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
+import { loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
+import type { Captions } from './subtitle-style';
 
 export type CompositionProps = {
   clips: Clip[];
+  /** Burned-in subtitles, drawn on top of every layer; absent or hidden draws none. */
+  captions?: Captions;
   assets: Asset[];
   zooms: Zoom[];
   layout: Layout;
@@ -183,9 +188,48 @@ function TrackBus({
   );
 }
 
+// The captions on one canvas over every layer, drawn by the painter the export uses, so the two
+// place the same rows in the same box. The canvas is cleared and drawn again on each frame.
+function CaptionCanvas({ captions, layout }: { captions?: Captions; layout: Layout }) {
+  const frame = useCurrentFrame();
+  const size = useVideoConfig();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [fontReady, setFontReady] = useState(0);
+  const shown = showsCaptions(captions);
+  useEffect(() => {
+    if (shown) void loadCaptionFont(captions).then(() => setFontReady((n) => n + 1));
+  }, [shown, captions]);
+  useLayoutEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+    const stage = stageSize(layout);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, size.width, size.height);
+    context.setTransform(size.width / stage.width, 0, 0, size.width / stage.width, 0, 0);
+    paintCaptions(context, captions, frame, stage);
+  }, [captions, layout, frame, size.width, size.height, fontReady]);
+  if (!shown) return null;
+  return (
+    <canvas
+      ref={canvas}
+      data-testid="caption-canvas"
+      width={size.width}
+      height={size.height}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+      }}
+    />
+  );
+}
+
 /** Frame-driven video masks, source trims, audio and camera motion share Remotion's clock. */
 export function Composition({
   clips,
+  captions,
   assets,
   zooms,
   layout,
@@ -363,6 +407,7 @@ export function Composition({
               })}
           </TrackBus>
         ))}
+      <CaptionCanvas captions={captions} layout={layout} />
     </AbsoluteFill>
   );
 }
