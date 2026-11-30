@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { cursorFixture } from '../src/cursor.fixture';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -518,4 +519,56 @@ test('a stopped assistant act never refuses a direct bridge batch that runs befo
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { assistant?: unknown }).assistant))
     .toMatchObject({ ok: false, error: { step: 0 } });
+});
+
+// The fixture ends at 34.4 s; attaching refuses data more than 10% off the 14 s demo recording.
+const sidecar = {
+  ...cursorFixture,
+  samples: cursorFixture.samples.map((s, i, all) =>
+    i === all.length - 1 ? { ...s, timeMs: 14000 } : s,
+  ),
+};
+
+test('a composition drop reaches the shown screen under a hidden upper screen clip', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const project = await savedProject(page);
+  // A second screen track plays A conversation over the first screen cut, hidden.
+  project.version = 4;
+  project.tracks = [
+    { id: 'screen', label: 'Screen recording', kind: 'visual', role: 'screen' },
+    { id: 'screen-2', label: 'Screen 2 · Masked', kind: 'visual', role: 'screen' },
+    { id: 'camera', label: 'Talking head', kind: 'visual', role: 'camera' },
+    { id: 'voice', label: 'Voiceover', kind: 'audio', gain: 1 },
+    { id: 'music', label: 'Music', kind: 'audio', gain: 0.22 },
+  ];
+  project.clips.push({
+    id: 'o1',
+    assetId: 'portrait',
+    track: 'screen-2',
+    start: 0,
+    duration: 180,
+    offset: 0,
+    hidden: true,
+  });
+  await reopen(page, project);
+  await expect(status(page)).toContainText('Project reopened');
+  const box = (await page.getByTestId('screen-mask').boundingBox())!;
+  const data = await page.evaluateHandle((text) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([text], 'flower.cursor.json', { type: 'application/json' }));
+    return transfer;
+  }, JSON.stringify(sidecar));
+  for (const type of ['dragenter', 'dragover', 'drop'])
+    await page.locator('.compose-frame').dispatchEvent(type, {
+      dataTransfer: data,
+      clientX: box.x + box.width / 2,
+      clientY: box.y + box.height / 2,
+    });
+  await expect(status(page)).toContainText('Cursor attached to Flower study');
+  const saved = await savedProject(page);
+  const cursorOf = (id: string) => saved.media.find((m: { id: string }) => m.id === id)?.cursor;
+  expect(cursorOf('landscape')).toBeDefined();
+  expect(cursorOf('portrait')).toBeUndefined();
 });

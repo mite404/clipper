@@ -1875,7 +1875,9 @@ export function App() {
     const tracks = hits.map((el) =>
       el.closest<HTMLElement>('[data-role="screen"]')?.dataset.testid?.slice(0, -5),
     );
-    const clip = showingClip(edit.clips, tracks, frameRef.current);
+    // A hidden clip shows nothing, so it never counts as the recording under the pointer.
+    const shown = edit.clips.filter((c) => !c.hidden);
+    const clip = showingClip(shown, tracks, frameRef.current);
     return assets.find((a) => a.id === clip?.assetId);
   };
   // A label drag edits live from the edit it started on: no history until it ends, then one step,
