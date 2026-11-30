@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { cursorFixture } from '../src/cursor.fixture';
+import { cursorFixture as recorded } from '../src/cursor.fixture';
 import { choose, expectChoice } from './choice';
+// The fixture ends at 34.4 s; attaching refuses data more than 10% off the 14 s demo recording,
+// so attach tests use a copy whose last sample lands at 14 s.
+const cursorFixture = {
+  ...recorded,
+  samples: recorded.samples.map((s, i, all) =>
+    i === all.length - 1 ? { ...s, timeMs: 14000 } : s,
+  ),
+};
 
 test('screen selection edits its recording in a scrolling inspector without displacing the sequence', async ({
   page,

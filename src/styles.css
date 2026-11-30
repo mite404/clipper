@@ -685,6 +685,11 @@ p {
   white-space: nowrap;
   min-width: 0;
 }
+.source-description .source-sidecar {
+  margin-left: auto;
+  padding: 0;
+  font-size: inherit;
+}
 .source-description > span:last-child {
   font-size: 8px;
   font-family: 'IBM Plex Mono', monospace;
@@ -1363,6 +1368,11 @@ p {
 .timeline-lane:is([data-drop='occupied'], [data-drop='incompatible'], [data-drop='locked']) {
   background-color: #ff6b6b10;
   outline: 1px solid #ff6b6b80;
+}
+/* A desktop file over a sidecar target: an inset outline, so nothing moves. */
+[data-file-over] {
+  outline: 2px dashed var(--green);
+  outline-offset: -2px;
 }
 /* Sticky past the track labels, so the reason stays in view on a lane wider than the viewport. */
 .drop-hint {

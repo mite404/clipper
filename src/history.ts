@@ -1,4 +1,17 @@
+import type { CursorTrack } from './cursor';
 import type { Edit } from './project';
+
+/** A recording's cursor track before an attachment, replacement or setting change undid it. */
+export type CursorStep = { assetId: string; cursor: CursorTrack | undefined };
+/** One Undo, in time order: the edit before a change, or a recording's cursor before one. */
+export type UndoStep = Edit | CursorStep;
+/** Whether an undo step restores a recording's cursor rather than the edit. */
+export const isCursorStep = (step: UndoStep): step is CursorStep => 'assetId' in step;
+/** Whether two cursor tracks are equal in value: recording, offset and settings. */
+export const sameCursor = (a?: CursorTrack, b?: CursorTrack) =>
+  JSON.stringify([a?.offsetMs, a?.settings]) === JSON.stringify([b?.offsetMs, b?.settings]) &&
+  // Same object first, so a setting change never serializes the whole recording.
+  (a?.recording === b?.recording || JSON.stringify(a?.recording) === JSON.stringify(b?.recording));
 
 /** The undo step that is still open: later changes to the same values fold into it. */
 export type Gesture = {

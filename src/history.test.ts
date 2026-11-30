@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { classifyChange, type Gesture } from './history';
+import { classifyChange, sameCursor, type Gesture } from './history';
+import type { CursorTrack } from './cursor';
 import type { Edit } from './project';
 import { DEFAULT_TRACKS, createTrack, moveTrack } from './timeline-model';
 
@@ -167,4 +168,27 @@ it('makes a chapter added, renamed or removed its own step, even mid-drag, and i
   ).toEqual(['push', 'push', 'push', 'push', 'push']);
   // Absent and empty are the same list: no change, so nothing enters history.
   expect(run(base, [[0, (edit) => ({ ...edit, chapters: [] })]])).toEqual(['none']);
+});
+
+it('treats cursor tracks as one undo value only for equal recording, offset and settings', () => {
+  const recording = { version: 2 } as unknown as CursorTrack['recording'];
+  const track: CursorTrack = {
+    recording,
+    offsetMs: 0,
+    settings: { mode: 'smooth', hidden: false, size: 2 },
+  };
+  // A fresh object with equal values is no change, so an echoed setting adds no undo step.
+  expect(
+    sameCursor(track, { ...track, settings: { mode: 'smooth', hidden: false, size: 2 } }),
+  ).toBe(true);
+  expect(sameCursor(undefined, undefined)).toBe(true);
+  // A re-read sidecar with the same contents is the same track; different contents are not.
+  expect(sameCursor(track, { ...track, recording: { ...recording } })).toBe(true);
+  expect(sameCursor(track, { ...track, recording: { ...recording, samples: [] } })).toBe(false);
+  expect(sameCursor(track, { ...track, offsetMs: -40 })).toBe(false);
+  expect(
+    sameCursor(track, { ...track, settings: { mode: 'smooth', hidden: false, size: 3 } }),
+  ).toBe(false);
+  expect(sameCursor(track, undefined)).toBe(false);
+  expect(sameCursor(undefined, track)).toBe(false);
 });

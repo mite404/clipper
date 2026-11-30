@@ -1177,6 +1177,7 @@ export function Timeline({
                   className={`timeline-clip ${selected === clip.id ? 'selected' : ''}`}
                   aria-label={`${asset?.name ?? 'Missing media'} at ${(clip.start / FPS).toFixed(1)} seconds`}
                   aria-pressed={selected === clip.id}
+                  data-clip={clip.id}
                   onPointerDown={(event) => {
                     pressX.current = event.clientX;
                     dragClip(event, clip, duration, {

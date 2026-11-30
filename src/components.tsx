@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type DragEvent,
+  type HTMLAttributes,
   type ReactNode,
 } from 'react';
 import {
@@ -336,8 +338,75 @@ export function Waveform({
   );
 }
 
+/**
+ * A div, or a section, that takes desktop file drops, marked `data-file-over` while one is over the
+ * element `pick` finds (by default itself). Where `pick` finds nothing, the drop passes on untaken.
+ * Media-pool drags and pointer gestures pass through to their own owners.
+ */
+export function FileDrop({
+  as: Tag = 'div',
+  onFiles,
+  pick,
+  ...props
+}: HTMLAttributes<HTMLElement> & {
+  as?: 'div' | 'section';
+  onFiles: Parameters<typeof fileDropTarget>[0];
+  pick?: DropPick;
+}) {
+  return <Tag {...props} {...fileDropTarget(onFiles, pick)} />;
+}
+
 /** Drag type of a media-pool item. A drop without it, such as a desktop file, is never placed. */
 export const ASSET_DRAG = 'application/x-clipper-asset';
+
+// Whether a drag carries files from outside the page; a media-pool drag carries ASSET_DRAG only.
+const carriesFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes('Files');
+
+// Which element a file drag over a zone would land on: the zone itself unless told otherwise.
+type DropPick = (event: DragEvent<HTMLElement>) => HTMLElement | null;
+const itself: DropPick = (event) => event.currentTarget;
+
+// Drag handlers that make an element, or the element `pick` finds under the pointer, take a
+// desktop file drop, marked `data-file-over` while one is over it. Where `pick` finds nothing, the
+// drop passes on untaken. Media-pool drags and pointer gestures pass through to their own owners.
+// onFiles gets the dropped files, the element they landed on, and where, in client pixels.
+function fileDropTarget(
+  onFiles: (files: File[], target: HTMLElement, x: number, y: number) => void,
+  pick: DropPick = itself,
+) {
+  // Marks `target` alone within the zone, or nothing.
+  const mark = (zone: HTMLElement, target: HTMLElement | null) => {
+    for (const old of [zone, ...zone.querySelectorAll<HTMLElement>('[data-file-over]')])
+      if (old !== target) delete old.dataset.fileOver;
+    if (target) target.dataset.fileOver = '';
+  };
+  // The element a file drag would land on, or null for any other drag or no target.
+  const landing = (event: DragEvent<HTMLElement>) => (carriesFiles(event) ? pick(event) : null);
+  const over = (event: DragEvent<HTMLElement>) => {
+    const target = landing(event);
+    mark(event.currentTarget, target);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  return {
+    onDragEnter: over,
+    onDragOver: over,
+    onDragLeave: (event: DragEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+        mark(event.currentTarget, null);
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      const target = landing(event);
+      mark(event.currentTarget, null);
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onFiles([...event.dataTransfer.files], target, event.clientX, event.clientY);
+    },
+  };
+}
 
 // Wheel pixels that make one step. A notch is 100 px on Windows, about 53 on Linux and halved on a
 // high-density screen, so the bar sits below all of them; a trackpad's small deltas add up to it.
@@ -497,6 +566,7 @@ export function MediaLibrary({
   onSelect,
   onImport,
   onDrag,
+  onSidecar,
   busy,
   children,
 }: {
@@ -507,6 +577,8 @@ export function MediaLibrary({
   onImport: (files: FileList) => void;
   /** The asset being dragged, then null once the drag ends however it ends. */
   onDrag?: (id: string | null) => void;
+  /** A desktop file dropped on a card: a cursor sidecar, if the card is a video recording. */
+  onSidecar?: (id: string, files: File[]) => void;
   busy: boolean;
   /** Controls for the selected source, below the list. */
   children?: ReactNode;
@@ -582,6 +654,7 @@ export function MediaLibrary({
               onDrag?.(asset.id);
             }}
             onDragEnd={() => onDrag?.(null)}
+            {...fileDropTarget((files) => onSidecar?.(asset.id, files))}
           >
             {view === 'thumbnails' && (
               <AssetImage

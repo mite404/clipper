@@ -104,6 +104,8 @@ export function Composition({
             key={id}
             data-testid={`${id}-mask`}
             data-role={role}
+            // A drop hit test passes through the stage's own transparent wrappers.
+            data-hit-through={!placeholder}
             style={{
               position: 'absolute',
               left: mask.x,
@@ -118,6 +120,7 @@ export function Composition({
           >
             <div
               data-testid={`${id}-content`}
+              data-hit-through
               style={{
                 width: '100%',
                 height: '100%',

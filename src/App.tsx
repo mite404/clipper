@@ -48,6 +48,7 @@ import { CommandMenu } from './CommandMenu';
 import { Composition } from './Composition';
 import {
   Choice,
+  FileDrop,
   IconButton,
   MediaLibrary,
   PresenceChip,
@@ -123,7 +124,7 @@ import {
   type Peak,
 } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
-import { classifyChange, type Gesture } from './history';
+import { classifyChange, isCursorStep, sameCursor, type Gesture, type UndoStep } from './history';
 import { PREVIEW_DIVISORS, savePreviewQuality, savedPreviewQuality } from './preview-quality';
 import type { StepRange } from '@ui-sdk/core/number';
 import { scrub } from './scrub';
@@ -136,7 +137,8 @@ import {
 } from './project';
 import { ChapterControls } from './ChapterControls';
 import { ClipGain } from './ClipGain';
-import { CursorControls } from './CursorControls';
+import { CursorControls, pickSidecar, readSidecar, showingClip } from './CursorControls';
+import type { CursorTrack } from './cursor';
 import { ZoomMotionControls } from './ZoomMotionControls';
 import { moveZoom, resizeZoom, resolveZooms } from './zoom-generation';
 import { screenTracks } from './cursor-render';
@@ -188,6 +190,12 @@ const SLIDER_KEYS = [
 const toggleTrack = (tracks: Track[], track: Track) =>
   tracks.includes(track) ? tracks.filter((t) => t !== track) : [...tracks, track];
 const sameTracks = (a: Track[], b: Track[]) => [...a].sort().join() === [...b].sort().join();
+// Why a sidecar read started at `request` cannot land, if it can: a newer read or a later cursor
+// edit stamped its recording (`last`), or its source instance is gone.
+function attachRefusal(request: number, stale: boolean, last = { at: 0, read: true }) {
+  if (last.at > request) return last.read ? 'superseded' : 'changed';
+  return stale ? 'changed' : undefined;
+}
 
 export const INITIAL_EDIT: Edit = {
   clips: [
@@ -554,6 +562,36 @@ function SourceBar({
   );
 }
 
+// Attaches a cursor sidecar to the source video on show, whatever the timeline selects. It sits
+// on the name row, so the Source panel keeps its height.
+function SourceSidecar({ asset, onPick }: { asset?: Asset; onPick?: (file: File) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  if (asset?.kind !== 'video' || !onPick) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="text-button source-sidecar"
+        onClick={() => picker.current?.click()}
+      >
+        Attach cursor data…
+      </button>
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        accept=".json,application/json"
+        aria-label="Cursor data for this source"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) onPick(file);
+        }}
+      />
+    </>
+  );
+}
+
 /** Source preview with explicit in/out points and track-targeted ripple insertion. */
 export function SourceMonitor({
   asset,
@@ -564,6 +602,7 @@ export function SourceMonitor({
   blocked = false,
   transcript,
   markRef,
+  onSidecar,
 }: {
   asset?: Asset;
   /** The preview position in seconds, owned by the caller so the library can move it too. */
@@ -578,6 +617,8 @@ export function SourceMonitor({
   blocked?: boolean;
   /** The source's transcript row; omitted for stills. */
   transcript?: TranscriptProps;
+  /** A cursor sidecar picked for this source video, whatever the timeline selects. */
+  onSidecar?: (file: File) => void;
 }) {
   const [sourceUrl, setSourceUrl] = useState(() => asset?.url);
   const [choice, setChoice] = useState<Track>(() => defaultTrack(tracks, asset?.kind));
@@ -708,6 +749,7 @@ export function SourceMonitor({
       </div>
       <div className="source-description">
         <span title={asset?.name}>{asset?.name ?? 'No source selected'}</span>
+        <SourceSidecar asset={asset} onPick={onSidecar} />
         <span>
           {asset?.kind === 'image' ? 'Still image' : asset ? timecode(asset.duration) : '00:00:00'}
         </span>
@@ -1476,11 +1518,11 @@ export function App() {
   // The pool item a pointer is dragging, for lanes to preview; drops read the drag's own data.
   const [dragAsset, setDragAsset] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit>(INITIAL_EDIT);
-  const [history, setHistory] = useState<Edit[]>([]);
+  const [history, setHistory] = useState<UndoStep[]>([]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const session = useSession();
   // The edit the last Save wrote, compared by identity: undoing back to it is saved again.
-  const [savedEdit, setSavedEdit] = useState<Edit | null>(null);
+  const [savedEdit, setSavedEdit] = useState<Edit>(INITIAL_EDIT);
   const [selected, setSelected] = useState('s1');
   const [frame, setFrame] = useState(0);
   const [speed, setSpeed] = useState(0);
@@ -1503,6 +1545,8 @@ export function App() {
   });
   // Transcripts live on assets, outside the edit history, so saving records which ones it held.
   const [savedTranscripts, setSavedTranscripts] = useState<Asset['transcript'][]>([]);
+  // Cursor tracks live on assets too: each recording's track as last saved or opened, by identity.
+  const [savedCursors, setSavedCursors] = useState<Record<string, CursorTrack | undefined>>({});
   const [tool, setTool] = useState<'select' | 'razor'>('select');
   // The sequence pane shows the timeline or the audio mixer; view state, never saved.
   const [mixer, setMixer] = useState(false);
@@ -1669,7 +1713,9 @@ export function App() {
         if (!cancelled) {
           setMessage(`Demo unavailable. ${error.message}`);
           setBusy(false);
-          setEdit({ ...INITIAL_EDIT, clips: [] });
+          const empty = { ...INITIAL_EDIT, clips: [] };
+          setEdit(empty);
+          setSavedEdit(empty);
         }
       });
     return () => {
@@ -1708,6 +1754,108 @@ export function App() {
     },
     [edit, locked],
   );
+  // The assets as last committed, for a sidecar read that finishes after later changes.
+  const latestAssets = useRef(assets);
+  useLayoutEffect(() => {
+    latestAssets.current = assets;
+  }, [assets]);
+  // Per live recording, when its cursor last changed: an inspector edit or Undo, or the newest
+  // sidecar read that validated for it, equal or not. A read lands only on a recording stamped
+  // before it started, so the newest read wins and later edits win over it; a failed read never
+  // stamps. Cleared with the project, and per recording when it leaves the library.
+  const clock = useRef(0);
+  const stamps = useRef(new Map<string, { at: number; read: boolean }>());
+  const stampEdit = (assetId: string) =>
+    stamps.current.set(assetId, { at: ++clock.current, read: false });
+  // One undo step setting a recording's cursor. `url` pins the source instance it was made for, so
+  // a removed or replaced source takes nothing; an unchanged track adds no step.
+  const commitCursor = (assetId: string, url: string, cursor: CursorTrack | undefined) => {
+    const source = latestAssets.current.find((a) => a.id === assetId);
+    if (!source || source.url !== url || sameCursor(source.cursor, cursor)) return false;
+    gesture.current = null;
+    setHistory((previous) => [...previous.slice(-49), { assetId, cursor: source.cursor }]);
+    setAssets((all) => all.map((a) => (a.id === assetId ? { ...a, cursor } : a)));
+    return true;
+  };
+  // Starts a sidecar read for `target` and returns how its track lands when the read is done.
+  const landing = (target: Asset) => {
+    const request = ++clock.current;
+    return (track: CursorTrack) => {
+      const stale = latestAssets.current.find((a) => a.id === target.id)?.url !== target.url;
+      const refused = attachRefusal(request, stale, stamps.current.get(target.id));
+      if (refused) return refused;
+      stamps.current.set(target.id, { at: request, read: true });
+      return commitCursor(target.id, target.url, track) ? 'attached' : 'same';
+    };
+  };
+  // Reads one sidecar for `target`, frozen when the read starts: selection never redirects it.
+  // The newest read wins, whichever finishes first, a value-equal one too; an inspector edit, Undo
+  // or another project made meanwhile wins over any of them. An equal track adds no step.
+  // Throws why the files are not a sidecar it could attach.
+  const attachSidecar = async (target: Asset, files: File[]) => {
+    const land = landing(target);
+    return land(await readSidecar(pickSidecar(files), target.duration ?? 0));
+  };
+  const reportAttach = (target: Asset, outcome: Awaited<ReturnType<typeof attachSidecar>>) => {
+    if (outcome === 'attached')
+      announce(
+        setMessage,
+        `Cursor attached to ${target.name}, for all its uses; offset and settings reset.`,
+      );
+    else if (outcome === 'same') setMessage(`${target.name} already has this cursor data.`);
+    else if (outcome === 'changed')
+      setMessage(
+        `Cursor data for ${target.name} changed while the sidecar was read, so it was not attached.`,
+      );
+  };
+  // A sidecar dropped on a recording, or on something that is not one.
+  const dropSidecar = (target: Asset | undefined, files: File[]) => {
+    if (target?.kind !== 'video')
+      return announce(setMessage, 'Drop cursor data on a screen recording.', true);
+    setMessage(`Reading cursor data for ${target.name}…`);
+    attachSidecar(target, files).then(
+      (outcome) => reportAttach(target, outcome),
+      (error: unknown) =>
+        announce(
+          setMessage,
+          `Could not attach cursor. ${error instanceof Error ? error.message : 'Invalid sidecar.'}`,
+          true,
+        ),
+    );
+  };
+  // A desktop file dropped anywhere no target takes it would make the browser open it and leave the
+  // editor, so it is refused here instead.
+  useEffect(() => {
+    const stray = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes('Files') || event.defaultPrevented) return;
+      event.preventDefault();
+      if (event.type === 'drop')
+        announce(setMessage, 'Drop cursor data on a screen recording.', true);
+    };
+    window.addEventListener('dragover', stray);
+    window.addEventListener('drop', stray);
+    return () => {
+      window.removeEventListener('dragover', stray);
+      window.removeEventListener('drop', stray);
+    };
+  }, []);
+  // The timeline clip with this id, if it plays on a screen track.
+  const screenClip = (id?: string) =>
+    edit.clips.find((c) => c.id === id && screenTracks(edit.tracks).includes(c.track));
+  // The screen recording under a composition drop: the topmost thing there, past the stage's own
+  // wrappers marked data-hit-through="true" (an upper screen track with nothing showing), must be a
+  // screen clip's media, and exactly one clip on the screen tracks under the pointer shows at the
+  // player's own frame (the painted `frame` lags it while playing).
+  const screenAt = (x: number, y: number) => {
+    const hits = document.elementsFromPoint(x, y);
+    const top = hits.find((el) => !el.matches('[data-hit-through="true"]'));
+    if (!top?.matches('[data-role="screen"] :is(video, img)')) return undefined;
+    const tracks = hits.map((el) =>
+      el.closest<HTMLElement>('[data-role="screen"]')?.dataset.testid?.slice(0, -5),
+    );
+    const clip = showingClip(edit.clips, tracks, frameRef.current);
+    return assets.find((a) => a.id === clip?.assetId);
+  };
   // A label drag edits live from the edit it started on: no history until it ends, then one step,
   // or the start edit back when it is cancelled. `latest` is the last edit it made.
   const scrubbing = useRef<{ from: Edit; latest: Edit } | null>(null);
@@ -1742,10 +1890,11 @@ export function App() {
     selectedClip && !locked.includes(selectedClip.track)
       ? { onScrub: (db: number) => inspect(gainEdit(db)), onStart: scrubStart, onEnd: scrubEnd }
       : undefined;
-  // ponytail: history keeps 50 steps, so undoing all of a longer session reads as saved.
-  // Add a saved marker to the edit itself if that ever costs someone work.
+  // Saved state is the identity of the saved edit and cursor tracks, never the undo history, which
+  // keeps only 50 steps: undo restores earlier edits by identity, so undoing back reads as saved.
   const unsaved =
-    (history.length > 0 && edit !== savedEdit) ||
+    edit !== savedEdit ||
+    assets.some((a) => a.cursor !== savedCursors[a.id]) ||
     !sameTracks(muted, savedTracks.muted) ||
     !sameTracks(solo, savedTracks.solo) ||
     !sameTracks(locked, savedTracks.locked) ||
@@ -1771,11 +1920,17 @@ export function App() {
   }, [working]);
   const undo = useCallback(() => {
     const previous = history.at(-1);
-    if (previous) {
-      setEdit(previous);
-      setHistory(history.slice(0, -1));
-      setMessage('Undid last edit.');
-    }
+    if (!previous) return;
+    if (isCursorStep(previous)) {
+      gesture.current = null;
+      // An attachment still reading would land on top of what Undo restores, so it is dropped.
+      stampEdit(previous.assetId);
+      setAssets((all) =>
+        all.map((a) => (a.id === previous.assetId ? { ...a, cursor: previous.cursor } : a)),
+      );
+    } else setEdit(previous);
+    setHistory(history.slice(0, -1));
+    setMessage('Undid last edit.');
   }, [history]);
   // A paused seek sounds a short slice of the mix, so edit points can be found by ear. Seeks that
   // playback follows at once (L or Play at the end) or that no gesture drives (reopening a
@@ -1941,12 +2096,15 @@ export function App() {
   // dropped from the library, its object URL revoked after React has swapped it out. A source the
   // user imported themselves is never in the set, so it stays.
   useEffect(() => {
-    const edits = [edit, ...history];
+    const edits = [edit, ...history.filter((step): step is Edit => !isCursorStep(step))];
     const gone = assets.filter(
       (a) => backgroundOwned.current.has(a.id) && !isReferenced(a.id, edits),
     );
     if (!gone.length) return;
-    gone.forEach((a) => backgroundOwned.current.delete(a.id));
+    gone.forEach((a) => {
+      backgroundOwned.current.delete(a.id);
+      stamps.current.delete(a.id);
+    });
     const ids = new Set(gone.map((a) => a.id));
     setAssets((previous) => previous.filter((a) => !ids.has(a.id)));
     setSourceId((current) =>
@@ -2400,6 +2558,7 @@ export function App() {
       setSavedEdit(edit);
       setSavedTracks({ muted, solo, locked, selectedTracks, outputFps, recordingGain });
       setSavedTranscripts(assets.map((a) => a.transcript));
+      setSavedCursors(Object.fromEntries(assets.map((a) => [a.id, a.cursor])));
       // The next change starts a new step, so Undo can return to exactly what was saved.
       gesture.current = null;
       const done = omitted.length
@@ -2435,7 +2594,7 @@ export function App() {
       validateSources(project.edit, imported);
       const previous = assets;
       setAssets(imported);
-      setEdit({
+      const opened = {
         ...project.edit,
         zooms: resolveZooms(
           project.edit.zooms,
@@ -2444,7 +2603,9 @@ export function App() {
           project.edit.layout,
           project.edit.tracks,
         ),
-      });
+      };
+      setEdit(opened);
+      setSavedEdit(opened);
       setMuted(project.muted);
       setSolo(project.solo);
       setLocked(project.locked);
@@ -2452,6 +2613,9 @@ export function App() {
       setOutputFps(project.outputFps);
       setRecordingGain(project.gain);
       setSavedTranscripts(imported.map((a) => a.transcript));
+      setSavedCursors(Object.fromEntries(imported.map((a) => [a.id, a.cursor])));
+      // A sidecar still reading belongs to the replaced project: its source URL is gone.
+      stamps.current.clear();
       setSavedTracks({
         muted: project.muted,
         solo: project.solo,
@@ -2580,6 +2744,12 @@ export function App() {
         }}
         onImport={importFiles}
         onDrag={setDragAsset}
+        onSidecar={(id, files) =>
+          dropSidecar(
+            assets.find((a) => a.id === id),
+            files,
+          )
+        }
         busy={busy}
       >
         <PlaceOnTimeline
@@ -2604,6 +2774,7 @@ export function App() {
         blocked={sourceBlocked}
         transcript={transcription.row}
         markRef={sourceMark}
+        onSidecar={(file) => dropSidecar(asset, [file])}
       />
     ),
     [asset, edit.tracks, insert, sourceTime, seekSource, sourceBlocked, transcription.row],
@@ -2880,7 +3051,10 @@ export function App() {
                 onPointerEnter={() => setStageHover(true)}
                 onPointerLeave={() => setStageHover(false)}
               >
-                <div className="compose-frame">
+                <FileDrop
+                  className="compose-frame"
+                  onFiles={(files, _, x, y) => dropSidecar(screenAt(x, y), files)}
+                >
                   {assets.length > 0 ? (
                     playerView
                   ) : (
@@ -2958,7 +3132,7 @@ export function App() {
                       {mark && <span style={{ left: `${mark.x}%`, top: `${mark.y}%` }} />}
                     </div>
                   )}
-                </div>
+                </FileDrop>
                 {stageFullscreen && stageHover && <span className="esc-pill">esc</span>}
               </div>
               <div className="compose-caption">
@@ -3011,12 +3185,24 @@ export function App() {
         <PanelResizeHandle {...resizeHandle('left')} />
         <PanelResizeHandle {...resizeHandle('right')} />
         <PanelResizeHandle {...resizeHandle('timeline')} />
-        <section
+        <FileDrop
+          as="section"
           id="sequence-pane"
           className="sequence-area"
           aria-label="Main sequence"
           aria-hidden={!timelineOpen || undefined}
           inert={!timelineOpen}
+          // Only a screen clip takes a sidecar; anywhere else the drop is refused as stray.
+          pick={(event) => {
+            const el = (event.target as HTMLElement).closest<HTMLElement>('[data-clip]');
+            return screenClip(el?.dataset.clip) ? el : null;
+          }}
+          onFiles={(files, el) =>
+            dropSidecar(
+              assets.find((a) => a.id === screenClip(el.dataset.clip)?.assetId),
+              files,
+            )
+          }
         >
           <div className="transport">
             <div className="transport-readout">
@@ -3217,7 +3403,7 @@ export function App() {
             </span>
             <span>Frame-accurate</span>
           </div>
-        </section>
+        </FileDrop>
         <Inspector
           zoom={selectedZoom}
           layout={edit.layout}
@@ -3303,13 +3489,13 @@ export function App() {
           <CursorControls
             key={cursorAsset?.id}
             asset={cursorAsset}
-            onChange={(cursor) =>
-              setAssets((previous) =>
-                previous.map((source) =>
-                  source.id === cursorAsset?.id ? { ...source, cursor } : source,
-                ),
-              )
-            }
+            onChange={(cursor) => {
+              if (cursorAsset && commitCursor(cursorAsset.id, cursorAsset.url, cursor))
+                stampEdit(cursorAsset.id);
+            }}
+            onAttach={async (file) => {
+              if (cursorAsset) reportAttach(cursorAsset, await attachSidecar(cursorAsset, [file]));
+            }}
           />
           <section className="cursor-controls" aria-label="Zoom creation">
             <button
