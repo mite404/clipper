@@ -1,81 +1,326 @@
-import { FPS, type Clip } from './timeline-model';
+import { MAX_TEXT, cleanLines } from './subtitle-style';
+import {
+  FPS,
+  MAX_FRAMES,
+  audible,
+  covers,
+  type Clip,
+  type Track,
+  type TrackDef,
+} from './timeline-model';
 
 /** A transcript segment, in source seconds: the shape of the transcriber's `TranscriptSegment`. */
 type Segment = { start: number; end: number; text: string };
 
-/** One subtitle on the timeline, in whole frames `[start, end)`. */
+/** One subtitle on the timeline, in whole frames `[start, end)`. Text may be several lines. */
 export type Cue = { start: number; end: number; text: string };
 
 /** The part of a clip a cue needs: where it sits on the timeline and where its source starts. */
 type Use = Pick<Clip, 'start' | 'duration' | 'offset'>;
 
-// The timeline frame a source time plays at, before any shift, fractional between frames.
-// ponytail: speed 1 only. When retime.ts lands, replace this with `timelineAt(use, seconds * FPS)`,
-// which is the one place a clip's speed enters, and derive `retainedRange` through `sourceAt`.
+// The timeline frame a source time plays at, fractional between frames.
+// ponytail: speed 1 only. When clips carry a speed, replace this with `timelineAt(use, seconds * FPS)`
+// from retime.ts, which is the one place a clip's speed enters.
 const timelineFrame = (use: Use, seconds: number): number => use.start + seconds * FPS - use.offset;
 
 // A cue under half a frame drops; the tolerance keeps a cue of exactly half a frame despite float
 // error in `seconds * FPS`.
 const HALF_FRAME = 0.5 - 1e-9;
 
-/** A span of source media, in seconds. */
-export type SourceRange = { start: number; end: number };
+/** The words of a text with where each starts and ends in it. Rows and spacing stay in the text. */
+export const wordsOf = (text: string) =>
+  [...text.matchAll(/\S+/g)].map((word) => ({ at: word.index, to: word.index + word[0].length }));
 
 /**
- * The source range a use retains when it is attached, from its offset and duration. This is only
- * the starting value: the use's effective range is `attachment.retained ?? retainedRange(use)`.
- * The attachment persists it, copies it unchanged to both halves on every split, and replaces it
- * only on a deliberate trim. Never derive it again from a split half, which is narrower.
+ * The part of a text from `from` to `to`, fractions of its characters: the words whose middle
+ * falls in [from, to), as they sit in the text. Empty when none does.
  */
-export function retainedRange({
-  offset,
-  duration,
-}: Pick<Clip, 'offset' | 'duration'>): SourceRange {
-  return { start: offset / FPS, end: (offset + duration) / FPS };
+export function sliceText(text: string, from: number, to: number): string {
+  const words = wordsOf(text);
+  const total = words.reduce((sum, word) => sum + word.to - word.at, 0);
+  let seen = 0;
+  const kept = words.filter((word) => {
+    const length = word.to - word.at;
+    const middle = (seen + length / 2) / total;
+    seen += length;
+    return middle >= from && middle < to;
+  });
+  return kept.length ? text.slice(kept[0].at, kept[kept.length - 1].to) : '';
 }
 
 /**
- * The cues one timeline use of a transcribed source shows, in two steps.
- *
- * Eligibility: a segment, in source seconds, is eligible only if it overlaps `retained`, the use's
- * effective retained range, which the caller passes: `attachment.retained ?? retainedRange(use)`.
- * A segment wholly outside it sits in discarded footage and never shows, whatever the shift. The
- * default, the use's own range, is right only for a use that was never split or trimmed. A split
- * half, however many splits deep, passes the range its parent carried, unchanged: its own narrower
- * range would drop a cue that a shift moves across a split.
- *
- * Display: an eligible segment maps through the clip's offset to timeline frames and rounds to the
- * nearest whole frame. `shift` is this use's timing, in whole frames: positive shows every cue
- * earlier, negative later. The shifted cue is cut to the use's own range, so none shows outside
- * it, a cue half out is cut at the edge, and one wholly out is dropped. A segment under half a
- * frame long drops, judged before rounding, and so does one whose rounded ends meet (an exact half
- * frame can), so no cue is empty.
- * @throws {RangeError} When `shift` is not a whole number of frames.
+ * The cues one timeline use of a transcribed source shows: each segment, in source seconds, maps
+ * through the clip's offset to timeline frames, rounds to the nearest whole frame and is cut to
+ * the clip. A segment wholly in footage the clip does not keep is dropped, so trimmed-away words
+ * never show, and so is one under half a frame long (judged before rounding) or whose rounded ends
+ * meet. A segment the clip's edge cuts keeps only the words whose middle is in the part kept, so
+ * the words of the discarded part never show; `sliceText` decides which. Contiguous clips, such as
+ * the halves of a split, are cut at their outer ends only: pass them as one use, as
+ * `buildCaptions` does.
  */
-export function cuesForUse(
-  use: Use,
-  segments: Segment[],
-  shift = 0,
-  retained: SourceRange = retainedRange(use),
-): Cue[] {
-  if (!Number.isInteger(shift))
-    throw new RangeError(`The subtitle shift must be a whole number of frames, got ${shift}.`);
+export function cuesForUse(use: Use, segments: Segment[]): Cue[] {
   const [from, to] = [use.start, use.start + use.duration];
   return segments.flatMap(({ start, end, text }) => {
-    const eligible = end > retained.start && start < retained.end;
-    if (!eligible || (end - start) * FPS < HALF_FRAME) return [];
-    const first = Math.max(from, Math.round(timelineFrame(use, start)) - shift);
-    const last = Math.min(to, Math.round(timelineFrame(use, end)) - shift);
-    return last > first ? [{ start: first + 0, end: last + 0, text }] : [];
+    if ((end - start) * FPS < HALF_FRAME) return [];
+    const [whole, wholeEnd] = [
+      Math.round(timelineFrame(use, start)),
+      Math.round(timelineFrame(use, end)),
+    ];
+    const first = Math.max(from, whole);
+    const last = Math.min(to, wholeEnd);
+    if (last <= first) return [];
+    const cut = first > whole || last < wholeEnd;
+    const kept = cut
+      ? sliceText(text, (first - whole) / (wholeEnd - whole), (last - whole) / (wholeEnd - whole))
+      : text;
+    return kept ? [{ start: first + 0, end: last + 0, text: kept }] : [];
   });
 }
 
+// ponytail: a stand-in for TrackDef until the registry carries `voice` (CLIP-33 2b), which then
+// makes this just TrackDef.
+type VoiceTrack = TrackDef & { voice?: true };
+// The one rule for which tracks are dialogue.
+const isVoice = (track: VoiceTrack) => track.kind === 'audio' && track.voice === true;
+
+/** A clip that carries dialogue, with the segments of its source. */
+export type VoiceUse = { clip: Clip; segments: Segment[]; rank: number };
+
 /**
- * The shift after a one-frame (`1`) or ten-frame (`10`) nudge. `earlier` raises it, as positive
- * shows cues earlier; `later` lowers it.
+ * The clips whose words become captions: those on an audible voice track whose source has a
+ * transcript, in track registry order and then list order, each with its track's `rank` among them.
+ * Mute and solo decide audibility as they do in the mix, so a muted voice track has no captions.
  */
-export function nudgeShift(shift: number, direction: 'earlier' | 'later', step: 1 | 10): number {
-  return (direction === 'earlier' ? shift + step : shift - step) + 0;
+export function voiceUses(
+  clips: Clip[],
+  tracks: VoiceTrack[],
+  muted: Track[],
+  solo: Track[],
+  sources: { id: string; transcript?: { segments: Segment[] } }[],
+): VoiceUse[] {
+  return tracks
+    .filter((track) => isVoice(track) && audible(track.id, muted, solo))
+    .flatMap((track, rank) =>
+      clips
+        .filter((clip) => clip.track === track.id)
+        .flatMap((clip) => {
+          const segments = sources.find(({ id }) => id === clip.assetId)?.transcript?.segments;
+          return segments ? [{ clip, segments, rank }] : [];
+        }),
+    );
+}
+
+/** How `buildCaptions` lays text out. Times are in frames. */
+export type CaptionOptions = {
+  charsPerLine: number;
+  lines: 1 | 2;
+  /** A caption shorter than this is extended into free space. */
+  minDuration: number;
+  /** The frames kept clear before the next caption. */
+  gap: number;
+};
+export const CAPTION_DEFAULTS: CaptionOptions = {
+  charsPerLine: 42,
+  lines: 2,
+  minDuration: 30,
+  gap: 2,
+};
+export const CAPTION_LIMITS = {
+  charsPerLine: { min: 20, max: 60 },
+  minDuration: { min: 0, max: 150 },
+  gap: { min: 0, max: 10 },
+};
+
+/** A caption before it has an ID, linked to the voice clip its words came from. */
+export type Draft = { start: number; duration: number; text: string; clipId: string };
+
+// A line of speech on the timeline. `clips` are the clips it plays through, to name the one a
+// caption belongs to.
+type Chunk = { start: number; end: number; text: string; rank: number; clips: Clip[] };
+// What the lines become once overlapping speech is stacked and paged.
+type Stretch = { start: number; end: number; text: string; clipId: string };
+
+// Greedy word wrap; a word longer than the width takes a row to itself.
+function wrap(text: string, width: number): string[] {
+  const rows: string[] = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const last = rows.at(-1);
+    if (last !== undefined && last.length + 1 + word.length <= width)
+      rows[rows.length - 1] += ` ${word}`;
+    else rows.push(word);
+  }
+  return rows;
+}
+
+// A line cut into caption-sized chunks of `lines` rows, the time divided by characters. A chunk
+// that rounds to no frames joins the one before it, so no word is lost.
+function chunksOf(line: Chunk, { charsPerLine, lines }: CaptionOptions): Chunk[] {
+  const rows = wrap(line.text, charsPerLine);
+  const groups = Array.from({ length: Math.ceil(rows.length / lines) }, (_, i) =>
+    rows.slice(i * lines, (i + 1) * lines),
+  );
+  const weight = (rowsOf: string[]) => rowsOf.reduce((sum, row) => sum + row.length, 0);
+  const total = weight(rows);
+  const length = line.end - line.start;
+  let used = 0;
+  const made: Chunk[] = [];
+  let pending = ''; // → leading groups that round to no frames, for the first group that has one
+  for (const group of groups) {
+    const from = line.start + Math.round((length * used) / total);
+    used += weight(group);
+    const to = line.start + Math.round((length * used) / total);
+    const text = group.join('\n');
+    const last = made.at(-1);
+    if (to > from) {
+      made.push({ ...line, start: from, end: to, text: pending ? `${pending} ${text}` : text });
+      pending = '';
+    } else if (last) last.text += ` ${text}`;
+    else pending = pending ? `${pending} ${text}` : text;
+  }
+  return made;
+}
+
+// The rows of overlapping speech in groups of at most `lines`, a group to a page of the stretch
+// they share. A stretch with fewer frames than pages holds more rows a page: no word is lost to
+// the limit.
+function pages(
+  start: number,
+  end: number,
+  rows: { text: string; clips: Clip[] }[],
+  lines: number,
+): Stretch[] {
+  const length = end - start;
+  const per = Math.max(lines, Math.ceil(rows.length / length));
+  const count = Math.ceil(rows.length / per);
+  return Array.from({ length: count }, (_, k) => {
+    const group = rows.slice(k * per, (k + 1) * per);
+    const at = start + Math.round((length * k) / count);
+    const link = group[0].clips.find((clip) => covers(clip, at)) ?? group[0].clips[0];
+    return {
+      start: at,
+      end: start + Math.round((length * (k + 1)) / count),
+      text: group.map((row) => row.text).join('\n'),
+      clipId: link.id,
+    };
+  });
+}
+
+// Where chunks overlap in time, one stretch per overlap with the lines stacked in rank order and
+// paged to `lines` rows.
+// ponytail: every boundary against every chunk; sweep if a transcript of tens of thousands of
+// segments makes that slow.
+function stack(chunks: Chunk[], lines: number): Stretch[] {
+  const bounds = [...new Set(chunks.flatMap(({ start, end }) => [start, end]))].sort(
+    (a, b) => a - b,
+  );
+  return bounds.slice(1).flatMap((end, i) => {
+    const start = bounds[i];
+    const active = chunks
+      .filter((c) => c.start <= start && c.end >= end)
+      .sort((a, b) => a.rank - b.rank || a.start - b.start);
+    const rows = active.flatMap(({ text, clips }) =>
+      text.split('\n').map((row) => ({ text: row, clips })),
+    );
+    return rows.length ? pages(start, end, rows, lines) : [];
+  });
+}
+
+// One stretch of footage in a use: clips that touch on the timeline, share a track and a source
+// and put source frame 0 in one place, as the halves of a split do. Their words are cut at the
+// stretch's ends only, so a segment across a cut stays whole.
+type Run = Use & { rank: number; assetId: string; clips: Clip[]; segments: Segment[] };
+function runsOf(uses: VoiceUse[]): Run[] {
+  const runs: Run[] = [];
+  for (const { clip, segments, rank } of [...uses].sort((a, b) => a.clip.start - b.clip.start)) {
+    const run = runs.find(
+      (r) =>
+        r.rank === rank &&
+        r.assetId === clip.assetId &&
+        r.start + r.duration === clip.start &&
+        r.start - r.offset === clip.start - clip.offset,
+    );
+    if (run) {
+      run.duration += clip.duration;
+      run.clips.push(clip);
+    } else
+      runs.push({
+        start: clip.start,
+        duration: clip.duration,
+        offset: clip.offset,
+        rank,
+        assetId: clip.assetId,
+        clips: [clip],
+        segments,
+      });
+  }
+  return runs;
+}
+
+function checked(options: Partial<CaptionOptions>): CaptionOptions {
+  const all = { ...CAPTION_DEFAULTS, ...options };
+  const { charsPerLine, minDuration, gap } = CAPTION_LIMITS;
+  const whole = (value: number, { min, max }: { min: number; max: number }, name: string) => {
+    if (!Number.isInteger(value) || value < min || value > max)
+      throw new RangeError(`${name} must be a whole number from ${min} to ${max}, got ${value}.`);
+  };
+  whole(all.charsPerLine, charsPerLine, 'charsPerLine');
+  whole(all.minDuration, minDuration, 'minDuration');
+  whole(all.gap, gap, 'gap');
+  if (all.lines !== 1 && all.lines !== 2)
+    throw new RangeError(`lines must be 1 or 2, got ${String(all.lines)}.`);
+  return all;
+}
+
+/**
+ * Captions for the dialogue of `uses`, from the transcript as it is now. Each segment maps through
+ * its clip with `cuesForUse`, so trimmed-away words never appear, and is cut into captions of
+ * `lines` rows of up to `charsPerLine` characters, the segment's time shared out by characters
+ * (the transcript gives times for whole segments, so timing inside a long one is approximate).
+ * Speech that overlaps in time shows both lines, one caption with the lines in track order
+ * (by `rank`), linked to the first line's clip. A caption shorter than `minDuration` is
+ * extended into free space and each keeps `gap` frames before the next, never below one frame.
+ * With a `range`, only captions mostly inside it are made, cut to it and never extended past it.
+ * @throws {RangeError} When an option is not a whole number within CAPTION_LIMITS, or lines is not 1 or 2.
+ */
+export function buildCaptions(
+  uses: VoiceUse[],
+  options: Partial<CaptionOptions> = {},
+  range?: { start: number; end: number },
+): Draft[] {
+  const all = checked(options);
+  const chunks = runsOf(uses)
+    .flatMap((run) =>
+      cuesForUse(run, run.segments).map((cue) => ({ ...cue, rank: run.rank, clips: run.clips })),
+    )
+    .flatMap((line) => chunksOf(line, all));
+  const inside = range
+    ? chunks.flatMap((chunk) => {
+        const middle = (chunk.start + chunk.end) / 2;
+        const start = Math.max(chunk.start, range.start);
+        const end = Math.min(chunk.end, range.end);
+        return middle >= range.start && middle < range.end && end > start
+          ? [{ ...chunk, start, end }]
+          : [];
+      })
+    : chunks;
+  const captions = stack(inside, all.lines);
+  return captions.map((caption, i) => {
+    const next = captions[i + 1];
+    const limit = Math.min(
+      next ? next.start - all.gap : Infinity,
+      range?.end ?? Infinity,
+      MAX_FRAMES,
+    );
+    let end = caption.end;
+    if (end - caption.start < all.minDuration)
+      end = Math.max(end, Math.min(caption.start + all.minDuration, limit));
+    if (next && end > limit) end = Math.max(caption.start + 1, limit);
+    // ponytail: two overlapping rows of words over 2000 characters each would pass 4000, which
+    // parseCaptions refuses, so the text is cut; speech has no such words.
+    const text =
+      caption.text.length > MAX_TEXT ? caption.text.slice(0, MAX_TEXT).trimEnd() : caption.text;
+    return { start: caption.start, duration: end - caption.start, text, clipId: caption.clipId };
+  });
 }
 
 function clock(frame: number, separator: ',' | '.'): string {
@@ -104,14 +349,18 @@ export const srtTime = (frame: number): string => clock(frame, ',');
  */
 export const vttTime = (frame: number): string => clock(frame, '.');
 
-// Cues in time order, each checked, with the text on one line: a blank line would end a cue.
+// Cues in time order, each checked, with every line cleaned: a blank line would end a cue.
 function ordered(cues: Cue[]): Cue[] {
   for (const cue of cues)
     if (!(cue.end > cue.start))
       throw new RangeError(`A cue must end after it starts, got ${cue.start} to ${cue.end}.`);
   return [...cues]
     .sort((a, b) => a.start - b.start)
-    .map((cue) => ({ ...cue, text: cue.text.replace(/\s+/g, ' ').trim() }));
+    .map((cue) => {
+      const text = cleanLines(cue.text);
+      if (!text) throw new RangeError('A cue needs text, got none.');
+      return { ...cue, text };
+    });
 }
 
 /**

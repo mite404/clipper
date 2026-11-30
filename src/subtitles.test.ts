@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAPTION_DEFAULTS,
+  CAPTION_LIMITS,
+  buildCaptions,
   cuesForUse,
-  nudgeShift,
-  retainedRange,
   srtTime,
   toSrt,
   toVtt,
+  voiceUses,
   vttTime,
   type Cue,
 } from './subtitles';
-import { splitClip, type Clip } from './timeline-model';
+import { DEFAULT_TRACKS, MAX_FRAMES, splitClip, type Clip } from './timeline-model';
 
 // A clip at timeline frame 100 showing source frames 30 to 120 (1 s to 4 s at 30 fps).
 const clip = (over: Partial<Clip> = {}): Clip => ({
@@ -23,14 +25,6 @@ const clip = (over: Partial<Clip> = {}): Clip => ({
 });
 const seg = (start: number, end: number, text = 'hi') => ({ start, end, text });
 const frames = (cues: Cue[]) => cues.map((cue) => [cue.start, cue.end]);
-// Every timeline frame some cue is on, as a sorted list.
-const covered = (cues: Cue[]) =>
-  [
-    ...new Set(
-      cues.flatMap((cue) => Array.from({ length: cue.end - cue.start }, (_, i) => cue.start + i)),
-    ),
-  ].sort((a, b) => a - b);
-
 describe('cuesForUse', () => {
   it('puts a cue at the clip start plus its distance from the clip in point', () => {
     // 1.5 s to 2.5 s is source frames 45 to 75, 15 frames after the in point at 30.
@@ -44,10 +38,25 @@ describe('cuesForUse', () => {
     expect(cues).toEqual([]); // → 1 s is the in point, 4 s the exclusive out point
   });
 
-  it('cuts a cue that straddles an edge to the clip, so it starts or ends at the edge', () => {
-    expect(frames(cuesForUse(clip(), [seg(0.5, 2)]))).toEqual([[100, 130]]); // → starts before
-    expect(frames(cuesForUse(clip(), [seg(3, 5)]))).toEqual([[160, 190]]); // → ends after
-    expect(frames(cuesForUse(clip(), [seg(0, 9)]))).toEqual([[100, 190]]);
+  it('cuts a cue that straddles an edge to the clip, with the words that stay in it', () => {
+    const four = (from: number, to: number) => [seg(from, to, 'a b c d')]; // → equal words
+    const shown = (cues: Cue[]) => cues.map((cue) => [cue.start, cue.end, cue.text]);
+    // Starts before: the first third is cut, so word a (middle at an eighth) goes.
+    expect(shown(cuesForUse(clip(), four(0.5, 2)))).toEqual([[100, 130, 'b c d']]);
+    expect(shown(cuesForUse(clip(), four(3, 5)))).toEqual([[160, 190, 'a b']]); // → ends after
+    expect(shown(cuesForUse(clip(), four(0, 9)))).toEqual([[100, 190, 'a b']]);
+  });
+
+  it('drops a straddling cue whose every word has its middle in the discarded part', () => {
+    expect(cuesForUse(clip(), [seg(3, 5, 'hi')])).toEqual([]); // → half of it is kept: its middle is not
+    expect(frames(cuesForUse(clip(), [seg(0.5, 2, 'hi')]))).toEqual([[100, 130]]);
+  });
+
+  it('shows only the words of a segment that stay when the clip keeps its second half', () => {
+    const shown = cuesForUse(clip({ start: 0, offset: 60, duration: 60 }), [
+      seg(0, 4, 'one two three four'),
+    ]);
+    expect(shown).toEqual([{ start: 0, end: 60, text: 'three four' }]);
   });
 
   it('keeps a cue that exactly fills the clip, and one a frame inside each edge', () => {
@@ -73,90 +82,26 @@ describe('cuesForUse', () => {
     expect(cuesForUse(clip({ offset: 0 }), at(0.75, 1.25))).toEqual([]);
   });
 
-  it('gives each half of a split the same timing as the whole, a straddling cue in both', () => {
+  it('gives each half of a split the words whose middle it holds, so none is shown twice', () => {
     const whole = clip({ start: 100, duration: 90, offset: 30 });
-    const [left, right] = splitClip([whole], 'c', 140);
-    const segments = [seg(1.2, 1.8, 'a'), seg(2.2, 3.4, 'b'), seg(3.5, 3.9, 'c')]; // b crosses 140
-    const kept = retainedRange(whole);
-    const all = cuesForUse(whole, segments);
-    const halves = [
-      ...cuesForUse(left, segments, 0, kept),
-      ...cuesForUse(right, segments, 0, kept),
-    ];
-    expect(covered(halves)).toEqual(covered(all));
-    expect(cuesForUse(left, segments, 0, kept).map((cue) => cue.text)).toEqual(['a', 'b']);
-    expect(cuesForUse(right, segments, 0, kept).map((cue) => cue.text)).toEqual(['b', 'c']);
-    expect(frames(cuesForUse(left, segments, 0, kept))[1]).toEqual([136, 140]); // → cut at split
-    expect(frames(cuesForUse(right, segments, 0, kept))[0]).toEqual([140, 172]);
+    const [left, right] = splitClip([whole], 'c', 148);
+    const segments = [seg(2.2, 3, 'a b c d')]; // → frames 136 to 160, cut at 148 halfway
+    expect(cuesForUse(whole, segments)).toEqual([{ start: 136, end: 160, text: 'a b c d' }]);
+    expect(cuesForUse(left, segments)).toEqual([{ start: 136, end: 148, text: 'a b' }]);
+    expect(cuesForUse(right, segments)).toEqual([{ start: 148, end: 160, text: 'c d' }]);
   });
 
-  describe('with a shift', () => {
-    const base = [seg(2, 3, 'mid')]; // → frames 130 to 160 unshifted
-
-    it('moves every cue earlier for a positive shift and later for a negative one', () => {
-      expect(frames(cuesForUse(clip(), base, 10))).toEqual([[120, 150]]);
-      expect(frames(cuesForUse(clip(), base, -10))).toEqual([[140, 170]]);
-      expect(frames(cuesForUse(clip(), base, 0))).toEqual([[130, 160]]);
-    });
-
-    it('clamps to the clip: a cue pushed past an edge is cut, one pushed out is dropped', () => {
-      expect(frames(cuesForUse(clip(), base, 40))).toEqual([[100, 120]]); // → 90 to 120
-      expect(frames(cuesForUse(clip(), base, -40))).toEqual([[170, 190]]); // → 170 to 200
-      expect(cuesForUse(clip(), base, 60)).toEqual([]); // → 70 to 100
-      expect(cuesForUse(clip(), base, -60)).toEqual([]); // → 190 to 220
-    });
-
-    it('never reveals a cue that sits wholly in discarded footage, shifted or not', () => {
-      const inPoint = clip({ start: 0, offset: 0 }); // → source frames 0 to 90
-      const frames90 = (from: number, to: number) => [seg(from / 30, to / 30)];
-      // Frames 90 to 100 are past the out point; +10 would show them at [80, 90).
-      expect(cuesForUse(inPoint, frames90(90, 100), 10)).toEqual([]);
-      expect(cuesForUse(clip(), [seg(4, 4.5)], 20)).toEqual([]); // → past the out point 4 s
-      // And before the in point: -10 would push [15, 30) to [25, 40), over the clip start.
-      expect(cuesForUse(clip(), [seg(0.5, 1)], -10)).toEqual([]);
-    });
-
-    it('still shows a cue that overlaps the retained range, shifted and cut to the clip', () => {
-      const inPoint = clip({ start: 0, offset: 0 });
-      expect(frames(cuesForUse(inPoint, [seg(2.5, 3.5)], 10))).toEqual([[65, 90]]); // → 65 to 95
-      expect(frames(cuesForUse(clip(), [seg(0.5, 1.5)], -10))).toEqual([[100, 125]]);
-    });
-
-    it('takes eligibility from the retained range and the display from each split half', () => {
-      // A 90-frame use at 0 with source frames 0 to 90; the cue is frames 60 to 90, shifted 15.
-      const whole = clip({ start: 0, offset: 0 });
-      const [left, right] = splitClip([whole], 'c', 60);
-      const cue = [seg(2, 3, 'x')];
-      const kept = retainedRange(whole);
-      expect(frames(cuesForUse(whole, cue, 15))).toEqual([[45, 75]]);
-      expect(frames(cuesForUse(left, cue, 15, kept))).toEqual([[45, 60]]);
-      expect(frames(cuesForUse(right, cue, 15, kept))).toEqual([[60, 75]]);
-      // A half's own range would prefilter the cue away: the parent's range is the contract.
-      expect(cuesForUse(left, cue, 15)).toEqual([]);
-    });
-
-    it('keeps every cue through repeated splits when each half carries the original range', () => {
-      // The same cue, frames 60 to 90 shifted 15, split at 60 and then the left half at 50.
-      const whole = clip({ start: 0, offset: 0 });
-      const [left, right] = splitClip([whole], 'c', 60);
-      const [near, mid] = splitClip([left], 'c', 50);
-      const cue = [seg(2, 3, 'x')];
-      const kept = retainedRange(whole); // → copied to every half on every split
-      const shown = [near, mid, right].map((half) => frames(cuesForUse(half, cue, 15, kept)));
-      expect(shown).toEqual([[[45, 50]], [[50, 60]], [[60, 75]]]);
-      // Recomputing from a half loses its cue: the range is kept, not derived again.
-      expect(cuesForUse(mid, cue, 15, retainedRange(mid))).toEqual([]);
-    });
-
-    it('shifts by whole frames only', () => {
-      for (const bad of [0.5, Number.NaN, Infinity])
-        expect(() => cuesForUse(clip(), base, bad)).toThrow(/shift/);
-    });
+  it('never shows a segment wholly outside the frames the clip keeps', () => {
+    const segments = [seg(0, 1), seg(0.2, 0.9), seg(4, 5), seg(4.5, 6)]; // → 1 s to 4 s is kept
+    expect(cuesForUse(clip(), segments)).toEqual([]);
   });
 
-  it('reads the retained source range of a use, in seconds, from its offset and duration', () => {
-    expect(retainedRange(clip())).toEqual({ start: 1, end: 4 }); // → source frames 30 to 120
-    expect(retainedRange(clip({ offset: 0, duration: 15 }))).toEqual({ start: 0, end: 0.5 });
+  it('keeps the text of a cue the clip does not cut exactly as the transcript has it', () => {
+    expect(cuesForUse(clip(), [seg(2, 3, '  hello  ')])).toEqual([
+      { start: 130, end: 160, text: '  hello  ' },
+    ]);
+    // A cut one is rebuilt from its kept words, which have no spacing around them.
+    expect(cuesForUse(clip(), [seg(0.5, 2, '  hello   world ')])[0].text).toBe('world');
   });
 
   it('keeps cue order and text, and leaves its inputs alone', () => {
@@ -169,16 +114,6 @@ describe('cuesForUse', () => {
   it('never returns a negative zero start', () => {
     const [cue] = cuesForUse(clip({ start: 0, offset: 0 }), [seg(0, 1)]);
     expect(Object.is(cue.start, 0)).toBe(true);
-  });
-});
-
-describe('nudgeShift', () => {
-  it('moves the shift one frame, or ten, earlier (positive) or later (negative)', () => {
-    expect(nudgeShift(0, 'earlier', 1)).toBe(1);
-    expect(nudgeShift(0, 'later', 1)).toBe(-1);
-    expect(nudgeShift(5, 'earlier', 10)).toBe(15);
-    expect(nudgeShift(5, 'later', 10)).toBe(-5);
-    expect(Object.is(nudgeShift(1, 'later', 1), 0)).toBe(true);
   });
 });
 
@@ -235,14 +170,15 @@ describe('toSrt and toVtt', () => {
   });
 
   it('keeps a blank line out of a cue, which would end it early', () => {
-    const odd = [{ start: 0, end: 30, text: 'one\n\n  two\r\nthree' }];
-    expect(toSrt(odd)).toBe('1\n00:00:00,000 --> 00:00:01,000\none two three\n\n');
-    expect(toVtt(odd)).toContain('\none two three\n');
+    const odd = [{ start: 0, end: 30, text: 'one\n\n  two   words\r\nthree' }];
+    expect(toSrt(odd)).toBe('1\n00:00:00,000 --> 00:00:01,000\none\ntwo words\nthree\n\n');
+    expect(toVtt(odd)).toContain('\none\ntwo words\nthree\n');
   });
 
   it('escapes what VTT reads as markup or a timing arrow, and leaves SRT text as it is', () => {
     const risky = [{ start: 0, end: 30, text: 'a --> b & <i>c</i>' }];
     expect(toVtt(risky)).toContain('a --&gt; b &amp; &lt;i&gt;c&lt;/i&gt;');
+    expect(toVtt([{ start: 0, end: 30, text: '<a\n&b' }])).toContain('&lt;a\n&amp;b');
     expect(toSrt(risky)).toContain('a --> b & <i>c</i>');
   });
 
@@ -259,5 +195,505 @@ describe('toSrt and toVtt', () => {
       { start: 6, end: 5, text: 'x' },
     ])
       expect(() => toSrt([bad])).toThrow(/cue/);
+  });
+
+  it('refuses a cue with no words, whose blank text would end it', () => {
+    for (const text of ['', ' \n  '])
+      expect(() => toVtt([{ start: 0, end: 30, text }])).toThrow(/text/);
+  });
+
+  it('writes the two lines of an overlap as one cue', () => {
+    expect(toSrt([{ start: 0, end: 30, text: 'Ann: hi\nyo' }])).toBe(
+      '1\n00:00:00,000 --> 00:00:01,000\nAnn: hi\nyo\n\n',
+    );
+  });
+});
+
+// Voice and other audio tracks, as the registry will hold them: only the flagged ones are voice.
+const TRACKS = [
+  ...DEFAULT_TRACKS.map((t) => (t.id === 'voice' ? { ...t, voice: true as const } : t)),
+  { id: 'voice2', label: 'Voice 2', kind: 'audio' as const, gain: 1, voice: true as const },
+];
+const words = 'alpha beta gamma delta epsilon zeta eta theta iota kappa'; // → 56 characters
+// "a" says one (0 to 30 frames), two (30 to 60) and three (90 to 120); "b" says bee (0 to 60).
+const assets = [
+  { id: 'a', transcript: { segments: [seg(0, 1, 'one'), seg(1, 2, 'two'), seg(3, 4, 'three')] } },
+  { id: 'b', transcript: { segments: [seg(0, 2, 'bee')] } },
+  { id: 'long', transcript: { segments: [seg(0, 10, words)] } },
+  {
+    id: 'wide',
+    transcript: { segments: [seg(0, 10, `aa ${'x'.repeat(25)} bb`)] },
+  },
+  {
+    id: 'blip', // → three 19-character rows in two frames
+    transcript: {
+      segments: [seg(0, 2 / 30, `${'a'.repeat(19)} ${'b'.repeat(19)} ${'c'.repeat(19)}`)],
+    },
+  },
+  {
+    id: 'gappy',
+    transcript: { segments: [seg(0, 0.5, 'x'), seg(1, 1.5, 'y'), seg(5, 5.5, 'z')] },
+  },
+  {
+    id: 'tiny',
+    transcript: { segments: [seg(10 / 30, 11 / 30, 'p'), seg(11 / 30, 40 / 30, 'q')] },
+  },
+  { id: 'bare' },
+  {
+    id: 'long2',
+    transcript: { segments: [seg(0, 10, 'one two three four five six seven eight nine ten')] },
+  },
+  {
+    id: 'blink',
+    transcript: {
+      segments: [seg(0, 1 / 30, `${'a'.repeat(19)} ${'b'.repeat(19)} ${'c'.repeat(19)}`)],
+    },
+  },
+  { id: 'half', transcript: { segments: [seg(0, 4, 'one two three four')] } },
+  { id: 'multi', transcript: { segments: [seg(0, 2, 'a b c d')] } },
+  { id: 'multi2', transcript: { segments: [seg(0, 2, 'e f g h')] } },
+  {
+    id: 'lead',
+    transcript: {
+      segments: [seg(0, 3 / 30, `aa ${'b'.repeat(19)} ${'c'.repeat(19)} ${'d'.repeat(19)}`)],
+    },
+  },
+  { id: 'big1', transcript: { segments: [seg(0, 2, 'x'.repeat(3000))] } },
+  { id: 'big2', transcript: { segments: [seg(0, 2, 'y'.repeat(3000))] } },
+];
+// A clip showing source frames from `offset` at `start`, on the voice track unless said otherwise.
+const spoken = (id: string, start: number, duration: number, over: Partial<Clip> = {}): Clip => ({
+  id,
+  assetId: 'a',
+  track: 'voice',
+  start,
+  duration,
+  offset: 0,
+  ...over,
+});
+const uses = (clips: Clip[], muted: string[] = [], solo: string[] = []) =>
+  voiceUses(clips, TRACKS, muted, solo, assets);
+const clipIds = (found: { clip: Clip }[]) => found.map(({ clip }) => clip.id);
+const OFF = { minDuration: 0, gap: 0 };
+const rows = (found: { start: number; duration: number; text: string }[]) =>
+  found.map((d) => [d.start, d.start + d.duration, d.text]);
+const build = (
+  clips: Clip[],
+  options?: Parameters<typeof buildCaptions>[1],
+  range?: { start: number; end: number },
+) => buildCaptions(uses(clips), options, range);
+
+describe('voiceUses', () => {
+  it('takes the clips on voice tracks whose source has a transcript, in registry order', () => {
+    const found = uses([spoken('w', 0, 90, { track: 'voice2', assetId: 'b' }), spoken('v', 0, 90)]);
+    expect(clipIds(found)).toEqual(['v', 'w']); // → voice comes before voice2
+    expect(found[0].segments).toEqual(assets[0].transcript!.segments);
+  });
+
+  it('leaves out other audio, video tracks, untranscribed sources and tracks the registry lacks', () => {
+    const clips = [
+      spoken('music', 0, 90, { track: 'music' }),
+      spoken('screen', 0, 90, { track: 'screen' }),
+      spoken('bare', 0, 90, { assetId: 'bare' }),
+      spoken('gone', 0, 90, { assetId: 'missing' }),
+      spoken('ghost', 0, 90, { track: 'ghost' }),
+      spoken('ok', 100, 90),
+    ];
+    expect(clipIds(uses(clips))).toEqual(['ok']);
+  });
+
+  it('leaves out a video track even when it is marked as voice', () => {
+    const marked = [
+      {
+        id: 'screen',
+        label: 'S',
+        kind: 'visual' as const,
+        role: 'screen' as const,
+        voice: true as const,
+      },
+    ];
+    expect(uses([spoken('s', 0, 90, { track: 'screen' })]).length).toBe(0);
+    expect(voiceUses([spoken('s', 0, 90, { track: 'screen' })], marked, [], [], assets)).toEqual(
+      [],
+    );
+  });
+
+  it('leaves out a muted track, narrows to the solo tracks, and lets mute win over solo', () => {
+    const clips = [spoken('v', 0, 90), spoken('w', 0, 90, { track: 'voice2' })];
+    expect(clipIds(uses(clips, ['voice']))).toEqual(['w']);
+    expect(clipIds(uses(clips, [], ['voice2']))).toEqual(['w']);
+    expect(clipIds(uses(clips, [], ['music']))).toEqual([]); // → solo narrows to a track with no voice
+    expect(clipIds(uses(clips, ['voice2'], ['voice2']))).toEqual([]);
+  });
+});
+
+describe('buildCaptions', () => {
+  it('has the defaults of 42 characters, 2 lines, 30 frames and a 2 frame gap', () => {
+    expect(CAPTION_DEFAULTS).toEqual({ charsPerLine: 42, lines: 2, minDuration: 30, gap: 2 });
+  });
+
+  it('makes one caption per segment, linked to the clip it came from', () => {
+    const found = build([spoken('v', 0, 150)], OFF);
+    expect(rows(found)).toEqual([
+      [0, 30, 'one'],
+      [30, 60, 'two'],
+      [90, 120, 'three'],
+    ]);
+    expect(found.map((d) => d.clipId)).toEqual(['v', 'v', 'v']);
+  });
+
+  it('never makes a caption from words in trimmed-away footage', () => {
+    // Source frames 30 to 90 are kept: "two" only. "one" is before it and "three" is after.
+    expect(rows(build([spoken('v', 200, 60, { offset: 30 })], OFF))).toEqual([[200, 230, 'two']]);
+    expect(rows(build([spoken('v', 200, 90, { offset: 30 })], OFF))).toEqual([
+      [200, 230, 'two'],
+      [260, 290, 'three'],
+    ]);
+  });
+
+  it('is empty with no voice, and leaves its inputs alone', () => {
+    expect(buildCaptions([])).toEqual([]);
+    const input = uses([spoken('v', 0, 150)]);
+    const before = structuredClone(input);
+    buildCaptions(input);
+    expect(input).toEqual(before);
+  });
+
+  describe('with characters per line and lines', () => {
+    const long = [spoken('v', 0, 300, { assetId: 'long' })];
+
+    it('wraps a long segment into rows and gives each caption one row at one line', () => {
+      expect(rows(build(long, { ...OFF, charsPerLine: 20, lines: 1 }))).toEqual([
+        [0, 89, 'alpha beta gamma'],
+        [89, 189, 'delta epsilon zeta'],
+        [189, 300, 'eta theta iota kappa'],
+      ]); // → times follow the characters: 16, 18 and 20 of 54
+    });
+
+    it('puts two rows in a caption at two lines', () => {
+      expect(rows(build(long, { ...OFF, charsPerLine: 20, lines: 2 }))).toEqual([
+        [0, 189, 'alpha beta gamma\ndelta epsilon zeta'],
+        [189, 300, 'eta theta iota kappa'],
+      ]);
+    });
+
+    it('keeps a segment that fits in two lines of the default width as one caption', () => {
+      expect(rows(build(long, OFF))).toEqual([
+        [0, 300, 'alpha beta gamma delta epsilon zeta eta\ntheta iota kappa'],
+      ]);
+    });
+
+    it('gives a word longer than the line a row of its own', () => {
+      const found = build([spoken('v', 0, 300, { assetId: 'wide' })], {
+        ...OFF,
+        charsPerLine: 20,
+        lines: 1,
+      });
+      expect(found.map((d) => d.text)).toEqual(['aa', 'x'.repeat(25), 'bb']);
+    });
+
+    it('keeps every word when a segment is too short to give each caption a frame', () => {
+      const found = build([spoken('v', 0, 2, { assetId: 'blip' })], {
+        ...OFF,
+        charsPerLine: 20,
+        lines: 1,
+      });
+      expect(rows(found)).toEqual([
+        [0, 1, `${'a'.repeat(19)} ${'b'.repeat(19)}`],
+        [1, 2, 'c'.repeat(19)],
+      ]);
+    });
+  });
+
+  describe('with a minimum duration and a gap', () => {
+    const gappy = [spoken('v', 0, 300, { assetId: 'gappy' })]; // → x 0 to 15, y 30 to 45, z 150 to 165
+
+    it('extends a short caption into free space, to the minimum and no further', () => {
+      expect(rows(build(gappy, { minDuration: 30, gap: 0 }))).toEqual([
+        [0, 30, 'x'],
+        [30, 60, 'y'],
+        [150, 180, 'z'],
+      ]);
+      expect(rows(build(gappy, { minDuration: 20, gap: 0 }))[0]).toEqual([0, 20, 'x']);
+    });
+
+    it('keeps the gap before the next caption, taking it from the earlier one', () => {
+      expect(rows(build(gappy, { minDuration: 30, gap: 2 }))).toEqual([
+        [0, 28, 'x'], // → wants 30 but stops 2 frames before y
+        [30, 60, 'y'],
+        [150, 180, 'z'],
+      ]);
+      expect(rows(build([spoken('v', 0, 150)], { minDuration: 0, gap: 2 }))).toEqual([
+        [0, 28, 'one'], // → "two" follows at once, so it gives up 2 frames
+        [30, 60, 'two'],
+        [90, 120, 'three'],
+      ]);
+    });
+
+    it('never takes a caption below one frame to make the gap', () => {
+      const found = build([spoken('v', 0, 150, { assetId: 'tiny' })], { minDuration: 0, gap: 2 });
+      expect(rows(found)).toEqual([
+        [10, 11, 'p'],
+        [11, 40, 'q'],
+      ]);
+    });
+  });
+
+  describe('with a range', () => {
+    it('keeps the captions that are mostly inside it, cut to it', () => {
+      // "one" and "three" sit mostly outside 40 to 100; "two" (30 to 60) is cut to start at 40.
+      expect(rows(build([spoken('v', 0, 150)], OFF, { start: 40, end: 100 }))).toEqual([
+        [40, 60, 'two'],
+      ]);
+    });
+
+    it('leaves out a caption whose middle is at the end of the range, which is exclusive', () => {
+      expect(build([spoken('v', 0, 150)], OFF, { start: 0, end: 15 })).toEqual([]); // → 'one' 0 to 30
+    });
+
+    it('does not extend a caption past the end of the range', () => {
+      const gappy = [spoken('v', 0, 300, { assetId: 'gappy' })];
+      expect(rows(build(gappy, { minDuration: 30, gap: 0 }, { start: 20, end: 50 }))).toEqual([
+        [30, 50, 'y'],
+      ]);
+    });
+  });
+
+  describe('where speech overlaps', () => {
+    it('shows both lines as one caption, in track order', () => {
+      const clips = [spoken('w', 0, 90, { track: 'voice2', assetId: 'b' }), spoken('v', 0, 90)];
+      expect(rows(build(clips, OFF))).toEqual([
+        [0, 30, 'one\nbee'],
+        [30, 60, 'two\nbee'],
+      ]);
+    });
+
+    it('orders the lines by track, not by which starts first, and links to the first line', () => {
+      const clips = [spoken('v', 15, 90), spoken('w', 0, 90, { track: 'voice2', assetId: 'b' })];
+      const found = build(clips, OFF);
+      expect(rows(found)).toEqual([
+        [0, 15, 'bee'],
+        [15, 45, 'one\nbee'],
+        [45, 60, 'two\nbee'],
+        [60, 75, 'two'],
+      ]);
+      expect(found.map((d) => d.clipId)).toEqual(['w', 'v', 'v', 'v']);
+      const lead = build(
+        [spoken('v', 0, 90, { assetId: 'b' }), spoken('w', 0, 90, { track: 'voice2' })],
+        OFF,
+      );
+      expect(rows(lead)).toEqual([
+        [0, 30, 'bee\none'],
+        [30, 60, 'bee\ntwo'],
+      ]);
+    });
+  });
+
+  it('joins the halves of a split, so a caption across the cut is one caption', () => {
+    const whole = spoken('v', 0, 120, { offset: 15 }); // → one 0 to 15, two 15 to 45, three 75 to 105
+    const halves = splitClip([whole], 'v', 20);
+    const expected = [
+      [0, 15, 'one'],
+      [15, 45, 'two'],
+      [75, 105, 'three'],
+    ];
+    expect(rows(build([whole], OFF))).toEqual(expected);
+    const found = build(halves, OFF);
+    expect(rows(found)).toEqual(expected);
+    expect(found.map((d) => d.clipId)).toEqual(['v', 'v', 'v-20']);
+  });
+
+  it('keeps a multi-word segment that crosses a split whole, in one caption', () => {
+    const whole = spoken('v', 0, 60, { assetId: 'multi' });
+    const found = build(splitClip([whole], 'v', 20), OFF);
+    expect(rows(found)).toEqual(rows(build([whole], OFF)));
+    expect(rows(found)).toEqual([[0, 60, 'a b c d']]);
+  });
+
+  describe('a use is one stretch of footage', () => {
+    it('does not join clips on different tracks, though they touch and share a source', () => {
+      const clips = [
+        spoken('v', 0, 30, { assetId: 'multi' }),
+        spoken('w', 30, 30, { assetId: 'multi', track: 'voice2', offset: 30 }),
+      ];
+      const found = build(clips, OFF);
+      expect(rows(found)).toEqual([
+        [0, 30, 'a b'],
+        [30, 60, 'c d'],
+      ]);
+      expect(found.map((d) => d.clipId)).toEqual(['v', 'w']);
+    });
+
+    it('does not join clips of different sources, though they touch and line up', () => {
+      const clips = [
+        spoken('v', 0, 30, { assetId: 'multi' }),
+        spoken('w', 30, 30, { assetId: 'multi2', offset: 30 }),
+      ];
+      expect(rows(build(clips, OFF))).toEqual([
+        [0, 30, 'a b'],
+        [30, 60, 'g h'],
+      ]);
+    });
+
+    it('does not join clips with a gap between them, and drops the words in the gap', () => {
+      const clips = [
+        spoken('v', 0, 20, { assetId: 'multi' }),
+        spoken('w', 40, 20, { assetId: 'multi', offset: 40 }),
+      ];
+      expect(rows(build(clips, OFF))).toEqual([
+        [0, 20, 'a'],
+        [40, 60, 'd'],
+      ]);
+    });
+  });
+
+  it('keeps every word of a segment whose first group rounds to no frames, once', () => {
+    const found = buildCaptions(
+      voiceUses([spoken('v', 0, 30, { assetId: 'lead' })], TRACKS, [], [], assets),
+      { ...OFF, charsPerLine: 20, lines: 1 },
+    );
+    expect(rows(found)).toEqual([
+      [0, 1, `aa ${'b'.repeat(19)}`],
+      [1, 2, 'c'.repeat(19)],
+      [2, 3, 'd'.repeat(19)],
+    ]);
+  });
+
+  it('cuts the text of a caption to the 4000 characters a file may hold', () => {
+    const clips = [
+      spoken('v', 0, 60, { assetId: 'big1' }),
+      spoken('w', 0, 60, { assetId: 'big2', track: 'voice2' }),
+    ];
+    const [one, ...rest] = build(clips, OFF);
+    expect(rest).toEqual([]);
+    expect(one.text).toHaveLength(4000);
+    expect(one.text.startsWith('x'.repeat(3000))).toBe(true);
+  });
+
+  it('keeps two independent uses of one segment, touching on the timeline, as two captions', () => {
+    const clips = [spoken('v1', 0, 30), spoken('v2', 30, 30)]; // → \"one\" twice, each from source 0
+    const found = build(clips, OFF);
+    expect(rows(found)).toEqual([
+      [0, 30, 'one'],
+      [30, 60, 'one'],
+    ]);
+    expect(found.map((d) => d.clipId)).toEqual(['v1', 'v2']);
+  });
+
+  it('shows only the words of a segment the retained second half still holds', () => {
+    const found = build([spoken('v', 0, 60, { assetId: 'half', offset: 60 })], OFF);
+    expect(rows(found)).toEqual([[0, 60, 'three four']]);
+  });
+
+  it('keeps every word of a segment that is a single frame long, however many groups it needs', () => {
+    const found = buildCaptions(
+      voiceUses([spoken('v', 0, 30, { assetId: 'blink' })], TRACKS, [], [], assets),
+      { ...OFF, charsPerLine: 20, lines: 1 },
+    );
+    expect(rows(found)).toEqual([[0, 1, `${'a'.repeat(19)} ${'b'.repeat(19)} ${'c'.repeat(19)}`]]);
+  });
+
+  describe('where speech overlaps in more rows than the lines allow', () => {
+    const both = [
+      spoken('v', 0, 300, { assetId: 'long' }),
+      spoken('w', 0, 300, { track: 'voice2', assetId: 'long2' }),
+    ];
+    const rowsIn = (found: { text: string }[]) => found.map((d) => d.text.split('\n').length);
+
+    it('pages the rows into captions of at most two at the defaults, all words kept', () => {
+      const found = build(both, OFF);
+      expect(rowsIn(found)).toEqual([2, 2]);
+      expect(rows(found)).toEqual([
+        [0, 150, 'alpha beta gamma delta epsilon zeta eta\ntheta iota kappa'],
+        [150, 300, 'one two three four five six seven eight\nnine ten'],
+      ]);
+      expect(found.map((d) => d.clipId)).toEqual(['v', 'w']);
+    });
+
+    it('pages one row at a time at one line', () => {
+      const clips = [spoken('v', 0, 90), spoken('w', 0, 90, { track: 'voice2', assetId: 'b' })];
+      expect(rows(build(clips, { ...OFF, lines: 1 }))).toEqual([
+        [0, 15, 'one'],
+        [15, 30, 'bee'],
+        [30, 45, 'two'],
+        [45, 60, 'bee'],
+      ]);
+    });
+  });
+
+  it('does not extend a caption past 24 hours, where the project file ends', () => {
+    const found = build([spoken('v', MAX_FRAMES - 15, 15, { assetId: 'gappy' })]); // → 15 frame cue
+    expect(rows(found)).toEqual([[MAX_FRAMES - 15, MAX_FRAMES, 'x']]); // → not 30 by the default
+  });
+
+  it('keeps two touching segments that read the same as two captions', () => {
+    const touching = {
+      id: 'rep',
+      transcript: { segments: [seg(0, 1, 'okay'), seg(1, 2, 'okay')] },
+    };
+    const found = buildCaptions(
+      voiceUses([spoken('v', 0, 90, { assetId: 'rep' })], TRACKS, [], [], [touching]),
+      OFF,
+    );
+    expect(rows(found)).toEqual([
+      [0, 30, 'okay'],
+      [30, 60, 'okay'],
+    ]);
+  });
+
+  it('keeps the same words on two voice tracks that touch as two captions', () => {
+    const clips = [spoken('v', 0, 30), spoken('w', 30, 30, { track: 'voice2' })];
+    expect(rows(build(clips, OFF))).toEqual([
+      [0, 30, 'one'],
+      [30, 60, 'one'],
+    ]);
+  });
+
+  it('wraps on any run of spaces, tabs and line breaks', () => {
+    const messy = {
+      id: 'messy',
+      transcript: { segments: [seg(0, 1, 'aaaa  bbbb\tcccc\neeeeeeeeee')] },
+    };
+    const found = buildCaptions(
+      voiceUses([spoken('v', 0, 30, { assetId: 'messy' })], TRACKS, [], [], [messy]),
+      { ...OFF, charsPerLine: 20, lines: 1 },
+    );
+    expect(found.map((d) => d.text)).toEqual(['aaaa bbbb cccc', 'eeeeeeeeee']);
+  });
+
+  it('pins the limits of the options', () => {
+    expect(CAPTION_LIMITS).toEqual({
+      charsPerLine: { min: 20, max: 60 },
+      minDuration: { min: 0, max: 150 },
+      gap: { min: 0, max: 10 },
+    });
+  });
+
+  it('refuses options outside the limits, and accepts the limits themselves', () => {
+    const { charsPerLine, minDuration, gap } = CAPTION_LIMITS;
+    const run = (options: Parameters<typeof buildCaptions>[1]) =>
+      build([spoken('v', 0, 150)], options);
+    for (const ok of [
+      { charsPerLine: charsPerLine.min },
+      { charsPerLine: charsPerLine.max },
+      { minDuration: minDuration.min },
+      { minDuration: minDuration.max },
+      { gap: gap.min },
+      { gap: gap.max },
+      { lines: 1 as const },
+    ])
+      expect(() => run(ok)).not.toThrow();
+    for (const bad of [
+      { charsPerLine: charsPerLine.min - 1 },
+      { charsPerLine: charsPerLine.max + 1 },
+      { charsPerLine: 30.5 },
+      { minDuration: -1 },
+      { minDuration: minDuration.max + 1 },
+      { gap: -1 },
+      { gap: gap.max + 1 },
+      { gap: Number.NaN },
+      { lines: 3 as unknown as 1 },
+    ])
+      expect(() => run(bad)).toThrow(RangeError);
   });
 });
