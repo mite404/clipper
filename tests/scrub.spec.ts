@@ -411,3 +411,115 @@ test('a screen mask X drag right after a typed Y keeps the Y', async ({ page }) 
   await expect(y).toHaveValue(String(y0));
   await expect(undo(page)).toBeDisabled();
 });
+
+// REF-73 review round 1.
+// Opens the mixer and presses the Voiceover strip's fader, ready to sweep.
+async function holdVoiceover(page: Page) {
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  const { fader: voice, to, away } = await holdFader(page, 'Voiceover gain');
+  return { voice, to, away };
+}
+
+test('a fader released after its mixer closed ends the drag, so shortcuts work again', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const { voice, to } = await holdVoiceover(page);
+  await to('-6.0 dB');
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(voice).toBeHidden();
+  await page.mouse.up();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('transport-state')).toHaveText('Playing · 1×');
+  await page.keyboard.press('k');
+  // The drag was one step.
+  await undo(page).click();
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('an arrow key on the held fader ends its drag, and later pointer moves change nothing', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const { voice, to, away } = await holdVoiceover(page);
+  await to('-6.0 dB');
+  await page.keyboard.press('ArrowRight');
+  await expect(voice).toHaveAttribute('aria-valuetext', '-5.5 dB');
+  await away();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-5.5 dB');
+  await page.mouse.up();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-5.5 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a mute mid-drag ends the drag, outside undo itself', async ({ page }) => {
+  await openEditor(page);
+  const { voice, to, away } = await holdVoiceover(page);
+  await to('-6.0 dB');
+  const mute = page.getByRole('button', { name: 'Mute Voiceover' }).first();
+  await mute.dispatchEvent('click');
+  await expect(page.getByRole('button', { name: 'Unmute Voiceover' }).first()).toBeVisible();
+  await away();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await page.mouse.up();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(page.getByRole('button', { name: 'Unmute Voiceover' }).first()).toBeVisible();
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('Undo is ready during a first drag and takes it back with empty history', async ({ page }) => {
+  await openEditor(page);
+  await expect(undo(page)).toBeDisabled();
+  const move = await press(page, radiusLabel(page));
+  await move(20);
+  await expect(radiusOf(page)).toHaveValue('32');
+  await expect(undo(page)).toBeEnabled();
+  await undo(page).dispatchEvent('click');
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+  await move(40);
+  await page.mouse.up();
+  await expect(radiusOf(page)).toHaveValue('22');
+  await expect(undo(page)).toBeDisabled();
+  expect(await warnsOnUnload(page)).toBe(false);
+});
+
+test('a pan drag ends as its own step when the master fader is keyed, outside undo', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  const pan = page.getByRole('slider', { name: 'Voiceover pan' });
+  const master = page.getByRole('slider', { name: 'Master fader' });
+  await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+  const box = (await pan.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.85, y, { steps: 6 });
+  const panned = (await pan.getAttribute('aria-valuetext'))!;
+  expect(panned).toMatch(/^R/);
+  const level = (await master.getAttribute('aria-valuetext'))!;
+  await master.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(master).not.toHaveAttribute('aria-valuetext', level);
+  await page.mouse.move(box.x + box.width * 0.1, y, { steps: 6 });
+  await expect(pan).toHaveAttribute('aria-valuetext', panned);
+  await page.mouse.up();
+  await expect(pan).toHaveAttribute('aria-valuetext', panned);
+  // The master level is outside undo, so the one Undo takes back the pan drag.
+  await undo(page).click();
+  await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+  await expect(master).not.toHaveAttribute('aria-valuetext', level);
+  await expect(undo(page)).toBeDisabled();
+});

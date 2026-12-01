@@ -1,4 +1,4 @@
-import type { ChangeEvent, PointerEvent, RefObject } from 'react';
+import type { ChangeEvent, KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { AudioToggles, type TrackToggles } from './Timeline';
 import { useMeterLevel } from './audio-meter';
 import { MeterLeds } from './components';
@@ -8,15 +8,17 @@ type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
 // The app's scrub-gesture callbacks a slider shares.
 type Scrub = {
+  /** A press starts a drag; the app ends it on any release, even after this strip unmounts. */
   onScrubStart: () => void;
-  onScrubEnd: (canceled: boolean) => void;
   /** Runs one of the drag's own moves, so the app can tell it from other edits. */
   onScrubMove: (apply: () => void) => void;
 };
 
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
-// control and no undo step can start; live edits and one committed gesture otherwise. Only the
-// pressed slider's changes are the drag's own (`data-held`); any other is an edit of its own.
+// control and no undo step can start; live edits and one committed gesture otherwise. Only a
+// pointer's changes are the drag's own: a key marks its slider (`data-keyed`) until the next
+// pointer event there, so a keyed change, on the held slider too, is an edit of its own. Only the
+// held slider sees pointer events mid-drag, so no other slider's change can pass as the drag's.
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
@@ -26,17 +28,15 @@ function gesture<T extends HTMLInputElement>(
   return {
     disabled: false,
     onPointerDown: (event: PointerEvent<T>) => {
-      event.currentTarget.dataset.held = '';
+      delete event.currentTarget.dataset.keyed;
       scrub?.onScrubStart();
     },
+    onPointerMove: (event: PointerEvent<T>) => delete event.currentTarget.dataset.keyed,
+    onKeyDown: (event: KeyboardEvent<T>) => (event.currentTarget.dataset.keyed = ''),
     onChange: (event: ChangeEvent<T>) => {
       const apply = () => onValue(Number(event.target.value));
-      if (scrub && 'held' in event.currentTarget.dataset) scrub.onScrubMove(apply);
+      if (scrub && !('keyed' in event.currentTarget.dataset)) scrub.onScrubMove(apply);
       else apply();
-    },
-    onPointerUp: (event: PointerEvent<T>) => {
-      delete event.currentTarget.dataset.held;
-      scrub?.onScrubEnd(false);
     },
   };
 }

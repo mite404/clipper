@@ -79,7 +79,6 @@ function StripDeck({ stress = false }: { stress?: boolean }) {
         }
         onMasterGain={setMasterGain}
         onScrubStart={() => {}}
-        onScrubEnd={() => {}}
         onScrubMove={(apply) => apply()}
       />
     </main>

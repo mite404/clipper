@@ -1899,7 +1899,18 @@ export function App() {
   const scrubbing = useRef<{ from: Edit; latest: Edit; over: boolean } | null>(null);
   // True while one of the drag's own moves runs.
   const moving = useRef(false);
-  const scrubStart = () => (scrubbing.current = { from: edit, latest: edit, over: false });
+  const scrubStart = () => {
+    const session = { from: edit, latest: edit, over: false };
+    scrubbing.current = session;
+    // A release anywhere ends the drag, even after its control unmounted mid-drag.
+    const off = new AbortController();
+    const release = () => {
+      off.abort();
+      if (scrubbing.current === session) scrubEnd(false);
+    };
+    window.addEventListener('pointerup', release, { signal: off.signal });
+    window.addEventListener('pointercancel', release, { signal: off.signal });
+  };
   // Ends a live drag: one step from its start value, or at net zero none and the start edit back,
   // so the project reads as saved. `now` is the edit after it and `step` the step it made.
   function endScrub(): { now: Edit; step?: Edit } {
@@ -1920,6 +1931,12 @@ export function App() {
     else endScrub();
     scrubbing.current = null;
   };
+  // The recording's master gain, on the transport, toolbar and master strip: outside undo, but
+  // still an edit that ends a drag.
+  const setMasterGain = (db: number) => {
+    endScrub();
+    setRecordingGain(db);
+  };
   const scrubMove = (apply: () => void) => {
     moving.current = true;
     try {
@@ -1928,6 +1945,13 @@ export function App() {
       moving.current = false;
     }
   };
+  // A dirty drag is a step waiting to happen, so Undo is ready: it ends the drag, then takes it back.
+  const openDrag = scrubbing.current;
+  const canUndo =
+    history.length > 0 ||
+    (!!openDrag &&
+      !openDrag.over &&
+      classifyChange(openDrag.from, openDrag.latest, null, 0).kind !== 'none');
   // Inspector edits: a drag's own moves go live, anything else through history.
   const inspect = (proposed: Edit) => {
     const drag = scrubbing.current;
@@ -2818,13 +2842,12 @@ export function App() {
     () => ({ muted, solo, locked, selected: selectedTracks }),
     [muted, solo, locked, selectedTracks],
   );
-  const toggleTrackIn = useCallback(
-    (list: keyof typeof trackToggles, track: Track) =>
-      ({ muted: setMuted, solo: setSolo, locked: setLocked, selected: setSelectedTracks })[list](
-        (previous) => toggleTrack(previous, track),
-      ),
-    [],
-  );
+  const toggleTrackIn = useCallback((list: keyof typeof trackToggles, track: Track) => {
+    endScrub(); // outside undo, but still an edit that ends a drag
+    ({ muted: setMuted, solo: setSolo, locked: setLocked, selected: setSelectedTracks })[list](
+      (previous) => toggleTrack(previous, track),
+    );
+  }, []);
   const moveTrackBy = useCallback(
     (id: Track, step: 1 | -1) => change({ ...edit, tracks: moveTrack(edit.tracks, id, step) }),
     [change, edit],
@@ -2993,7 +3016,10 @@ export function App() {
               disabled={exportProgress !== null}
               describedBy={outputFps === 'auto' ? 'output-fps-auto' : undefined}
               options={OUTPUT_FPS.map((value) => ({ value, label: fpsName(value) }))}
-              onChange={setOutputFps}
+              onChange={(fps) => {
+                endScrub();
+                setOutputFps(fps);
+              }}
             />
             <button
               className="secondary-button"
@@ -3047,7 +3073,7 @@ export function App() {
               openExport();
             }}
             commands={[
-              { id: 'undo', label: 'Undo', disabled: !history.length, run: undo },
+              { id: 'undo', label: 'Undo', disabled: !canUndo, run: undo },
               {
                 id: 'split',
                 label: 'Split selected clip',
@@ -3372,7 +3398,7 @@ export function App() {
                 className="master-gain"
                 label="Master gain"
                 gain={recordingGain}
-                onGain={setRecordingGain}
+                onGain={setMasterGain}
               />
               <IconButton
                 label="Audio mixer"
@@ -3390,7 +3416,7 @@ export function App() {
               <span className="timeline-badge">01</span>
             </div>
             <div className="edit-tools">
-              <IconButton label="Undo" disabled={!history.length} onClick={undo}>
+              <IconButton label="Undo" disabled={!canUndo} onClick={undo}>
                 <CornerUpLeft size={15} />
               </IconButton>
               <span className="divider" />
@@ -3447,7 +3473,7 @@ export function App() {
                 className="toolbar-master"
                 label="Master output gain"
                 gain={recordingGain}
-                onGain={setRecordingGain}
+                onGain={setMasterGain}
               />
             )}
           </div>
@@ -3463,9 +3489,8 @@ export function App() {
               onToggleTrack={toggleTrackIn}
               onGain={trackGainAt}
               onPan={trackPanAt}
-              onMasterGain={setRecordingGain}
+              onMasterGain={setMasterGain}
               onScrubStart={scrubStart}
-              onScrubEnd={scrubEnd}
               onScrubMove={scrubMove}
             />
           ) : (
