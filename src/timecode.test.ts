@@ -65,6 +65,10 @@ type TrackOptions = {
   tableSize?: number; // → the one size a sizes table lists, when the sample size is 0: 4
   elstCount?: number; // → the entry count the edit list declares, however many it holds
   elstTail?: number; // → bytes the edit list holds after its entries
+  stsc?: [first: number, perChunk: number, entry: number][]; // → chunk map, one chunk of one: [[1, 1, 1]]
+  entries?: number; // → sample entries in the table, 1
+  dataRef?: number; // → the data reference the sample entry names, 1
+  refs?: number[] | null; // → the flags of each data reference, 1 for in this file: [1]; null for no dinf
 };
 
 // `count` empty 8-byte boxes, built without spreading them into a call.
@@ -77,8 +81,29 @@ const frees = (count: number) => {
 // The sample table of the track: its entry, durations, sizes and where the chunks are.
 function sampleTable(track: TrackOptions) {
   const { timescale = 30, frameDuration = 1, flags = 0, entry = 'tmcd' } = track;
-  const entryFields = [zeros(6), u16(1), u32(0), u32(flags), u32(timescale), u32(frameDuration)];
-  const stsd = box('stsd', u32(0), u32(1), box(entry, ...entryFields, [30, 0]));
+  const { entries = 1, dataRef = 1 } = track;
+  const entryFields = [
+    zeros(6),
+    u16(dataRef),
+    u32(0),
+    u32(flags),
+    u32(timescale),
+    u32(frameDuration),
+  ];
+  const sampleEntry = box(entry, ...entryFields, [30, 0]);
+  const stsd = box(
+    'stsd',
+    u32(0),
+    u32(entries),
+    ...Array.from({ length: entries }, () => sampleEntry),
+  );
+  const chunkMap = track.stsc ?? [[1, 1, 1]];
+  const stsc = box(
+    'stsc',
+    u32(0),
+    u32(chunkMap.length),
+    ...chunkMap.map((m) => cat(...m.map(u32))),
+  );
   const { sampleCount = 1, sampleSize = 4, sampleDuration = 3000, chunks = 1 } = track;
   const offsets = Array.from({ length: chunks }, () => track.sampleAt);
   const stco = track.co64
@@ -87,7 +112,7 @@ function sampleTable(track: TrackOptions) {
   const stts = box('stts', u32(0), u32(1), u32(sampleCount), u32(sampleDuration));
   const table = sampleSize === 0 && sampleCount > 0 ? [u32(track.tableSize ?? 4)] : [];
   const stsz = box('stsz', u32(0), u32(sampleSize), u32(sampleCount), ...table);
-  return box('stbl', stsd, stts, stsz, stco);
+  return box('stbl', stsd, stts, stsc, stsz, stco);
 }
 
 // The track's edit list box, or nothing when it has none.
@@ -105,6 +130,16 @@ function editBox(track: TrackOptions) {
   );
 }
 
+// The track's data information: one reference per flag, 1 for media in this file; none for null.
+function dataInfo(track: TrackOptions) {
+  const refs = track.refs === undefined ? [1] : track.refs;
+  if (!refs) return [];
+  return box(
+    'dinf',
+    box('dref', u32(0), u32(refs.length), ...refs.map((f) => box('url ', u32(f)))),
+  );
+}
+
 // A movie box with one track, `tmcd` unless said otherwise: 30 frames a second by default.
 function movie(movieScale: number, track: TrackOptions) {
   const scale = track.mediaScale ?? 30;
@@ -112,7 +147,7 @@ function movie(movieScale: number, track: TrackOptions) {
     ? box('mdhd', [1, 0, 0, 0], u64(0), u64(0), u32(scale), u64(0), u32(0))
     : box('mdhd', u32(0), u32(0), u32(0), u32(scale), u32(0), u32(0));
   const hdlr = box('hdlr', u32(0), u32(0), track.handler ?? 'tmcd', zeros(12));
-  const minf = box('minf', frees(track.innerPadding ?? 0), sampleTable(track));
+  const minf = box('minf', frees(track.innerPadding ?? 0), dataInfo(track), sampleTable(track));
   const trak = box('trak', editBox(track), box('mdia', mdhd, hdlr, minf));
   const mvhd = track.wideHeaders
     ? box('mvhd', [1, 0, 0, 0], u64(0), u64(0), u32(movieScale), u64(0), zeros(80))
@@ -351,9 +386,10 @@ function tmcdFields(bytes: Uint8Array) {
   )!;
   const mdia = within(bytes, trak, 'mdia');
   const stbl = within(bytes, within(bytes, mdia, 'minf'), 'stbl');
-  const [stsd, stts, stsz, stco] = ['stsd', 'stts', 'stsz', 'stco'].map((t) =>
+  const [stsd, stts, stsz, stco, stsc] = ['stsd', 'stts', 'stsz', 'stco', 'stsc'].map((t) =>
     within(bytes, stbl, t),
   );
+  const dref = within(bytes, within(bytes, within(bytes, mdia, 'minf'), 'dinf'), 'dref');
   const mdat = top.find((b) => b.type === 'mdat')!;
   const sampleAt = new DataView(bytes.buffer).getUint32(stco.body + 8);
   return {
@@ -364,6 +400,15 @@ function tmcdFields(bytes: Uint8Array) {
     mediaScale: within(bytes, mdia, 'mdhd').body + 12,
     movieScale: within(bytes, moov, 'mvhd').body + 12,
     entry: stsd.body + 12,
+    entryCount: stsd.body + 4,
+    entrySize: stsd.body + 8,
+    dataRef: stsd.body + 22,
+    mapCount: stsc.body + 4,
+    mapFirst: stsc.body + 8,
+    mapPerChunk: stsc.body + 12,
+    mapEntry: stsc.body + 16,
+    refCount: dref.body + 4,
+    refFlags: dref.body + 16,
     flags: stsd.body + 28,
     timescale: stsd.body + 32,
     frameDuration: stsd.body + 36,
@@ -434,6 +479,70 @@ describe('readTimecode: tmcd, what a result stands on', () => {
       box('free', u32(90)),
     );
     expect(await timecodeOf(cat(free, box('mdat', u32(5))))).toEqual(refused('unreadable'));
+  });
+
+  it('stands on the one-chunk map, the entry it names and a data reference inside the file', async () => {
+    const unreadable = refused('unreadable');
+    expect(await timecodeOf(file(90))).toEqual(found(3, 30));
+    // Chunk map: exactly one entry, for chunk 1, one sample, sample entry 1.
+    expect(await timecodeOf(file(90, { stsc: [] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { stsc: [[2, 1, 1]] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { stsc: [[1, 2, 1]] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { stsc: [[1, 0, 1]] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { stsc: [[1, 1, 2]] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { stsc: [[1, 1, 0]] }))).toEqual(unreadable);
+    expect(
+      await timecodeOf(
+        file(90, {
+          stsc: [
+            [1, 1, 1],
+            [2, 1, 1],
+          ],
+        }),
+      ),
+    ).toEqual(unreadable);
+    // Sample entries: one, with its bytes in the table.
+    expect(await timecodeOf(file(90, { entries: 0 }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { entries: 2 }))).toEqual(refused('unsupported'));
+    // Data reference: the one the entry names must exist and be this file.
+    expect(await timecodeOf(file(90, { dataRef: 0 }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { dataRef: 2 }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { refs: null }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { refs: [] }))).toEqual(unreadable);
+    expect(await timecodeOf(file(90, { refs: [0] }))).toEqual(refused('unsupported'));
+    expect(await timecodeOf(file(90, { refs: [0, 1] }))).toEqual(refused('unsupported'));
+    expect(await timecodeOf(file(90, { refs: [0, 1], dataRef: 2 }))).toEqual(found(3, 30));
+    expect(await timecodeOf(file(90, { refs: [1, 0], dataRef: 2 }))).toEqual(
+      refused('unsupported'),
+    );
+  });
+
+  it('refuses each of those fields in the real fixture, and not before it is changed', async () => {
+    const real = fixture('timecode-30fps.mov');
+    const where = tmcdFields(real);
+    const at = (field: number, value: number[]) => timecodeOf(patched(real, field, value));
+    const want = found(111694 / 30, 30, { source: 'tmcd' });
+    expect(await at(where.mapCount, u32(1))).toEqual(want);
+    expect(await at(where.mapCount, u32(0))).toEqual(refused('unreadable'));
+    expect(await at(where.mapFirst, u32(2))).toEqual(refused('unreadable'));
+    expect(await at(where.mapPerChunk, u32(2))).toEqual(refused('unreadable'));
+    expect(await at(where.mapEntry, u32(2))).toEqual(refused('unreadable'));
+    expect(await at(where.entryCount, u32(0))).toEqual(refused('unreadable'));
+    expect(await at(where.entryCount, u32(2))).toEqual(refused('unsupported'));
+    expect(await at(where.dataRef, u16(1))).toEqual(want);
+    expect(await at(where.dataRef, u16(0))).toEqual(refused('unreadable'));
+    expect(await at(where.dataRef, u16(2))).toEqual(refused('unreadable'));
+    expect(await at(where.refCount, u32(0))).toEqual(refused('unreadable'));
+    // The entry has to hold the fields it is read from: 26 bytes after its header.
+    expect(await at(where.entrySize, u32(8 + 25))).toEqual(refused('unreadable'));
+    expect(await at(where.entrySize, u32(8 + 26))).toEqual(want);
+    // A data reference past the entries the table holds, though its count says there are more.
+    const second = patched(real, where.dataRef, u16(2));
+    expect(await timecodeOf(patched(second, where.refCount, u32(2)))).toEqual(
+      refused('unreadable'),
+    );
+    expect(await at(where.refFlags, u32(0))).toEqual(refused('unsupported'));
+    expect(await at(where.refFlags, u32(1))).toEqual(want);
   });
 
   it('reads the first movie box when a file has two', async () => {
@@ -520,6 +629,17 @@ describe('readTimecode: tmcd, bounds', () => {
     expect(await timecodeOf(build(top, 0))).toEqual(found(3, 30));
     expect(await timecodeOf(build(new Uint8Array(0), 60_000))).toEqual(found(3, 30));
     expect(await timecodeOf(build(top, 60_000))).toEqual(refused('unreadable'));
+  });
+
+  it('checks each box once: 90,000 media boxes after the movie are walked in no more than linear time', async () => {
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const mdats = new Uint8Array(8 * 90_000);
+    for (let i = 0; i < 90_000; i++) mdats.set(box('mdat'), 8 * i);
+    const moov = movie(1000, { sampleAt: 5 }); // → inside no media box
+    const data = cat(ftyp, moov, mdats);
+    const started = performance.now();
+    expect(await timecodeOf(data)).toEqual(refused('unreadable'));
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('walks the boxes it needs and no more: a track found first is read past 500,000 boxes after it', async () => {
@@ -715,7 +835,7 @@ describe('readTimecode: bext', () => {
   });
 
   it('skips the audio by its size, reading only headers: a gigabyte of data costs a few reads', async () => {
-    const head = cat('RIFF', u32le(0), 'WAVE', fmt(48000), 'data', u32le(2 ** 30));
+    const head = cat('RIFF', u32le(0xffffffff), 'WAVE', fmt(48000), 'data', u32le(2 ** 30));
     const tail = cat(bext(48000));
     const size = head.length + 2 ** 30 + tail.length;
     const reads: number[] = [];
@@ -728,14 +848,72 @@ describe('readTimecode: bext', () => {
     expect(Math.max(...reads)).toBeLessThanOrEqual(12);
   });
 
-  it('says none without a bext chunk, and reads an RF64 file whose bext comes before its data', async () => {
+  it('says none without a bext chunk, and for a file that only reaches an unsized data chunk', async () => {
     expect(await timecodeOf(wav(fmt(48000), data(64)))).toEqual(refused('none'));
-    const rf64 = wav(fmt(48000), bext(48000), cat('data', u32le(0xffffffff), zeros(8)));
-    rf64.set(cat('RF64'), 0);
-    expect(await timecodeOf(rf64)).toEqual(found(1, null));
-    // Without it the sizes are unknown, so a file that only reaches that data chunk has none.
     const unknown = wav(fmt(48000), cat('data', u32le(0xffffffff), zeros(8)));
     expect(await timecodeOf(unknown)).toEqual(refused('none'));
+  });
+
+  it('stops at the end the RIFF header declares: a bext after it is trailing bytes, not a chunk', async () => {
+    const whole = wav(fmt(48000), bext(48000), data(8));
+    const declared = (riff: number) => patched(whole, 4, u32le(riff));
+    const fmtEnd = 4 + fmt(48000).length; // → the container ends after `fmt `, before `bext`
+    expect(await timecodeOf(whole)).toEqual(found(1, null));
+    expect(await timecodeOf(declared(fmtEnd))).toEqual(refused('none'));
+    expect(await timecodeOf(declared(fmtEnd + 8))).toEqual(refused('unreadable')); // → its header, not its body
+    // The bext chunk's own size runs past the declared end.
+    expect(await timecodeOf(declared(fmtEnd + 8 + 601))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(declared(fmtEnd + 8 + 602))).toEqual(found(1, null));
+    // A header that cannot hold even its WAVE tag.
+    expect(await timecodeOf(declared(3))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(declared(0))).toEqual(refused('unreadable'));
+    // A declared end past the file's own, as in a copy cut short or still being written, is the file's.
+    expect(await timecodeOf(declared(0x7fffffff))).toEqual(found(1, null));
+    expect(await timecodeOf(declared(0xffffffff))).toEqual(found(1, null));
+    const cut = declared(0x7fffffff).slice(0, 12 + fmt(48000).length + bext(48000).length);
+    expect(await timecodeOf(cut)).toEqual(found(1, null));
+  });
+
+  describe('RF64', () => {
+    const ds64 = (riff: number | bigint) =>
+      cat('ds64', u32le(28), num(riff, 8, true), zeros(8), zeros(8), zeros(4));
+    const rf64 = (riff: number | bigint | undefined, ...chunks: Uint8Array[]) =>
+      cat(
+        'RF64',
+        u32le(0xffffffff),
+        'WAVE',
+        riff === undefined ? [] : ds64(riff),
+        ...chunks,
+        cat('data', u32le(0xffffffff), zeros(8)),
+      );
+    const length = (...chunks: Uint8Array[]) => 4 + ds64(0).length + cat(...chunks).length;
+
+    it('is bounded by the size its ds64 chunk declares, and read before its unsized data', async () => {
+      const chunks = [fmt(48000), bext(48000)];
+      const all = length(...chunks) + 16;
+      expect(await timecodeOf(rf64(all, ...chunks))).toEqual(found(1, null));
+      expect(await timecodeOf(rf64(2n ** 40n, ...chunks))).toEqual(found(1, null));
+      // Declared to end after `fmt `: the bext that follows is outside the container.
+      expect(await timecodeOf(rf64(length(fmt(48000)), ...chunks))).toEqual(refused('none'));
+      expect(await timecodeOf(rf64(length(fmt(48000)) + 4, ...chunks))).toEqual(refused('none'));
+    });
+
+    it('is refused when it cannot be bounded: no ds64, or one declaring no container', async () => {
+      const chunks = [fmt(48000), bext(48000)];
+      expect(await timecodeOf(rf64(undefined, ...chunks))).toEqual(refused('unreadable'));
+      expect(await timecodeOf(rf64(3, ...chunks))).toEqual(refused('unreadable'));
+      expect(await timecodeOf(rf64(2n ** 63n, ...chunks))).toEqual(refused('unreadable'));
+      // `ds64` too short to hold the size, or not first.
+      const short = cat(
+        'RF64',
+        u32le(0xffffffff),
+        'WAVE',
+        cat('ds64', u32le(4), u32le(100_000)),
+        cat([0, 0, 0, 0], u32le(0)), // → so the 8 bytes a reader of the size takes read 100000
+        ...chunks,
+      );
+      expect(await timecodeOf(short)).toEqual(refused('unreadable'));
+    });
   });
 
   it('takes `bext` only from a chunk of the file, never from audio that spells it', async () => {
@@ -756,7 +934,7 @@ describe('readTimecode: bext', () => {
       refused('none'),
     );
     expect(await timecodeOf(wav(fmt(48000), bext(48000, 2 ** 21)))).toEqual(refused('unreadable')); // → past 2 ** 53
-    const long = cat('RIFF', u32le(0), 'WAVE', fmt(48000), 'data', u32le(5000), zeros(10));
+    const long = cat('RIFF', u32le(0xffffffff), 'WAVE', fmt(48000), 'data', u32le(5000), zeros(10));
     expect(await timecodeOf(long)).toEqual(refused('unreadable'));
   });
 });

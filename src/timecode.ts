@@ -81,8 +81,8 @@ function boxAt(view: DataView, at: number, limit: number): Box {
 }
 
 // The boxes inside `parent`, one at a time, each checked as it is reached.
-function* boxes(walk: Walk, parent: Box): Generator<Box> {
-  for (let at = parent.body; at < parent.end;) {
+function* boxes(walk: Walk, parent: Box, from = parent.body): Generator<Box> {
+  for (let at = from; at < parent.end;) {
     spend(walk.budget);
     const box = boxAt(walk.view, at, parent.end);
     yield box;
@@ -207,6 +207,47 @@ function chunkAt(walk: Walk, stbl: Box): number {
     : walk.view.getUint32(chunks.body + 8);
 }
 
+// The sample entry of the track's sample table, which must be the only one: its size and type, 6
+// reserved bytes, a data reference index, then these fields.
+function tmcdEntry(walk: Walk, stbl: Box) {
+  const { view } = walk;
+  const stsd = room(must(child(walk, stbl, 'stsd')), 8);
+  const count = view.getUint32(stsd.body + 4);
+  if (count === 0) return refuse('unreadable');
+  const entry = room(boxAt(view, stsd.body + 8, stsd.end), 26);
+  if (entry.type !== 'tmcd') return refuse('unsupported'); // → `tc64`, 64-bit
+  if (count > 1) return refuse('unsupported'); // → which entry the samples use is not read
+  const flags = view.getUint32(entry.body + 12);
+  if (flags & 0x8) return refuse('unsupported'); // → a tape counter, not a time of day
+  return {
+    flags,
+    dataRef: view.getUint16(entry.body + 6),
+    timescale: view.getUint32(entry.body + 16),
+    frameDuration: view.getUint32(entry.body + 20),
+  };
+}
+
+// Refuses a chunk map of anything but one chunk of one sample, which uses sample entry 1.
+function checkChunkMap(walk: Walk, stbl: Box): void {
+  const stsc = room(must(child(walk, stbl, 'stsc')), 8);
+  const [count, first, per, entry] = [4, 8, 12, 16].map((at) =>
+    walk.view.getUint32(room(stsc, at === 4 ? 8 : 20).body + at),
+  );
+  if (count !== 1 || first !== 1 || per !== 1 || entry !== 1) return refuse('unreadable');
+}
+
+// Refuses a data reference that is not an entry of the track's `dref`, or is not this file.
+function checkLocal(walk: Walk, minf: Box, index: number): void {
+  const dref = room(must(child(walk, child(walk, minf, 'dinf'), 'dref')), 8);
+  const count = walk.view.getUint32(dref.body + 4);
+  if (index > count) return refuse('unreadable');
+  let n = 0;
+  for (const entry of boxes(walk, dref, dref.body + 8))
+    if (++n === index)
+      return walk.view.getUint32(room(entry, 4).body) & 1 ? undefined : refuse('unsupported'); // → a file elsewhere
+  return refuse('unreadable'); // → fewer entries than it counts
+}
+
 // The `tmcd` track of a movie box read whole, with where its one sample is.
 function tmcdTrack(walk: Walk, moov: Box): Track | undefined {
   const { view } = walk;
@@ -214,20 +255,19 @@ function tmcdTrack(walk: Walk, moov: Box): Track | undefined {
     const mdia = trak.type === 'trak' ? child(walk, trak, 'mdia') : undefined;
     const hdlr = child(walk, mdia, 'hdlr');
     if (!mdia || !hdlr || ascii(view, room(hdlr, 12).body + 8) !== 'tmcd') continue;
-    const stbl = must(child(walk, must(child(walk, mdia, 'minf')), 'stbl'));
-    const stsd = room(must(child(walk, stbl, 'stsd')), 42);
-    // Sample entry: its size and type, 6 reserved bytes, a data reference, then these fields.
-    if (ascii(view, stsd.body + 12) !== 'tmcd') return refuse('unsupported'); // → `tc64`, 64-bit
-    const flags = view.getUint32(stsd.body + 28);
-    if (flags & 0x8) return refuse('unsupported'); // → a tape counter, not a time of day
+    const minf = must(child(walk, mdia, 'minf'));
+    const stbl = must(child(walk, minf, 'stbl'));
+    const entry = tmcdEntry(walk, stbl);
     const media = timescale(view, must(child(walk, mdia, 'mdhd')));
     const movie = timescale(view, must(child(walk, moov, 'mvhd')));
+    checkChunkMap(walk, stbl);
+    checkLocal(walk, minf, entry.dataRef);
     checkSizes(walk, stbl);
     const length = sampleLength(walk, stbl);
     return {
-      flags,
-      timescale: view.getUint32(stsd.body + 32),
-      frameDuration: view.getUint32(stsd.body + 36),
+      flags: entry.flags,
+      timescale: entry.timescale,
+      frameDuration: entry.frameDuration,
       sampleAt: chunkAt(walk, stbl),
       shift: editShift(walk, trak, { media, movie }, length),
     };
@@ -266,9 +306,9 @@ function tmcdResult(track: Track, sample: number): TimecodeResult {
   };
 }
 
-// Whether `at` to `at + bytes` lies inside one of the media boxes.
-const held = (media: [number, number][], at: number, bytes: number) =>
-  media.some(([start, end]) => at >= start && at + bytes <= end);
+// Whether the sample's four bytes lie inside a media box.
+const holds = (track: Track, [start, end]: [number, number]) =>
+  track.sampleAt >= start && track.sampleAt + 4 <= end;
 
 // The top-level boxes, by their headers alone, so a movie after gigabytes of media is found
 // without reading them. Offsets are in the file.
@@ -291,17 +331,24 @@ async function movieTrack(at: ByteReader, { body, end }: Box, budget: Budget): P
 }
 
 // The timecode of a QuickTime or MP4 file: its one `tmcd` sample, which must sit whole inside a
-// media box of this file, however the movie and the media are ordered.
+// media box of this file, however the movie and the media are ordered. The media boxes before the
+// movie are checked once, when the movie is found; each one after it, as it is reached.
 async function mp4Timecode(at: ByteReader, size: number, budget: Budget): Promise<TimecodeResult> {
-  const media: [number, number][] = [];
+  const media: [number, number][] = []; // → media boxes before the movie
   let track: Track | undefined;
+  let held = false;
   for await (const box of topLevel(at, size, budget)) {
-    if (box.type === 'mdat') media.push([box.body, box.end]);
-    if (box.type === 'moov') track ??= await movieTrack(at, box, budget);
-    if (track && held(media, track.sampleAt, 4)) break;
+    if (box.type === 'moov' && !track) {
+      track = await movieTrack(at, box, budget);
+      held = media.some((range) => holds(track!, range));
+    } else if (box.type === 'mdat') {
+      if (track) held = holds(track, [box.body, box.end]);
+      else media.push([box.body, box.end]);
+    }
+    if (held) break;
   }
   if (!track) return NONE;
-  if (!held(media, track.sampleAt, 4)) return refuse('unreadable');
+  if (!held) return refuse('unreadable');
   const sample = viewOf(await at(track.sampleAt, track.sampleAt + 4));
   return tmcdResult(track, sample.getInt32(0));
 }
@@ -311,15 +358,21 @@ async function mp4Timecode(at: ByteReader, size: number, budget: Budget): Promis
 // their sizes, so audio before `bext` is not read.
 // ponytail: a TimeReference of 0 is returned as midnight; recorders that leave it unset write 0,
 // so a caller that finds two files at exactly 0 should not sync them by it.
-async function wavTimecode(at: ByteReader, size: number, budget: Budget): Promise<TimecodeResult> {
+async function wavTimecode(
+  at: ByteReader,
+  size: number,
+  budget: Budget,
+  rf64: boolean,
+): Promise<TimecodeResult> {
+  const end = await containerEnd(at, size, rf64);
   const known: { rate?: number; reference?: number } = {};
   let offset = 12;
-  while (offset + 8 <= size && (known.rate === undefined || known.reference === undefined)) {
+  while (offset + 8 <= end && (known.rate === undefined || known.reference === undefined)) {
     spend(budget);
     const head = viewOf(await at(offset, offset + 8));
     const [id, length, body] = [ascii(head, 0), head.getUint32(4, true), offset + 8];
-    if (length === 0xffffffff) break; // → RF64 sizes live in `ds64`, which is not read
-    if (body + length > size) return refuse('unreadable');
+    if (length === 0xffffffff) break; // → an unsized data chunk, whose size `ds64` holds
+    if (body + length > end) return refuse('unreadable');
     Object.assign(known, await wavChunk(at, id, body, length));
     offset = body + length + (length & 1); // → chunks are padded to an even size
   }
@@ -327,6 +380,21 @@ async function wavTimecode(at: ByteReader, size: number, budget: Budget): Promis
   if (reference === undefined) return NONE;
   if (!rate) return refuse('unreadable');
   return { found: true, seconds: reference / rate, rate: null, dropFrame: false, source: 'bext' };
+}
+
+// Where the WAVE container ends: the size its header declares, or for RF64 the one in its `ds64`
+// chunk, which must come first. A file shorter than that, copied in part, ends where it does.
+async function containerEnd(at: ByteReader, size: number, rf64: boolean): Promise<number> {
+  let declared = viewOf(await at(4, 8)).getUint32(0, true);
+  if (rf64) {
+    const ds64 = viewOf(await at(12, 20));
+    if (ascii(ds64, 0) !== 'ds64' || ds64.getUint32(4, true) < 8) return refuse('unreadable');
+    const wide = viewOf(await at(20, 28));
+    declared = wide.getUint32(0, true) + wide.getUint32(4, true) * 2 ** 32;
+  }
+  // → a container too small for its WAVE tag, or too large to count
+  if (declared < 4 || !Number.isSafeInteger(declared)) return refuse('unreadable');
+  return Math.min(size, 8 + declared);
 }
 
 // What one chunk of a WAVE file tells: the sample rate from `fmt `, the TimeReference from `bext`.
@@ -369,7 +437,7 @@ export async function readTimecode(read: ByteReader, size: number): Promise<Time
     const head = viewOf(await at(0, 12));
     if (MP4_FIRST.includes(ascii(head, 4))) return await mp4Timecode(at, size, budget);
     if (['RIFF', 'RF64'].includes(ascii(head, 0)) && ascii(head, 8) === 'WAVE')
-      return await wavTimecode(at, size, budget);
+      return await wavTimecode(at, size, budget, ascii(head, 0) === 'RF64');
     return refuse('unsupported');
   } catch (error) {
     return { found: false, reason: error instanceof Refused ? error.reason : 'unreadable' };
