@@ -543,3 +543,38 @@ test('an enabled solo blinks yellow on the strip and the lane header, steady und
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await look(strip)).toEqual({ color: on.color, animation: 'none' });
 });
+
+test('a legacy -24 dB gain reopens audible, and Home or ArrowDown reaches -inf', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await openEditor(page);
+  await mixerToggle(page).click();
+  const pan = page.getByRole('slider', { name: 'Music pan' });
+  await pan.focus();
+  await pan.press('End');
+  const file = await savedProject(page);
+  const musicGain = (saved: { tracks: { id: string; gain: number }[] }) =>
+    saved.tracks.find((track) => track.id === 'music')!.gain;
+  file.tracks.find((track: { id: string }) => track.id === 'music').gain = 0.0630957;
+  await page.reload();
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'legacy.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await mixerToggle(page).click();
+  const music = page.getByRole('slider', { name: 'Music gain' });
+  await expect(music).toHaveAttribute('aria-valuetext', '-24.0 dB');
+  // A saved gain is never mapped to silence: untouched, it saves as it came.
+  expect(musicGain(await savedProject(page))).toBe(0.0630957);
+  await music.focus();
+  await music.press('ArrowDown');
+  await expect(music).toHaveAttribute('aria-valuetext', '-inf');
+  expect(musicGain(await savedProject(page))).toBe(0);
+  await music.press('ArrowUp');
+  await expect(music).toHaveAttribute('aria-valuetext', '-24.0 dB');
+  await music.press('Home');
+  await expect(music).toHaveAttribute('aria-valuetext', '-inf');
+});

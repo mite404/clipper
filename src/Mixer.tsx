@@ -2,7 +2,14 @@ import type { ChangeEvent, KeyboardEvent, PointerEvent, RefObject } from 'react'
 import { AudioToggles, type TrackToggles } from './Timeline';
 import { useMeterLevel } from './audio-meter';
 import { MeterLeds } from './components';
-import { GAIN_LIMITS, PAN_LIMITS, gainDb, type Track, type TrackDef } from './timeline-model';
+import {
+  GAIN_LIMITS,
+  PAN_LIMITS,
+  SILENT_DB,
+  gainDb,
+  type Track,
+  type TrackDef,
+} from './timeline-model';
 
 type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
@@ -126,6 +133,7 @@ function Fader({
   disabled,
   onGain,
   scrub,
+  min = GAIN_LIMITS.min,
 }: {
   label: string;
   db: number;
@@ -135,6 +143,8 @@ function Fader({
   onGain: (db: number) => void;
   /** Absent on the master fader, which is outside undo. */
   scrub?: Scrub;
+  /** The bottom stop: a track fader's sits at -inf, below the master's finite floor. */
+  min?: number;
 }) {
   return (
     <label className="strip-gain">
@@ -142,7 +152,7 @@ function Fader({
         aria-label={label}
         aria-orientation="vertical"
         type="range"
-        min={GAIN_LIMITS.min}
+        min={min}
         max={GAIN_LIMITS.max}
         step={GAIN_LIMITS.step}
         value={db}
@@ -225,6 +235,7 @@ export function Mixer({
                   label={`${track.label} gain`}
                   db={db}
                   text={track.gain === 0 ? '-inf' : `${db.toFixed(1)} dB`}
+                  min={SILENT_DB}
                   disabled={isLocked}
                   onGain={(value) => onGain(track.id, value)}
                   scrub={scrub}

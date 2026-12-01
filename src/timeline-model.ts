@@ -141,16 +141,18 @@ export function gainFromText(text: string): number | undefined {
   return Number.isFinite(db) ? snapGain(db) : undefined;
 }
 
-/** The dB a linear track gain shows on a fader; silence sits at the bottom stop. */
-export const gainDb = (gain: number): number =>
-  gain > 0 ? 20 * Math.log10(gain) : GAIN_LIMITS.min;
+/** A track fader's -inf stop, one step below the finite floor: gain 0, silent. */
+export const SILENT_DB = GAIN_LIMITS.min - GAIN_LIMITS.step;
+
+/** The dB a linear track gain shows on a fader; silence sits at the -inf stop. */
+export const gainDb = (gain: number): number => (gain > 0 ? 20 * Math.log10(gain) : SILENT_DB);
 
 /**
- * The linear track gain a fader position in dB sets, snapped to the 0.5 dB grid. The bottom stop
- * is negative infinity: gain 0, silent.
+ * The linear track gain a fader position in dB sets, snapped to the 0.5 dB grid. Below the finite
+ * floor is the -inf stop: gain 0, silent.
  */
 export const trackGain = (db: number): number =>
-  snapGain(db) > GAIN_LIMITS.min ? Math.round(gainFactor(snapGain(db)) * 1e4) / 1e4 : 0;
+  db < GAIN_LIMITS.min ? 0 : Math.round(gainFactor(snapGain(db)) * 1e4) / 1e4;
 
 /** The clip with its gain set to `db`, snapped and held inside the limits. 0 drops it. */
 export function setGain(clip: Clip, db: number): Clip {
