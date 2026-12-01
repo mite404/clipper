@@ -6,6 +6,9 @@ import { GAIN_LIMITS, PAN_LIMITS, gainDb, type Track, type TrackDef } from './ti
 
 type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
+// A pointer's pan this close to centre lands on it: 5% of the range either side.
+const PAN_SNAP = 0.1;
+
 // The app's scrub-gesture callbacks a slider shares.
 type Scrub = {
   /** A press starts a drag; the app ends it on that pointer's release, even after this unmounts. */
@@ -20,16 +23,22 @@ type Scrub = {
 // pointer event there, so a keyed change, on the held slider too, is an edit of its own, as is a
 // value set by script (untrusted). Each change carries its slider and the pointer that last acted
 // on it (`data-pointer`), so the app tells the held pointer's moves from another slider's or
-// another pointer's.
+// another pointer's. A pointer's value passes through `snap` first.
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
   scrub?: Scrub,
+  snap = (value: number) => value,
 ) {
   if (locked) return { disabled: true };
   return {
     disabled: false,
     onPointerDown: (event: PointerEvent<T>) => {
+      // Alt+click puts the control back at 0, one edit of its own and no drag.
+      if (event.altKey) {
+        event.preventDefault();
+        return onValue(0);
+      }
       delete event.currentTarget.dataset.keyed;
       event.currentTarget.dataset.pointer = String(event.pointerId);
       scrub?.onScrubStart(event.currentTarget, event.pointerId);
@@ -40,11 +49,11 @@ function gesture<T extends HTMLInputElement>(
     },
     onKeyDown: (event: KeyboardEvent<T>) => (event.currentTarget.dataset.keyed = ''),
     onChange: (event: ChangeEvent<T>) => {
-      const apply = () => onValue(Number(event.target.value));
+      const value = Number(event.target.value);
       const { dataset } = event.currentTarget;
       if (scrub && !('keyed' in dataset) && event.nativeEvent.isTrusted)
-        scrub.onScrubMove(apply, event.currentTarget, Number(dataset.pointer));
-      else apply();
+        scrub.onScrubMove(() => onValue(snap(value)), event.currentTarget, Number(dataset.pointer));
+      else onValue(value);
     },
   };
 }
@@ -100,7 +109,9 @@ function PanControl({
         step={PAN_LIMITS.step}
         value={pan}
         aria-valuetext={panText(pan)}
-        {...gesture(disabled === true, onPan, scrub)}
+        {...gesture(disabled === true, onPan, scrub, (value) =>
+          Math.abs(value) <= PAN_SNAP ? 0 : value,
+        )}
       />
       <output>{panText(pan)}</output>
     </label>

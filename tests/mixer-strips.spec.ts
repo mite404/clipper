@@ -422,6 +422,69 @@ test('a pointer drag at the viewport edge, and keys after it, never scroll the s
 });
 
 // CLIP-53.
+const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
+
+test('Alt+click centres a pan in one step, and a drag snaps to centre near it', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await mixerToggle(page).click();
+  const pan = page.getByRole('slider', { name: 'Music pan' });
+  await pan.focus();
+  await pan.press('End');
+  await expect(pan).toHaveAttribute('aria-valuetext', 'R100');
+  const box = (await pan.boundingBox())!;
+  await pan.click({ modifiers: ['Alt'], position: { x: box.width * 0.9, y: box.height / 2 } });
+  await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+  await undo(page).click();
+  await expect(pan).toHaveAttribute('aria-valuetext', 'R100');
+
+  // A sweep from hard right to hard left passes through centre without stopping just off it.
+  const y = box.y + box.height / 2;
+  const seen = new Set<string>();
+  await page.mouse.move(box.x + box.width - 1, y);
+  await page.mouse.down();
+  for (let x = box.x + box.width - 1; x >= box.x; x--) {
+    await page.mouse.move(x, y);
+    seen.add((await pan.getAttribute('aria-valuetext'))!);
+  }
+  await page.mouse.up();
+  expect([...seen]).toEqual(expect.arrayContaining(['R15', 'C', 'L15']));
+  for (const near of ['R5', 'R10', 'L5', 'L10']) expect(seen.has(near), near).toBe(false);
+});
+
+test('Alt+click resets a track or master fader to 0 dB, one step, refused when locked', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Lock Music' }).first().click();
+  await mixerToggle(page).click();
+  const near = async (fader: ReturnType<Page['getByRole']>) => {
+    const box = (await fader.boundingBox())!;
+    return { x: box.width / 2, y: box.height * 0.1 };
+  };
+  const voice = page.getByRole('slider', { name: 'Voiceover gain' });
+  await voice.focus();
+  await voice.press('End');
+  await expect(voice).toHaveAttribute('aria-valuetext', '12.0 dB');
+  await voice.click({ modifiers: ['Alt'], position: await near(voice) });
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '12.0 dB');
+
+  const master = page.getByRole('slider', { name: 'Master fader' });
+  await master.focus();
+  await master.press('Home');
+  await expect(master).toHaveAttribute('aria-valuetext', '-24 dB');
+  await master.click({ modifiers: ['Alt'], position: await near(master) });
+  await expect(master).toHaveAttribute('aria-valuetext', '0 dB');
+
+  const music = page.getByRole('slider', { name: 'Music gain' });
+  const locked = (await music.getAttribute('aria-valuetext'))!;
+  await music.click({ modifiers: ['Alt'], position: await near(music), force: true });
+  await expect(music).toHaveAttribute('aria-valuetext', locked);
+});
+
 test('a track fader at its bottom stop reads -inf and adds nothing to the export', async ({
   page,
 }, info) => {
