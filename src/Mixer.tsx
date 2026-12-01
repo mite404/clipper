@@ -18,10 +18,20 @@ const PAN_SNAP = 0.1;
 
 // The app's scrub-gesture callbacks a slider shares.
 type Scrub = {
-  /** A press starts a drag; the app ends it on that pointer's release, even after this unmounts. */
-  onScrubStart: (owner: Element, pointerId: number) => void;
+  /**
+   * A press starts a drag; the app ends it on that pointer's release, even after this unmounts.
+   * With `reset` (Alt), the press is one discrete edit instead, refused on a control another
+   * pointer holds; either way the pointer's later moves change nothing.
+   */
+  onScrubStart: (owner: Element, pointerId: number, reset?: () => void) => void;
   /** Runs a slider's change, so the app can tell the drag's own moves from other edits. */
   onScrubMove: (apply: () => void, owner: Element, pointerId: number) => void;
+};
+
+// The master fader's wiring, outside undo: no drag to own, so every change and reset applies.
+const UNOWNED: Scrub = {
+  onScrubStart: (_owner, _pointer, reset) => reset?.(),
+  onScrubMove: (apply) => apply(),
 };
 
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
@@ -34,21 +44,19 @@ type Scrub = {
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
-  scrub?: Scrub,
+  scrub = UNOWNED,
   snap = (value: number) => value,
 ) {
   if (locked) return { disabled: true };
   return {
     disabled: false,
     onPointerDown: (event: PointerEvent<T>) => {
-      // Alt+click puts the control back at 0, one edit of its own and no drag.
-      if (event.altKey) {
-        event.preventDefault();
-        return onValue(0);
-      }
       delete event.currentTarget.dataset.keyed;
       event.currentTarget.dataset.pointer = String(event.pointerId);
-      scrub?.onScrubStart(event.currentTarget, event.pointerId);
+      // Alt+click puts the control back at 0: one edit of its own and no drag.
+      const reset = event.altKey ? () => onValue(0) : undefined;
+      if (reset) event.preventDefault();
+      scrub.onScrubStart(event.currentTarget, event.pointerId, reset);
     },
     onPointerMove: (event: PointerEvent<T>) => {
       delete event.currentTarget.dataset.keyed;
@@ -58,7 +66,7 @@ function gesture<T extends HTMLInputElement>(
     onChange: (event: ChangeEvent<T>) => {
       const value = Number(event.target.value);
       const { dataset } = event.currentTarget;
-      if (scrub && !('keyed' in dataset) && event.nativeEvent.isTrusted)
+      if (!('keyed' in dataset) && event.nativeEvent.isTrusted)
         scrub.onScrubMove(() => onValue(snap(value)), event.currentTarget, Number(dataset.pointer));
       else onValue(value);
     },

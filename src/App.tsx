@@ -1928,16 +1928,28 @@ export function App() {
     window.addEventListener('pointercancel', settle(done), { signal: off.signal });
     window.addEventListener('lostpointercapture', settle(lost), { signal: off.signal });
   };
-  const scrubStart = (owner: Element, pointerId: number) => {
+  // This pointer's changes count for nothing until its release.
+  const ignore = (pointerId: number) => {
+    ignored.current.add(pointerId);
+    onRelease(pointerId, () => ignored.current.delete(pointerId));
+  };
+  const held = (owner: Element) => {
+    const live = scrubbing.current;
+    return live?.owner === owner && !live.over;
+  };
+  const scrubStart = (owner: Element, pointerId: number, reset?: () => void) => {
     // A press means this pointer's earlier press is over, even when neither its release nor a
     // capture loss arrived: end what that press left first.
     scrubEnd(false, pointerId);
     ignored.current.delete(pointerId);
-    const live = scrubbing.current;
-    // A control a live drag holds refuses any other pointer: its press, moves and release.
-    if (live?.owner === owner && !live.over) {
-      ignored.current.add(pointerId);
-      return onRelease(pointerId, () => ignored.current.delete(pointerId));
+    // A control a live drag holds refuses any other pointer: its press, moves and release, and an
+    // Alt reset too.
+    if (held(owner)) return ignore(pointerId);
+    // An Alt press is one discrete edit, which commits any open drag first; its pointer then
+    // changes nothing more.
+    if (reset) {
+      ignore(pointerId);
+      return reset();
     }
     // A press while another drag is open commits that drag first, never replacing it silently.
     const { now } = endScrub(); // → the edit the new drag starts from
