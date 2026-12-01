@@ -373,6 +373,17 @@ test('a reopened project with the same clip and asset IDs shows its own picture'
 for (const [failure, setup] of [
   ['its script fails to load', (page: Page) => page.route('**/preview-worker*', (r) => r.abort())],
   [
+    'the worker cannot be constructed',
+    (page: Page) =>
+      page.addInitScript(() => {
+        window.Worker = class {
+          constructor() {
+            throw new DOMException('Workers are blocked.', 'SecurityError');
+          }
+        } as unknown as typeof Worker;
+      }),
+  ],
+  [
     'the canvas cannot be transferred',
     (page: Page) =>
       page.addInitScript(() => {

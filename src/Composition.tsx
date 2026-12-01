@@ -349,14 +349,16 @@ function PreviewCanvas({
   const fed = useRef(new WeakSet<Element>());
   // A layout effect, declared first, so the worker exists before the first state post below.
   useLayoutEffect(() => {
-    const w = new Worker(new URL('./preview-worker.ts', import.meta.url), { type: 'module' });
-    w.addEventListener('error', onFail);
-    w.addEventListener('messageerror', onFail);
+    // Any startup failure, a constructor that throws (a SecurityError) included, hands back.
+    let w: Worker | undefined;
     try {
+      w = new Worker(new URL('./preview-worker.ts', import.meta.url), { type: 'module' });
+      w.addEventListener('error', onFail);
+      w.addEventListener('messageerror', onFail);
       const offscreen = canvas.current!.transferControlToOffscreen();
       w.postMessage({ canvas: offscreen } satisfies PreviewMessage, [offscreen]);
     } catch {
-      w.terminate();
+      w?.terminate();
       onFail();
       return;
     }
