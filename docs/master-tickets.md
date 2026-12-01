@@ -246,9 +246,15 @@ Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where t
   PUB-1 and PUB-2 land, the high-priority list resumes.
 - High priority next, in this order: [CLIP-33](#clip-33) and [CLIP-34](#clip-34),
   [CLIP-27](#clip-27) and [CLIP-28](#clip-28) (no longer deferred; unit 1 `sliceEdit` accepted
-  2026-12-01 as `a7580d1`, reviewer LAND on `b00172f`, tree `e65a3c4`; CLIP-28 scoping granted to
-  the light lane), [CLIP-26](#clip-26), [CLIP-49](#clip-49) (the autodetect hold stays until Mite
-  lifts it).
+  2026-12-01 as `a7580d1`, reviewer LAND on `b00172f`, tree `e65a3c4`; unit 1b caption rebasing,
+  reviewer LAND on `ecb204f`, accepted squashed as `90b94df`; CLIP-28 unit 1 `assembleProgram`,
+  reviewer LAND on `ec229eb`, accepted as `d3100b2`; owner 2026-12-01: 9:16 output is 1080×1920,
+  safe zones, title cards and theme music skipped for now), [CLIP-26](#clip-26) (owner 2026-12-01:
+  select audio and video clips on the open timeline, right-click Sync with timecode, from embedded
+  timecode metadata, or Sync with audio waveforms; auto-apply as one Undo when confident, else
+  nothing moves; timecode reads MOV/MP4 `tmcd` and WAV `bext` first, H.264/H.265 SEI and audio LTC
+  are later options, MXF and RAW are not importable), [CLIP-49](#clip-49) (the autodetect hold stays
+  until Mite lifts it).
 - Deferred: [CLIP-37](#clip-37), [CLIP-35](#clip-35).
 - Lower priority: [CLIP-45](#clip-45).
 
@@ -1524,8 +1530,9 @@ CLIP-18, CLIP-21, CLIP-9b, CLIP-50 and REF-37 landing. Unit 1 is in review at `3
 clip piece can take an ID that collides with a zoom ID, so save fails; P3s on zero-length edge spans
 and a spread `Math.max`. Mite deferred CLIP-27 on 2026-11-25 before the fix, then un-deferred it on
 2026-12-01. Fix `b00172f` (ID collision, empty spans, spread `Math.max`) got reviewer LAND; accepted
-squashed as `a7580d1` on `bd994f1` with the reviewed tree `e65a3c4`. CLIP-16 manual retiming scoping
-is granted to the light lane (research only; typing suggestions stay out).
+squashed as `a7580d1` on `bd994f1` with the reviewed tree `e65a3c4`; delivered at `6ca65f9`,
+exact-SHA CI46737810917 green, promoted 2026-12-01 (rollback `bd994f1`). CLIP-16 manual retiming
+scoping is granted to the light lane (research only; typing suggestions stay out).
 
 CLIP-16 scoping (light lane, 2026-11-25): the only timeline-to-source map is `sourceFrame`, but
 about a dozen sites assume a 1:1 speed (scrub audio, export audio, cursor range, framing inverse,
