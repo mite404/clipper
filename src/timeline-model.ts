@@ -1,3 +1,5 @@
+import { retimeClip, sourceAt, splitOffset, timelineAt, validateSpeed } from './retime';
+
 /** A track's stable ID. Its kind, role and gain come from the edit's track registry. */
 export type Track = string;
 /** Where a visual track paints: the full stage beneath everything, or one of the two masks. */
@@ -40,6 +42,10 @@ export type Clip = {
   scale?: number;
   /** Kept on the timeline but left out of preview, Copy frame and export; absent means shown. */
   hidden?: true;
+  /** Source frames per timeline frame within SPEED_LIMITS; absent means 1. See `retime.ts`. */
+  speed?: number;
+  /** The source frame just past the clip's out point, when it is not `offset + duration * speed`. */
+  sourceEnd?: number;
 };
 export type Zoom = {
   id: string;
@@ -257,9 +263,35 @@ export function covers(span: { start: number; duration: number }, frame: number)
   return frame >= span.start && frame < span.start + span.duration;
 }
 
-/** Source frame a clip shows at a timeline frame; unchanged by splits and left trims. */
+/**
+ * Retime a clip, and with `linking` on the members of its link, to a speed. Each keeps its source
+ * range and takes the length that speed gives it, a slowdown growing only as far as the nearest
+ * following clip on its track and the 24-hour cap allow; a linked pair takes the least room of its
+ * members, so they stay in step. Returns the same list for no such clip or no change of speed.
+ * Locked lanes and stills are the caller's to refuse.
+ * @throws {RangeError} When the speed is outside `SPEED_LIMITS`.
+ */
+export function retimeClips(clips: Clip[], id: string, speed: number, linking = true): Clip[] {
+  validateSpeed(speed);
+  const target = clips.find((c) => c.id === id);
+  if (!target || (target.speed ?? 1) === speed) return clips;
+  const group = linking ? members(clips, target) : [target];
+  const ids = new Set(group.map((c) => c.id));
+  const room = (member: Clip) =>
+    Math.min(
+      MAX_FRAMES - member.start,
+      ...clips
+        .filter((c) => c.track === member.track && !ids.has(c.id) && c.start > member.start)
+        .map((c) => c.start - member.start),
+    );
+  const frames = Math.min(...group.map(room));
+  return clips.map((c) => (ids.has(c.id) ? retimeClip(c, speed, frames) : c));
+}
+
+/** Source frame a clip shows at a timeline frame, fractional at a speed; unchanged by splits and
+ * left trims. */
 export function sourceFrame(clip: Clip, frame: number): number {
-  return clip.offset + frame - clip.start;
+  return sourceAt(clip, frame);
 }
 
 /** Split at a timeline frame, preserving the original source offsets. */
@@ -271,15 +303,17 @@ export function splitClip(clips: Clip[], id: string, frame: number): Clip[] {
   return clips.flatMap((clip) => {
     if (clip.id !== id || frame <= clip.start || frame >= clip.start + clip.duration) return [clip];
     const elapsed = frame - clip.start;
+    // The left half's out point is its natural one, so it drops the whole's; the right keeps it.
+    const { sourceEnd: _end, ...whole } = clip;
     return [
-      { ...clip, originId: clip.originId ?? clip.id, duration: elapsed },
+      { ...whole, originId: clip.originId ?? clip.id, duration: elapsed },
       {
         ...clip,
         originId: clip.originId ?? clip.id,
         id: rightId,
         start: frame,
         duration: clip.duration - elapsed,
-        offset: clip.offset + elapsed,
+        offset: splitOffset(clip, elapsed),
       },
     ];
   });
@@ -418,7 +452,8 @@ export function linkDrifts(clips: Clip[], tracks: TrackDef[]): Map<string, numbe
   const drifts = new Map<string, number[]>();
   for (const video of clips.filter((c) => c.linkId && visual(c))) {
     for (const audio of members(clips, video).filter((c) => !visual(c))) {
-      const drift = audio.start - audio.offset - (video.start - video.offset);
+      // In timeline frames: where each clip's source frame 0 would play, so a speed counts.
+      const drift = Math.round(timelineAt(audio, 0) - timelineAt(video, 0));
       if (!drift) continue;
       drifts.set(audio.id, [drift]);
       drifts.set(video.id, [...(drifts.get(video.id) ?? []), drift]);
@@ -602,10 +637,11 @@ export type TrimBounds = { start: number; end: number };
  */
 export function trimBounds(clip: Clip, sourceFrames?: number): TrimBounds {
   // A still has no source time to run out of, so only a clip with a source length has a head.
-  const head = sourceFrames === undefined ? 0 : clip.start - clip.offset; // → frame the source begins
+  const head = sourceFrames === undefined ? 0 : timelineAt(clip, 0); // → frame the source begins
+  const speed = clip.speed ?? 1;
   return {
     start: Math.max(0, head),
-    end: Math.min(MAX_FRAMES, head + (sourceFrames ?? Infinity)),
+    end: Math.min(MAX_FRAMES, head + (sourceFrames ?? Infinity) / speed),
   };
 }
 
@@ -721,9 +757,12 @@ export function overwrite<T extends { id: string; start: number; duration: numbe
  * right piece remembers the clip it came from.
  */
 export function clipPiece(piece: Clip, from: Clip): Clip {
+  // A remnant that keeps the clip's head ends at its own cut; one that keeps its tail keeps the out.
+  const { sourceEnd, ...rest } = piece;
   return {
-    ...piece,
-    offset: from.offset + piece.start - from.start,
+    ...rest,
+    ...(piece.start !== from.start && sourceEnd !== undefined && { sourceEnd }),
+    offset: splitOffset(from, piece.start - from.start),
     ...(piece.id !== from.id && { originId: from.originId ?? from.id }),
   };
 }
@@ -736,17 +775,20 @@ export function trimClip(
   bounds: TrimBounds,
 ): Clip {
   const end = clip.start + clip.duration;
-  if (edge === 'right')
+  if (edge === 'right') {
+    // The new length is the new out point, so a cut-back one no longer applies.
+    const { sourceEnd: _end, ...rest } = clip;
     return {
-      ...clip,
+      ...rest,
       duration:
         Math.max(clip.start + 1, Math.min(bounds.end, Math.round(end + delta))) - clip.start,
     };
+  }
   const start = Math.min(end - 1, Math.max(bounds.start, Math.round(clip.start + delta)));
   return {
     ...clip,
     start,
-    offset: Math.max(0, clip.offset + start - clip.start),
+    offset: Math.max(0, splitOffset(clip, start - clip.start)),
     duration: end - start,
   };
 }
