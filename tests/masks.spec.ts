@@ -341,3 +341,75 @@ test('the preview paints the masks of a reopened version 6 project, and saves th
   const saved = JSON.parse(await readFile((await (await saving).path())!, 'utf8'));
   expect(saved).toMatchObject({ version: 6, masks });
 });
+
+// Blur and mosaic sample only the screen panel: the backdrop around it, and behind its rounded
+// corners, never reaches the masked pixels. The panel is flat white; only the backdrop changes.
+test('blur and mosaic read no backdrop at the panel edge or a rounded corner', async ({ page }) => {
+  const RADIUS = 22;
+  const draw = (fill: string, kind: string) =>
+    page.evaluate(
+      async ([fill, kind, radius]) => {
+        const exportModule = '/src/export.ts';
+        const stageModule = '/src/stage.ts';
+        const modelModule = '/src/timeline-model.ts';
+        const { drawFrame } = await import(exportModule);
+        const { maskRect, stageSize } = await import(stageModule);
+        const { DEFAULT_TRACKS } = await import(modelModule);
+        const layout = { radius, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50, fill };
+        const stage = stageSize(layout);
+        const canvas = new OffscreenCanvas(stage.width, stage.height);
+        const white = new OffscreenCanvas(64, 64);
+        const ink = white.getContext('2d')!;
+        ink.fillStyle = '#fff';
+        ink.fillRect(0, 0, 64, 64);
+        const layer = { track: 'screen', image: white, sizing: {} };
+        const strength = 0.1;
+        const masks = [
+          // The right edge, as the reviewer drew it, and the top-left rounded corner.
+          { id: 'edge', kind, start: 0, duration: 30, x: 0.87, y: 0.3, width: 0.13, height: 0.4 },
+          { id: 'corner', kind, start: 0, duration: 30, x: 0, y: 0, width: 0.2, height: 0.2 },
+        ].map((mask) => ({ ...mask, strength }));
+        const context = canvas.getContext('2d')!;
+        drawFrame(context, layout, DEFAULT_TRACKS, { scale: 1, x: 0, y: 0 }, [layer], [], masks);
+        const panel = maskRect('screen', layout);
+        const rgba = context.getImageData(0, 0, stage.width, stage.height).data;
+        // Pixels 2 px or more inside the rounded panel, under either mask.
+        const inPanel = (x: number, y: number) => {
+          const [left, top] = [x - panel.x, y - panel.y];
+          const [right, bottom] = [panel.width - left, panel.height - top];
+          if (Math.min(left, top, right, bottom) < 2) return false;
+          const cx = Math.max(0, radius - Math.min(left, right));
+          const cy = Math.max(0, radius - Math.min(top, bottom));
+          return Math.hypot(cx, cy) <= radius - 2;
+        };
+        const out: number[] = [];
+        for (const mask of masks)
+          for (
+            let y = Math.floor(panel.y + mask.y * panel.height);
+            y < panel.y + (mask.y + mask.height) * panel.height;
+            y++
+          )
+            for (
+              let x = Math.floor(panel.x + mask.x * panel.width);
+              x < panel.x + (mask.x + mask.width) * panel.width;
+              x++
+            )
+              if (inPanel(x, y))
+                out.push(
+                  ...rgba.subarray((y * stage.width + x) * 4, (y * stage.width + x) * 4 + 3),
+                );
+        return out;
+      },
+      [fill, kind, RADIUS] as const,
+    );
+  for (const kind of ['blur', 'pixelate']) {
+    const red = await draw('#ff0000', kind);
+    const green = await draw('#00ff00', kind);
+    expect(red.length).toBeGreaterThan(1000);
+    expect(green, kind).toEqual(red);
+    expect(
+      red.every((v) => v >= 250),
+      kind,
+    ).toBe(true); // → white panel stays white
+  }
+});

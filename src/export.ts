@@ -322,6 +322,7 @@ export function drawFrame(
     const radius = role === 'background' ? 0 : Math.max(0, layout.radius);
     context.roundRect(mask.x, mask.y, mask.width, mask.height, radius);
     context.clip();
+    const clip = { radius, transform: context.getTransform() }; // → stage to canvas, pre-camera
     if (placeholder) {
       context.fillStyle = '#10181b';
       context.fillRect(mask.x, mask.y, mask.width, mask.height);
@@ -339,7 +340,7 @@ export function drawFrame(
       if (layer.track === id) paintLayer(context, layer, mask, cropPosition(role, layout));
     paintCursors(context, cursors, id);
     context.globalAlpha = 1;
-    if (id === front) paintMasks(context, masks, mask);
+    if (id === front) paintMasks(context, masks, mask, clip);
     context.restore();
   }
 }
