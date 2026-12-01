@@ -45,10 +45,10 @@ test('draws the post with the playhead poster and redraws on edit and theme', as
   await expect(page.getByLabel('Characters left')).toHaveText('142');
   await page.getByRole('textbox', { name: 'Post' }).fill('Ship it clipper.dev');
   await expect(page.getByLabel('Characters left')).toHaveText(String(280 - 8 - 23));
-  await expect.poll(() => previewPng(page)).not.toBe(first);
+  await expect.poll(() => previewPng(page).catch(() => first)).not.toBe(first);
   const light = await previewPng(page);
   await page.getByRole('radio', { name: 'Dark' }).click();
-  await expect.poll(() => previewPng(page)).not.toBe(light);
+  await expect.poll(() => previewPng(page).catch(() => light)).not.toBe(light);
 });
 
 test('over the limit, nothing can be opened or copied', async ({ page }) => {
@@ -134,7 +134,7 @@ for (const [id, attachment] of [
     await copiedLink(page);
     expect(await imageBytes(page, 'Drawn from the copied link, light')).toBe(light);
     await page.getByRole('radio', { name: 'Dark' }).click();
-    await expect.poll(() => previewPng(page)).not.toBe(light);
+    await expect.poll(() => previewPng(page).catch(() => light)).not.toBe(light);
     expect(await imageBytes(page, 'Drawn from the copied link, dark')).toBe(await previewPng(page));
   });
 
@@ -149,7 +149,7 @@ async function dialogLink(page: Page, replyTo = '', attachment = 'Video') {
   await page.getByRole('textbox', { name: 'Approvals go to' }).fill(replyTo);
   const link = await copiedLink(page);
   await page.getByRole('radio', { name: 'Dark' }).click();
-  await expect.poll(() => previewPng(page)).not.toBe(light);
+  await expect.poll(() => previewPng(page).catch(() => light)).not.toBe(light);
   return { hash: new URL(link).hash, light, dark: await previewPng(page) };
 }
 
@@ -170,7 +170,8 @@ test('the post page draws the dialog PNG and asks nothing of other origins', asy
   await page.goto(`${shareURL}/${hash}`);
   expect(await previewPng(page)).toBe(light);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => previewPng(page)).toBe(dark);
+  // A redraw revokes the old image's blob mid-read; a failed read retries instead of failing.
+  await expect.poll(() => previewPng(page).catch(() => '')).toBe(dark);
   expect(requests.length).toBeGreaterThan(3);
   const foreign = requests.filter((url) => !url.startsWith(`${shareURL}/`) && !/^blob:/.test(url));
   expect(foreign).toEqual([]);
