@@ -165,7 +165,8 @@ const TrackHeader = memo(function TrackHeader({
 
 /**
  * An audio track's mix toggles: mute and solo, shared by the lane header and the mixer. Solo
- * shows its pressed state; mute never looked pressed, so it keeps the icon swap alone.
+ * shows its pressed state, yellow and blinking while on; mute never looked pressed, so it keeps
+ * the icon swap alone.
  */
 export function AudioToggles({
   track,
@@ -190,7 +191,12 @@ export function AudioToggles({
       <IconButton label={mute.name} onClick={() => onToggleTrack('muted', id)}>
         <mute.Icon size={13} />
       </IconButton>
-      <IconButton label={solo.name} aria-pressed={soloed} onClick={() => onToggleTrack('solo', id)}>
+      <IconButton
+        label={solo.name}
+        aria-pressed={soloed}
+        data-solo
+        onClick={() => onToggleTrack('solo', id)}
+      >
         <solo.Icon size={13} />
       </IconButton>
     </>

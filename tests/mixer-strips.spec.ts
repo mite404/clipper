@@ -519,3 +519,27 @@ test('a track fader at its bottom stop reads -inf and adds nothing to the export
   await mixerToggle(page).click();
   await expect(music).toHaveAttribute('aria-valuetext', '-inf');
 });
+
+test('an enabled solo blinks yellow on the strip and the lane header, steady under reduced motion', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const look = (button: ReturnType<Page['getByRole']>) =>
+    button.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { color: style.color, animation: style.animationName };
+    });
+  const header = page.getByRole('button', { name: 'Solo Voiceover' }).first();
+  const quiet = await look(header);
+  await header.click();
+  const soloed = page.getByRole('button', { name: 'Unsolo Voiceover' }).first();
+  const on = await look(soloed);
+  expect(on.color).not.toBe(quiet.color);
+  expect(on.color).toBe('rgb(250, 204, 21)');
+  expect(on.animation).not.toBe('none');
+  await mixerToggle(page).click();
+  const strip = page.getByTestId('mixer-voice').getByRole('button', { name: 'Unsolo Voiceover' });
+  expect(await look(strip)).toEqual(on);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await look(strip)).toEqual({ color: on.color, animation: 'none' });
+});

@@ -16,7 +16,7 @@ const NAMES = [
   'Room tone',
 ];
 
-function StripDeck({ stress = false }: { stress?: boolean }) {
+function StripDeck({ stress = false, soloed = false }: { stress?: boolean; soloed?: boolean }) {
   const [tracks, setTracks] = useState<TrackDef[]>(() =>
     stress
       ? NAMES.map((label, index) => ({
@@ -26,11 +26,13 @@ function StripDeck({ stress = false }: { stress?: boolean }) {
           gain: trackGain(((index % 7) - 3) * 4),
           ...(index % 3 === 1 ? { pan: ((index % 5) - 2) / 2 } : {}),
         }))
-      : DEFAULT_TRACKS,
+      : soloed
+        ? DEFAULT_TRACKS.map((t) => (t.id === 'music' ? { ...t, gain: 0 } : t))
+        : DEFAULT_TRACKS,
   );
   const [toggles, setToggles] = useState<TrackToggles>({
     muted: [],
-    solo: [],
+    solo: soloed ? ['voice'] : [],
     locked: [],
     selected: [],
   });
@@ -94,3 +96,6 @@ export const Demo: Story = {};
 
 /** Eight strips with long multilingual names, off-centre pans and two locked lanes. */
 export const Stress: Story = { args: { stress: true } };
+
+/** Voiceover soloed: its solo blinks yellow (steady under reduced motion); Music at -inf. */
+export const Soloed: Story = { args: { soloed: true } };
