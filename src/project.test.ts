@@ -1613,3 +1613,46 @@ describe('clip sizing', () => {
     }
   });
 });
+
+describe('version 5 clip links', () => {
+  const linked = () => ({
+    ...project(),
+    version: 5,
+    tracks: structuredClone(DEFAULT_TRACKS),
+    clips: [
+      { ...edit.clips[0], linkId: 'link-1' },
+      {
+        id: 'sound',
+        assetId: 'video',
+        track: 'voice',
+        start: 0,
+        duration: 30,
+        offset: 15,
+        linkId: 'link-1',
+      },
+    ],
+  });
+
+  it('rejects a link in a version 4 file', () => {
+    expect(() => parseProject(JSON.stringify({ ...linked(), version: 4 }))).toThrow(
+      /link requires version 5/,
+    );
+  });
+
+  it('opens a version 5 file with its links, and saves them back as version 5', async () => {
+    const opened = parseProject(JSON.stringify(linked()));
+    expect(opened.edit.clips.map((c) => c.linkId)).toEqual(['link-1', 'link-1']);
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array([0, 1, 2, 255])], { type: 'video/mp4' }),
+    );
+    try {
+      const saved = await (
+        await serializeProject(opened.edit, [{ ...asset, url }], opened.muted)
+      ).file.text();
+      expect(JSON.parse(saved)).toMatchObject({ version: 5, tracks: DEFAULT_TRACKS });
+      expect(parseProject(saved).edit).toEqual(opened.edit);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+});

@@ -29,6 +29,9 @@ export type Clip = {
   duration: number;
   offset: number;
   originId?: string;
+  /** Members of one link share this ID: video and the source audio inserted with it. Only a
+   * simultaneous insertion creates one; nothing infers it from assets or starts. */
+  linkId?: string;
   /** Clip gain in dB, 0.5 dB steps within GAIN_LIMITS; absent means 0. */
   gain?: number;
   /** Fit shows the whole source in its mask, cover fills and crops; absent is legacy cover. */
@@ -290,6 +293,104 @@ export function splitWhere(clips: Clip[], frame: number, target: (clip: Clip) =>
   return clips
     .filter((c) => target(c) && c.start < frame && frame < c.start + c.duration)
     .reduce((next, c) => splitClip(next, c.id, frame), clips);
+}
+
+// The clips sharing `clip`'s link, itself included; alone when it carries none.
+const members = (clips: Clip[], clip: Clip) =>
+  clip.linkId ? clips.filter((c) => c.linkId === clip.linkId) : [clip];
+
+/**
+ * The frame delta a moved clip takes its link along by: its own move, held so no member leaves
+ * the timeline.
+ */
+export function linkDelta(clips: Clip[], moved: Clip): number {
+  const from = clips.find((c) => c.id === moved.id) ?? moved;
+  const group = members(clips, from);
+  const low = -Math.min(...group.map((c) => c.start));
+  const high = MAX_FRAMES - Math.max(...group.map((c) => c.start + c.duration));
+  return Math.max(low, Math.min(high, moved.start - from.start));
+}
+
+/**
+ * Place a moved clip and move every other member of its link by the same delta, each on its own
+ * lane: only the moved clip may change lane. Each overwrites what it lands on in its lane.
+ */
+export function moveLinked(clips: Clip[], moved: Clip): Clip[] {
+  const delta = linkDelta(clips, moved);
+  const from = clips.find((c) => c.id === moved.id) ?? moved;
+  // ponytail: members are placed one after another, so two members sharing a lane can cut each
+  // other; a simultaneous insertion puts each member on its own lane.
+  return members(clips, from).reduce((next, c) => {
+    const placed =
+      c.id === moved.id
+        ? { ...moved, start: from.start + delta }
+        : { ...c, start: c.start + delta };
+    return overwrite(next, placed, (o) => o.track === placed.track, 1, clipPiece);
+  }, clips);
+}
+
+/**
+ * Put a released clip back into the list, overwriting what it lands on in its lane. A move, which
+ * keeps its length and source offset, takes its link's members along while `linking` is on; a
+ * trim never does.
+ */
+export function placeClip(clips: Clip[], clip: Clip, linking: boolean): Clip[] {
+  const now = clips.find((c) => c.id === clip.id);
+  const moved = now?.duration === clip.duration && now.offset === clip.offset;
+  return linking && moved
+    ? moveLinked(clips, clip)
+    : overwrite(clips, clip, (c) => c.track === clip.track, 1, clipPiece);
+}
+
+/**
+ * Cut the clips `target` accepts at a frame together with every member of their links that spans
+ * it, as one list. Each cut link's right-hand pieces share a fresh link ID; members that do not
+ * span the frame keep the left-hand one. The same list back when nothing spans the frame.
+ */
+export function splitLinked(
+  clips: Clip[],
+  frame: number,
+  target: (clip: Clip) => boolean,
+  linking: boolean,
+): Clip[] {
+  const spans = (c: Clip) => c.start < frame && frame < c.start + c.duration;
+  const links = new Set(
+    linking ? clips.flatMap((c) => (c.linkId && target(c) && spans(c) ? [c.linkId] : [])) : [],
+  );
+  const next = splitWhere(clips, frame, (c) => target(c) || links.has(c.linkId ?? ''));
+  if (next === clips) return clips;
+  const fresh = new Map([...links].map((link) => [link, crypto.randomUUID()]));
+  const old = new Set(clips.map((c) => c.id));
+  return next.map((c) =>
+    old.has(c.id) || !c.linkId || !fresh.has(c.linkId) ? c : { ...c, linkId: fresh.get(c.linkId) },
+  );
+}
+
+/**
+ * Each linked clip's signed drift against its link's video member, in frames: how far its source
+ * time sits from the video's, later positive. The video member lists its audio members' drifts.
+ * Only non-zero drifts appear.
+ */
+export function linkDrifts(clips: Clip[], tracks: TrackDef[]): Map<string, number[]> {
+  const visual = (c: Clip) => tracks.some((t) => t.id === c.track && t.kind === 'visual');
+  const drifts = new Map<string, number[]>();
+  for (const video of clips.filter((c) => c.linkId && visual(c))) {
+    for (const audio of members(clips, video).filter((c) => !visual(c))) {
+      const drift = audio.start - audio.offset - (video.start - video.offset);
+      if (!drift) continue;
+      drifts.set(audio.id, [drift]);
+      drifts.set(video.id, [...(drifts.get(video.id) ?? []), drift]);
+    }
+  }
+  return drifts;
+}
+
+/** A signed drift in frames as an editor reads it: "+5f" below a second, "-1s 3f" beyond. */
+export function driftText(frames: number): string {
+  const sign = frames < 0 ? '-' : '+';
+  const whole = Math.floor(Math.abs(frames) / FPS);
+  const rest = Math.abs(frames) % FPS;
+  return `${sign}${whole ? `${whole}s ${rest}f` : `${rest}f`}`;
 }
 
 /** First locked track whose clips differ between two clip lists, regardless of their order. */

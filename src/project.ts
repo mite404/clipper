@@ -112,10 +112,10 @@ function trackDef(value: unknown, i: number): TrackDef {
   return { id, label, kind: 'visual', role: item.role };
 }
 
-// Version 4 carries the registry; older files imply the four default tracks.
+// Version 4 and later carry the registry; older files imply the four default tracks.
 function registry(root: Record<string, unknown>): TrackDef[] {
-  if (root.version !== 4) {
-    if (root.tracks !== undefined) throw new Error('A track registry requires version 4.');
+  if (root.version !== 4 && root.version !== 5) {
+    if (root.tracks !== undefined) throw new Error('A track registry requires version 4 or later.');
     return structuredClone(DEFAULT_TRACKS);
   }
   const tracks = array(root.tracks, 'tracks').map(trackDef);
@@ -124,6 +124,13 @@ function registry(root: Record<string, unknown>): TrackDef[] {
     'track',
   );
   return tracks;
+}
+
+// A clip's link ID, as a spread: links arrived with version 5.
+function link(value: unknown, version: unknown, field: string): { linkId?: string } {
+  if (value === undefined) return {};
+  if (version !== 5) throw new Error('A clip link requires version 5.');
+  return { linkId: string(value, field) };
 }
 
 function unique(ids: string[], field: string) {
@@ -384,8 +391,8 @@ export function parseProject(text: string): {
     throw new Error(
       'Version 1 edit lists contain metadata only, not portable media. Save a version 2 project.',
     );
-  if (root.version !== 2 && root.version !== 3 && root.version !== 4)
-    throw new Error('Unsupported project version; expected version 2, 3 or 4.');
+  if (![2, 3, 4, 5].includes(root.version as number))
+    throw new Error('Unsupported project version; expected version 2, 3, 4 or 5.');
   if (root.fps !== FPS) throw new Error(`Unsupported fps; expected ${FPS}.`);
   const tracks = registry(root);
   const track = (value: unknown): Track => {
@@ -448,6 +455,7 @@ export function parseProject(text: string): {
       duration,
       offset,
       ...(item.originId === undefined ? {} : { originId: string(item.originId, 'clip.originId') }),
+      ...link(item.linkId, root.version, `clips[${i}].linkId`),
       ...clipGain(item.gain, `clips[${i}].gain`),
       ...clipSizing(item, `clips[${i}]`),
       ...clipHidden(item.hidden, `clips[${i}]`),
@@ -557,10 +565,12 @@ export function validateSources(edit: Edit, assets: Asset[]): void {
   }
 }
 
-// The version a file needs and its edit fields. Only a registry other than the default four
-// tracks is written, as version 4, so older builds still open every other project.
+// The version a file needs and its edit fields. Clip links write version 5 and a registry other
+// than the default four tracks version 4, both with the registry, so older builds still open
+// every other project.
 function fileEdit(edit: Edit, media: { kind?: 'image' }[]) {
   const { tracks, ...rest } = edit;
+  if (rest.clips.some((c) => c.linkId)) return { version: 5, tracks: { tracks }, ...rest };
   if (JSON.stringify(tracks) !== JSON.stringify(DEFAULT_TRACKS))
     return { version: 4, tracks: { tracks }, ...rest };
   return { version: media.some((item) => item.kind === 'image') ? 3 : 2, tracks: {}, ...rest };

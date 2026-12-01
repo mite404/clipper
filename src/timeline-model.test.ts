@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   FPS,
+  driftText,
+  linkDrifts,
+  moveLinked,
+  placeClip,
+  splitLinked,
   backgroundImage,
   isReferenced,
   removeBackgroundImage,
@@ -1189,5 +1194,74 @@ describe('voice tracks', () => {
     expect(DEFAULT_TRACKS.some((t) => 'voice' in t)).toBe(false);
     const created = createTrack(DEFAULT_TRACKS, 'audio');
     expect(created.tracks.find((t) => t.id === created.id)).not.toHaveProperty('voice');
+  });
+});
+
+describe('clip links', () => {
+  const video: Clip = {
+    id: 'v',
+    assetId: 'a',
+    track: 'camera',
+    start: 30,
+    duration: 60,
+    offset: 0,
+    linkId: 'L',
+  };
+  const sound: Clip = { ...video, id: 's', track: 'voice', start: 40, duration: 20 };
+  const other: Clip = { ...video, id: 'o', track: 'music', linkId: undefined };
+
+  it('moves every member by the delta, held so none leaves the timeline, each on its own lane', () => {
+    const next = moveLinked([video, sound, other], { ...video, start: 0, track: 'screen' });
+    // The move asked for -30, but the delta stops nowhere earlier: both members fit.
+    expect(next.find((c) => c.id === 'v')).toMatchObject({ start: 0, track: 'screen' });
+    expect(next.find((c) => c.id === 's')).toMatchObject({ start: 10, track: 'voice' });
+    expect(next.find((c) => c.id === 'o')).toEqual(other);
+    const late = { ...sound, start: 5 };
+    const held = moveLinked([video, late], { ...video, start: 0 });
+    // The voice member at 5 can move only 5 back, so the video stops at 25.
+    expect(held.map((c) => c.start)).toEqual([25, 0]);
+  });
+
+  it('takes members along on a move with linking on, never on a trim or with it off', () => {
+    const moved = { ...video, start: 40 };
+    expect(placeClip([video, sound], moved, true).map((c) => c.start)).toEqual([40, 50]);
+    expect(placeClip([video, sound], moved, false).map((c) => c.start)).toEqual([40, 40]);
+    const trimmed = { ...video, start: 40, duration: 50, offset: 10 };
+    expect(placeClip([video, sound], trimmed, true).map((c) => c.start)).toEqual([40, 40]);
+  });
+
+  it('cuts spanning members with the target, and gives the right side a fresh shared link', () => {
+    const short = { ...sound, start: 30, duration: 10 };
+    const cut = splitLinked([video, sound, other], 50, (c) => c.id === 'v', true);
+    const right = cut.filter((c) => c.start === 50);
+    expect(right.map((c) => c.track)).toEqual(['camera', 'voice']);
+    expect(right[0].linkId).toBe(right[1].linkId);
+    expect(right[0].linkId).not.toBe('L');
+    expect(cut.filter((c) => c.linkId === 'L').map((c) => c.duration)).toEqual([20, 10]);
+    // A member not spanning the frame is untouched and keeps the left-hand link.
+    const alone = splitLinked([video, short], 50, (c) => c.id === 'v', true);
+    expect(alone.find((c) => c.id === 's')).toEqual(short);
+    // With linking off only the target is cut.
+    expect(splitLinked([video, sound], 50, (c) => c.id === 'v', false)).toHaveLength(3);
+    // No cut hands back the same list, which callers read as no edit.
+    const clips = [video, sound];
+    expect(splitLinked(clips, 0, () => true, true)).toBe(clips);
+  });
+
+  it('reads drift against the video member and formats it at the sequence rate', () => {
+    expect(linkDrifts([video, sound], DEFAULT_TRACKS)).toEqual(
+      new Map([
+        ['s', [10]],
+        ['v', [10]],
+      ]),
+    );
+    expect(linkDrifts([video, { ...sound, start: 30 }], DEFAULT_TRACKS).size).toBe(0);
+    expect([5, -5, FPS, -(FPS + 7), FPS - 1].map(driftText)).toEqual([
+      '+5f',
+      '-5f',
+      '+1s 0f',
+      '-1s 7f',
+      `+${FPS - 1}f`,
+    ]);
   });
 });
