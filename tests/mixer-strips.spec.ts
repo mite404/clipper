@@ -420,3 +420,39 @@ test('a pointer drag at the viewport edge, and keys after it, never scroll the s
     expect(await scrollLeft(), key).toBe(before);
   }
 });
+
+// CLIP-53.
+test('a track fader at its bottom stop reads -inf and adds nothing to the export', async ({
+  page,
+}, info) => {
+  test.setTimeout(240000);
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Mute Voiceover' }).first().click();
+  await mixerToggle(page).click();
+  const music = page.getByRole('slider', { name: 'Music gain' });
+  await music.focus();
+  await music.press('Home');
+  await mixerToggle(page).click();
+  await page.getByRole('button', { name: 'Export video', exact: true }).click();
+  await page.getByRole('button', { name: 'Render video', exact: true }).click();
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Video exported', {
+    timeout: 180000,
+  });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Save video', exact: true }).click();
+  const download = await downloaded;
+  const file = info.outputPath(download.suggestedFilename());
+  await download.saveAs(file);
+  const audio = execFileSync(
+    'ffmpeg',
+    ['-v', 'error', '-i', file, '-f', 'f32le', '-ac', '2', '-ar', '48000', '-'],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+  expect(audio.length).toBeGreaterThan(0);
+  let peak = 0;
+  for (let i = 0; i + 4 <= audio.length; i += 4)
+    peak = Math.max(peak, Math.abs(audio.readFloatLE(i)));
+  expect(peak).toBe(0);
+  await mixerToggle(page).click();
+  await expect(music).toHaveAttribute('aria-valuetext', '-inf');
+});

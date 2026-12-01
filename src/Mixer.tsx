@@ -213,7 +213,7 @@ export function Mixer({
                 <Fader
                   label={`${track.label} gain`}
                   db={db}
-                  text={`${db.toFixed(1)} dB`}
+                  text={track.gain === 0 ? '-inf' : `${db.toFixed(1)} dB`}
                   disabled={isLocked}
                   onGain={(value) => onGain(track.id, value)}
                   scrub={scrub}
