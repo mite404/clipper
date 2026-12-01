@@ -45,7 +45,8 @@ function wrapRow(row: string, size: number, limit: number, measure: Measure): st
  * stage, so no word is lost to a limit; each row's `maxWidth` is its measured width capped at the
  * limit, so a word no wrap can help is condensed by the painter, not cut off. Position is the
  * style's: the box sits 5% of the stage height from the top or bottom edge, or in the middle, and
- * is clamped into the stage when even a one pixel size cannot fit the block.
+ * is clamped into the stage. When even a one pixel size cannot fit the block, the size goes under
+ * one pixel so the rows and the box together are as tall as the stage.
  * ponytail: a block that needs a tiny size is unreadable but whole; the parser's 4000 character
  * limit is the only bound, so cap the lines in the Inspector if that proves too much.
  */
@@ -66,6 +67,8 @@ export function captionLayout(
   let at = place(style.size);
   while (at.height > stage.height * (1 - 2 * MARGIN) && at.size > 1)
     at = place(Math.max(1, Math.floor(at.size * 0.9)));
+  // Still too tall at one pixel: scale the whole block, rows and box together, to the stage.
+  if (at.height > stage.height) at = place((at.size * stage.height) / at.height);
   const { size, padX, padY, rows, wide, height } = at;
   const boxWidth = Math.max(...wide) + 2 * padX;
   const wanted = {

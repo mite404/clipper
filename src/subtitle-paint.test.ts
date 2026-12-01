@@ -144,12 +144,18 @@ describe('captionLayout', () => {
       expect(ops.box!.y + ops.box!.height).toBeLessThanOrEqual(720 + 1e-6);
     });
 
-    it('clamps the block into the frame when even size 1 cannot fit it', () => {
-      const ops = layout(Array.from({ length: 2000 }, (_, i) => `l${i}`).join('\n'), {
-        size: 96,
-      });
-      expect(ops.size).toBe(1);
-      expect(ops.box!.y).toBeGreaterThanOrEqual(0);
+    it('scales rows and box together under one pixel when even size 1 cannot fit the block', () => {
+      // 600 rows of one letter are 1,199 characters, so the parser accepts them; at size 1 they
+      // are 750.4 tall, taller than the stage.
+      const rows = Array.from({ length: 600 }, () => 'x').join('\n');
+      for (const position of ['bottom', 'middle', 'top'] as const) {
+        const ops = layout(rows, { size: 96, position });
+        expect(ops.size).toBeGreaterThan(0);
+        expect(ops.size).toBeLessThan(1);
+        inside(ops, 600);
+        expect(ops.rows[1].y - ops.rows[0].y).toBeCloseTo(ops.size * 1.25);
+        expect(ops.box!.radius).toBeCloseTo(ops.size * 0.2);
+      }
     });
   });
 
