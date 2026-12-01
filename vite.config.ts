@@ -1,8 +1,50 @@
-import { defineConfig } from 'vite';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const XEET = join(import.meta.dirname, 'node_modules/@xeet/core');
+const VIRTUAL = 'virtual:xeet';
+
+/**
+ * @xeet/core 0.1.2 ships only a Node build: CommonJS glue that reads its .wasm from disk, and a font
+ * loader its export map hides. This module rebuilds the browser entry from the installed package at
+ * build time, so no xeet code or font is copied into the repo. Pinned to that exact version.
+ */
+function xeetBrowser(): Plugin {
+  return {
+    name: 'xeet-browser',
+    resolveId: (id) => (id === VIRTUAL ? `\0${VIRTUAL}` : undefined),
+    load(id) {
+      if (id !== `\0${VIRTUAL}`) return undefined;
+      const glue = readFileSync(join(XEET, 'wasm/xeet_wasm.js'), 'utf8')
+        .replace(/^exports\.(\w+) = \1;$/gm, 'export { $1 };')
+        .replace(
+          /const wasmPath = [\s\S]*$/,
+          `let wasm;
+export async function init() {
+  const bytes = await (await fetch(wasmUrl)).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(bytes, __wbg_get_imports());
+  wasm = instance.exports;
+  wasm.__wbindgen_start();
+}`,
+        );
+      const packs = readdirSync(join(XEET, 'wasm/fonts')).filter((f) => f.endsWith('.bin'));
+      const url = (file: string) => JSON.stringify(join(XEET, `${file}?url`));
+      return `import wasmUrl from ${url('wasm/xeet_wasm_bg.wasm')};
+import manifestUrl from ${url('wasm/fonts/packs.json')};
+${packs.map((f, i) => `import pack${i} from ${url(`wasm/fonts/${f}`)};`).join('\n')}
+export { bind } from ${JSON.stringify(join(XEET, 'src/abi.js'))};
+export { createFontPacks, sha256Hex } from ${JSON.stringify(join(XEET, 'src/fonts.js'))};
+export { manifestUrl };
+export const packUrls = { ${packs.map((f, i) => `${JSON.stringify(f.replace('.bin', ''))}: pack${i}`).join(', ')} };
+${glue}`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), xeetBrowser()],
   // Transcription runs on the CPU (ADR-31), so the WebGPU build and its 28 MB WASM never ship.
   resolve: { alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' } },
   server: { allowedHosts: ['.onamp.dev'] },

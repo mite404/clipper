@@ -37,6 +37,7 @@
     "@remotion/player": "^4.0.543",
     "@ui-sdk/core": "0.1.0-beta.5",
     "@ui-sdk/react": "0.1.0-beta.5",
+    "@xeet/core": "0.1.2",
     "lucide-react": "^0.468.0",
     "mediabunny": "^1.25.0",
     "onnxruntime-web": "1.31.1",
