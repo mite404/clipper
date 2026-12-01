@@ -98,6 +98,9 @@ describe('preview link', () => {
       'damaged',
     );
     expect(() => decodeLink(forged({ t: 'hi', n: 'A', h: 'a' }, '.AAAA'))).toThrow('damaged');
+    expect(() => decodeLink(forged({ t: 'hi', n: 'A', h: 'a', m: media }, '.A'))).toThrow(
+      'The link is damaged.',
+    );
   });
 });
 
@@ -215,6 +218,8 @@ describe('approval email', () => {
     const changes = new URL(replyUrl('changes', { text: 'hi & bye', author }, link));
     expect(changes.pathname).toBe(''); // → empty To: when the link names no sender
     expect(changes.searchParams.get('subject')).toBe('Changes requested: hi & bye');
+    const crlf = new URL(replyUrl('approve', { text: 'One\r\nTwo', author }, link));
+    expect(crlf.searchParams.get('subject')).toBe('Approved: One');
   });
 
   it('leaves a link too long for a mail client out, and still names the post and its media', () => {

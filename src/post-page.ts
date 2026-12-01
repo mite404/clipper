@@ -39,7 +39,8 @@ async function draw(post: SharedPost) {
 
 // Copy runs first, while the page still has focus; X opens in the same click so it is not blocked.
 function copyAndCompose(text: string) {
-  const copied = navigator.clipboard.writeText(text);
+  // Without a clipboard (an insecure origin, an old browser) X still opens, prefilled.
+  const copied = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('No clipboard'));
   window.open(intentUrl(text), '_blank', 'noopener');
   const status = byId('status');
   copied.then(

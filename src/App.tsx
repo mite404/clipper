@@ -1473,10 +1473,6 @@ function assertImageClipboard(): void {
     throw new Error('This browser cannot copy images to the clipboard.');
 }
 
-// The transport's LED dB meter, reinstating the old L/R bar on the AnalyserNode tap: twelve LEDs
-// over -60 to 0 dBFS of the preview mix, the loudest one held five seconds after the level drops.
-// Paused playback freezes the tapped context's data, so silence is read as silence, not the last
-// frame the analyser caught.
 // PUB-1: the Publish dialog and its xeet renderer load only when the owner opens it.
 const PublishDialog = lazy(() =>
   import('./PublishDialog').then(({ PublishDialog }) => ({ default: PublishDialog })),
@@ -1554,6 +1550,10 @@ function PublishButton({
   );
 }
 
+// The transport's LED dB meter, reinstating the old L/R bar on the AnalyserNode tap: twelve LEDs
+// over -60 to 0 dBFS of the preview mix, the loudest one held five seconds after the level drops.
+// Paused playback freezes the tapped context's data, so silence is read as silence, not the last
+// frame the analyser caught.
 function TransportMeter({
   analyser,
   playing,
@@ -2627,6 +2627,8 @@ export function App() {
       // move or leave a stray undo step. Escape still cancels it, through bindDrag.
       if (scrubbing.current) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
+      // A modal dialog (Publish) owns its keys; the timeline behind it must not move.
+      if (target?.closest('[role="dialog"][aria-modal="true"]')) return;
       const key = event.key.toLowerCase();
       // Checkboxes and menus keep their own keys but give Space to transport. Enter replaces
       // their Space action: it toggles a checkbox and opens a menu, whose arrow keys still work

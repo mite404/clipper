@@ -271,3 +271,14 @@ test('Publish opens the dialog with a poster and remembers who posts', async ({
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Clipper');
   await expect(page.getByRole('textbox', { name: 'Handle' })).toHaveValue('clipperapp');
 });
+
+test('editor shortcuts stay out of the open Publish dialog', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Share your cut.' });
+  await dialog.getByRole('slider').focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('l');
+  await expect(page.getByTestId('transport-state')).toHaveText('Paused');
+});

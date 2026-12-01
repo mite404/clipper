@@ -231,12 +231,13 @@ export function decodeLink(hash: string): SharedPost {
   if (version !== '1') throw new Error('This link is from a newer version of Clipper.');
   if (!json || rest.length) throw new Error('The link is damaged.');
   let head: Head;
+  let bytes: Uint8Array | undefined;
   try {
     head = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(json)));
+    bytes = poster === undefined ? undefined : fromBase64Url(poster);
   } catch {
     throw new Error('The link is damaged.');
   }
-  const bytes = poster === undefined ? undefined : fromBase64Url(poster);
   if (headProblem(head, bytes)) throw new Error('The link is damaged.');
   const post: SharedPost = { text: head.t, author: { name: head.n, handle: head.h } };
   if (head.e) post.replyTo = head.e;
@@ -273,7 +274,7 @@ function mediaLine({ media }: SharedPost) {
  * empty To: when the link names no one. Another channel replaces only this function.
  */
 export function replyUrl(verdict: 'approve' | 'changes', post: SharedPost, link: string): string {
-  const line = post.text.trim().split('\n')[0];
+  const line = post.text.trim().split(/\r?\n/)[0];
   const topic = line.length > 60 ? `${line.slice(0, 59)}…` : line;
   const subject = `${verdict === 'approve' ? 'Approved' : 'Changes requested'}: ${topic}`;
   const lead = verdict === 'approve' ? 'Approved as written.' : 'Changes requested:\n\n\n';
