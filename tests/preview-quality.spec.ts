@@ -394,6 +394,10 @@ for (const [failure, setup] of [
     await choose(quality(page), 'half');
     await page.getByRole('slider', { name: 'Timeline playhead' }).fill('12');
     await expect.poll(green).toBe(true);
+    // The DOM stage that paints instead is still one named picture.
+    await expect
+      .poll(() => page.locator('.__remotion-player').ariaSnapshot())
+      .toBe('- img "Preview"');
   });
 
 // The cursor fixture, its last sample moved to 14 s to match the demo recording it attaches to.

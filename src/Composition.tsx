@@ -46,7 +46,8 @@ import { cursorBlurOffsets } from './motion-blur';
 import type { PreviewMessage, PreviewState } from './preview-worker';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
-import { loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
+import { captionAt } from './captions';
+import { captionText, loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
 
 export type CompositionProps = {
@@ -244,6 +245,12 @@ function feed(root: Element, worker: Worker, fed: WeakSet<Element>) {
   }
 }
 
+// The picture's accessible name: the caption on screen, when there is one, is its text equivalent.
+function previewLabel(captions: Captions | undefined, frame: number) {
+  const caption = showsCaptions(captions) && captionAt(captions.items, frame);
+  return caption ? `Preview: ${captionText(caption, captions!.style)}` : 'Preview';
+}
+
 // The cursor's ghosts on one track in the DOM stage, each at 1/n opacity; one sharp cursor alone.
 function CursorGhosts({
   cursors,
@@ -296,10 +303,11 @@ function CaptionCanvas({ captions, layout }: { captions?: Captions; layout: Layo
     context.setTransform(size.width / stage.width, 0, 0, size.width / stage.width, 0, 0);
     paintCaptions(context, captions, frame, stage);
   }, [captions, layout, frame, size.width, size.height, fontReady]);
-  if (!shown) return null;
   return (
     <canvas
       ref={canvas}
+      role="img"
+      aria-label={previewLabel(captions, frame)}
       data-testid="caption-canvas"
       width={size.width}
       height={size.height}
@@ -410,6 +418,8 @@ function PreviewCanvas({
   return (
     <canvas
       ref={canvas}
+      role="img"
+      aria-label={previewLabel(captions, frame)}
       data-testid="preview-canvas"
       data-backing={`${size.width}x${size.height}`}
       style={{
@@ -473,6 +483,8 @@ export function Composition({
     <>
       {/* Laid out as the picture is, and painted only if the worker fails: the canvas draws it. */}
       <AbsoluteFill
+        // The decoder media are not the picture: the canvas over them is, and carries its name.
+        aria-hidden
         style={{
           background: fillCss(layout),
           color: '#fff',

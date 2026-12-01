@@ -235,3 +235,14 @@ test('a fresh page loads the Latin-ext glyphs a caption needs before it draws, s
   expect(first.equals(second)).toBe(true);
   expect((await white(page, first)).count).toBeGreaterThan(TEXT);
 });
+
+// The picture is one named image: the decoder media under it stay out of the accessibility tree,
+// and the caption on screen is part of the name.
+test('the preview is one named picture, named with the caption on screen', async ({ page }) => {
+  await openWith(page, { style: STYLE, items: ITEMS });
+  const player = page.locator('.__remotion-player');
+  await seek(page, 5);
+  await expect.poll(() => player.ariaSnapshot()).toBe('- img "Preview"');
+  await seek(page, 15);
+  await expect.poll(() => player.ariaSnapshot()).toBe(`- 'img "Preview: Hello caption"'`); // → YAML quotes a line with a colon
+});
