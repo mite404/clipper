@@ -1,5 +1,6 @@
 import { FPS, audible, gainFactor, type Clip, type Track, type TrackDef } from './timeline-model';
 import type { Asset } from './media';
+import { sourceAt } from './retime';
 
 /** One sounding source at a paused playhead: the clip, its asset, where from, at what mix gain. */
 export type Slice = {
@@ -49,7 +50,7 @@ export function mixAt(
         clip: clip.id,
         url: asset.url,
         name: asset.name,
-        at: (clip.offset + frame - clip.start) / FPS,
+        at: sourceAt(clip, frame) / FPS,
         gain: mix.gain * gainFactor(clip.gain),
         pan: mix.pan,
       },

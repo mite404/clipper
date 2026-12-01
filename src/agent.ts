@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { agentTools, createAgent } from '@ui-sdk/react/agent';
 import type { Asset } from './media';
+import { outPoint, timelineAt } from './retime';
 import { FPS, type Clip } from './timeline-model';
 
 // Phase 1's whole vocabulary: a clip's trims and cut. Everything else the bridge sees is read-only.
@@ -80,14 +81,14 @@ export function timelineLines(clips: Clip[], assets: Asset[], label: (c: Clip) =
   return clips.flatMap((clip): TimelineLine[] => {
     const segments = assets.find((a) => a.id === clip.assetId)?.transcript?.segments ?? [];
     const from = clip.offset / FPS; // → source seconds where the clip begins
-    const to = (clip.offset + clip.duration) / FPS;
-    const shift = (clip.start - clip.offset) / FPS; // → source seconds to timeline seconds
+    const to = outPoint(clip) / FPS; // → where it ends, a cut-back or rounded out point included
+    const timeline = (seconds: number) => timelineAt(clip, seconds * FPS) / FPS; // → timeline seconds
     return segments
       .filter((s) => s.end > from && s.start < to)
       .map((s) => ({
         clip: label(clip),
-        start: round(Math.max(s.start, from) + shift),
-        end: round(Math.min(s.end, to) + shift),
+        start: round(timeline(Math.max(s.start, from))),
+        end: round(timeline(Math.min(s.end, to))),
         text: s.text.trim(),
       }));
   });

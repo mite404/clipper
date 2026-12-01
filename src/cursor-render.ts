@@ -99,7 +99,7 @@ export function cursorFrame(
   const sourceMs = (sourceFrame(clip, frame) / FPS) * 1000;
   const range = {
     startMs: (clip.offset / FPS) * 1000,
-    endMs: ((clip.offset + clip.duration - 1) / FPS) * 1000,
+    endMs: (sourceFrame(clip, clip.start + clip.duration - 1) / FPS) * 1000,
   };
   const pose = cursorAt(source.cursor, sourceMs, undefined, range);
   if (!pose) return undefined;

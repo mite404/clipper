@@ -2,6 +2,7 @@ import type { Asset } from './media';
 import type { CursorTrack } from './cursor';
 import { clipRect, cropPosition, maskRect, type Layout, type Rect } from './stage';
 import { cursorSpans } from './cursor-render';
+import { timelineAt } from './retime';
 import {
   covers,
   FPS,
@@ -73,7 +74,12 @@ function followPoints(
       Math.abs(y - previous.targetY) <= 10 / zoom.scale
     )
       continue;
-    const timeMs = ((clip.start - clip.offset) * 1000) / FPS + sample.timeMs + cursor.offsetMs;
+    // The timeline time this source sample plays at; at 1x the clip's own origin, as ever.
+    const sourceMs = sample.timeMs + cursor.offsetMs;
+    const timeMs =
+      clip.speed === undefined
+        ? ((clip.start - clip.offset) * 1000) / FPS + sourceMs
+        : (timelineAt(clip, (sourceMs * FPS) / 1000) * 1000) / FPS;
     points.push({ timeMs, ...position(previous, timeMs, halfLife), targetX: x, targetY: y });
   }
   return points;

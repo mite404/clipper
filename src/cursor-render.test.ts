@@ -202,3 +202,31 @@ it('places and sizes the cursor through its own clip sizing', () => {
   // The other use of the source keeps the legacy cover.
   expect(cursorFrame(sized, [asset], 33, layout, DEFAULT_TRACKS)?.x).toBeCloseTo(499.65);
 });
+
+it('reads the cursor at the source frame a retimed clip plays, and clamps at its last one', () => {
+  // A looping ending reads the clip's last source frame, so a range that ends early shows. 2x over 3 frames from source
+  // frame 3: frame 32 plays source 7, as a 1x clip of 5 frames does.
+  const long: Asset = {
+    ...asset,
+    cursor: {
+      ...asset.cursor,
+      offsetMs: 0,
+      settings: { mode: 'raw', size: 2, hidden: false, ending: 'loop' as const },
+      recording: {
+        ...cursorFixture,
+        samples: [0, 1, 2, 3, 4].map((i) => ({
+          timeMs: i * 100,
+          cx: 0.1 + i * 0.2,
+          cy: 0.5,
+          assetId: 'arrow',
+        })),
+      },
+    },
+  };
+  const fast: Clip[] = [{ ...clips[0], duration: 3, speed: 2 }];
+  const slow: Clip[] = [{ ...clips[0], duration: 5 }];
+  const at = (list: Clip[], frame: number) =>
+    cursorFrame(list, [long], frame, layout, DEFAULT_TRACKS);
+  expect(at(fast, 32)).toEqual(at(slow, 34));
+  expect(at(fast, 31)).toEqual(at(slow, 32)); // → source frame 5 in the middle
+});

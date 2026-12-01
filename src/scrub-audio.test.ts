@@ -116,3 +116,13 @@ describe('mixAt', () => {
     expect(RESTART_MS).toBe(70);
   });
 });
+
+describe('mixAt at a speed', () => {
+  it('reads the source at the frame a retimed clip plays: 2x, 30 frames in, is 60 source frames on', () => {
+    const clips = [clip('voice', { start: 60, offset: 30, speed: 2 })];
+    expect(mixAt(90, clips, TRACKS, [], ASSETS).map((s) => s.at)).toEqual([3]);
+    expect(mixAt(90, [{ ...clips[0], speed: 0.5 }], TRACKS, [], ASSETS).map((s) => s.at)).toEqual([
+      1.5,
+    ]);
+  });
+});

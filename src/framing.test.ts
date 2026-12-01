@@ -222,3 +222,16 @@ it('marks the mouse focus on the unzoomed frame, so a press maps straight to the
   expect(point.x).toBeCloseTo(press.x);
   expect(point.y).toBeCloseTo(press.y);
 });
+
+it('follows a retimed clip at the timeline time of each cursor sample', () => {
+  // At 1x the sample at source frame 60 is at timeline frame 30; at 2x it is at frame 15.
+  const still = { ...zoom, instant: true };
+  const slow = prepareFraming([still], [clip], [asset], layout, DEFAULT_TRACKS);
+  const fast = { ...clip, duration: 60, speed: 2 };
+  const quick = { ...still, duration: 60 };
+  const paths = prepareFraming([quick], [fast], [asset], layout, DEFAULT_TRACKS);
+  expect(framingAt([quick], paths, 14).x).toBe(0);
+  // Six frames after the sample, at either speed, the camera has moved the same distance.
+  expect(framingAt([quick], paths, 21).x).toBeCloseTo(framingAt([still], slow, 36).x);
+  expect(framingAt([quick], paths, 21).x).toBeLessThan(-30);
+});

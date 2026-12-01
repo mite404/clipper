@@ -41,6 +41,35 @@ describe('timelineLines', () => {
   });
 });
 
+describe('timelineLines at a speed', () => {
+  it('puts each line where a retimed clip plays it, and cuts it to the source the clip keeps', () => {
+    // 2x: source 2 to 6 s plays in timeline 10 to 12 s.
+    const clip = {
+      id: 'a',
+      assetId: 's',
+      track: 'camera',
+      start: 300,
+      duration: 60,
+      offset: 60,
+      speed: 2,
+    };
+    const asset = {
+      id: 's',
+      transcript: {
+        model: 'w',
+        segments: [
+          { start: 1.5, end: 3, text: ' hello ' },
+          { start: 5, end: 8, text: 'tail' },
+        ],
+      },
+    };
+    expect(timelineLines([clip as Clip], [asset as unknown as Asset], () => 'A')).toEqual([
+      { clip: 'A', start: 10, end: 10.5, text: 'hello' },
+      { clip: 'A', start: 11.5, end: 12, text: 'tail' },
+    ]);
+  });
+});
+
 describe('session', () => {
   afterEach(() => disconnectSession());
 
