@@ -83,11 +83,12 @@ export function sourceAt(clip: Retimed, frame: number): number {
 /**
  * The timeline frame a source frame plays at, the inverse of `sourceAt`; fractional in between.
  * At another speed the division is of whole 1/600ths, so a half frame such as 14 / 1.12 is exactly
- * 12.5 and every tie rounds the same way; at 1x it is the legacy expression.
+ * 12.5 and every tie rounds the same way; at 1x with a whole-frame offset it is the legacy expression.
  */
 export function timelineAt(clip: Retimed, sourceFrame: number): number {
   const speed = clipSpeed(clip);
-  if (speed === 1) return clip.start + (sourceFrame - clip.offset);
+  // The legacy expression is exact only for a whole-frame offset, which is every pre-retime file.
+  if (speed === 1 && Number.isInteger(clip.offset)) return clip.start + (sourceFrame - clip.offset);
   // A position on the grid is whole 1/600ths: `701 / 600 * 600` can come out just under 701, so it is
   // rounded; an off-grid one (a cursor or transcript time) keeps its exact value.
   const scaled = sourceFrame * SOURCE_GRID;

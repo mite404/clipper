@@ -1071,6 +1071,14 @@ describe('followClips on a retimed clip', () => {
     ]);
   });
 
+  it('keeps a caption when a fractional-offset clip is reset to 1x: 302/600 minus 2/600 is 0.5', () => {
+    const before: Clip = clip('v', 0, 50, { offset: 2 / 600, speed: 0.5 });
+    const after = retimeClips([before], 'v', 1)[0];
+    expect(spans(followClips([linked('a', 0, 1)], [before], [after]))).toEqual([
+      ['a', 0, 1, 'a b c d'],
+    ]);
+  });
+
   // An edge `e` frames in plays source offset + e * rate1 (in 1/600ths), which the new clip plays at
   // (e * rate1) / rate2 frames: a whole number, or a half that rounds up.
   const ahead = (e: number, from: number, to: number) => Math.floor((2 * e * from + to) / (2 * to));
@@ -1093,12 +1101,10 @@ describe('followClips on a retimed clip', () => {
   };
 
   it('puts every interior caption edge where exact integer arithmetic puts it, ties included', () => {
-    const rates = [0.25, 0.7, 7 / 6, 1.12, 1.5, 2, 7 / 3, 2.4, 3.3, 4].map((v) =>
+    const rates = [0.25, 0.7, 1, 7 / 6, 1.12, 1.5, 2, 7 / 3, 2.4, 3.3, 4].map((v) =>
       Math.round(v * 600),
     );
-    const pairs = rates.flatMap((a) =>
-      rates.filter((b) => b !== a && a !== 600).map((b) => [a, b]),
-    );
+    const pairs = rates.flatMap((a) => rates.filter((b) => b !== a).map((b) => [a, b]));
     const wrong = Array.from({ length: 600 }, (_, offset) => offset).flatMap((offset) =>
       pairs.flatMap(([a, b]) => [6, 50].flatMap((length) => interior(offset, a, b, length))),
     );
