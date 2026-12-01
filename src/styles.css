@@ -803,12 +803,6 @@ p {
   font-size: 9px;
   color: var(--muted-foreground);
 }
-.source-insert :is(select, .select) {
-  flex: 1;
-  font-size: 9px;
-  padding: 6px;
-  min-width: 0;
-}
 .source-insert > .icon-button {
   background: var(--secondary);
   color: var(--secondary-foreground);
@@ -2875,9 +2869,6 @@ p {
     gap: 4px;
   }
   .source-description {
-    font-size: 8px;
-  }
-  .source-insert :is(select, .select) {
     font-size: 8px;
   }
   .sequence-footer {
