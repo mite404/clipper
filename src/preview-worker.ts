@@ -22,8 +22,8 @@ export type PreviewState = {
   cursors: CursorFrame[];
   captions?: Captions;
   frame: number;
-  /** Every picture key in the edit, a clip with its source: pictures of any other are closed. */
-  clips: string[];
+  /** The picture keys of the mounted media elements: pictures of any other key are closed. */
+  mounted: string[];
   /** The backing size: the output divided by the preview quality. */
   width: number;
   height: number;
@@ -106,7 +106,7 @@ const schedule = () => {
 function take(next: PreviewState) {
   state = next;
   for (const [clip, picture] of pictures)
-    if (!next.clips.includes(clip)) {
+    if (!next.mounted.includes(clip)) {
       picture.close();
       pictures.delete(clip);
     }
@@ -125,8 +125,12 @@ function takePicture(clip: string, picture: Picture) {
   settle = setTimeout(schedule, 100);
 }
 
-const takeCursors = (list: [string, ImageBitmap][]) =>
-  list.forEach(([url, bitmap]) => cursors.set(url, bitmap));
+// The edit's whole cursor set: every earlier bitmap is replaced or no longer used, so all close.
+function takeCursors(list: [string, ImageBitmap][]) {
+  for (const bitmap of cursors.values()) bitmap.close();
+  cursors.clear();
+  for (const [url, bitmap] of list) cursors.set(url, bitmap);
+}
 
 // Thrown, a missing context reaches the page as the worker's error event, which hands the picture
 // back to the DOM stage.
@@ -143,7 +147,7 @@ function apply(data: Exclude<PreviewMessage, { stats: true } | { state: PreviewS
 
 self.onmessage = ({ data }: MessageEvent<PreviewMessage>) => {
   if ('stats' in data) {
-    self.postMessage({ drawn });
+    self.postMessage({ drawn, pictures: pictures.size, cursors: cursors.size });
     return;
   }
   if ('state' in data) take(data.state);

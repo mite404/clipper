@@ -358,22 +358,26 @@ function PreviewCanvas({
     return () => w.terminate();
   }, [onFail]);
   useEffect(() => {
+    let current = true; // → false once newer assets replace these, so their bitmaps are dropped
     void decodeCursorImages(assets).then(async (images) => {
       const cursors = await Promise.all(
         [...images].map(
           async ([url, image]) => [url, await createImageBitmap(image)] as [string, ImageBitmap],
         ),
       ); // → [data URL, bitmap][]
-      worker.current?.postMessage(
-        { cursors } satisfies PreviewMessage,
-        cursors.map(([, bitmap]) => bitmap),
-      );
+      const bitmaps = cursors.map(([, bitmap]) => bitmap);
+      if (!current || !worker.current) return bitmaps.forEach((bitmap) => bitmap.close());
+      worker.current.postMessage({ cursors } satisfies PreviewMessage, bitmaps);
     });
+    return () => {
+      current = false;
+    };
   }, [assets]);
   useLayoutEffect(() => {
     const w = worker.current;
     if (!w) return;
-    feed(canvas.current!.parentElement!, w, fed.current);
+    const root = canvas.current!.parentElement!;
+    feed(root, w, fed.current);
     // The covering visual clips in edit order, as export collects them.
     const layers = clips.flatMap((clip) => {
       const asset = assets.find((a) => a.id === clip.assetId);
@@ -395,10 +399,9 @@ function PreviewCanvas({
       }),
       captions,
       frame,
-      clips: clips.flatMap((clip) => {
-        const asset = assets.find((a) => a.id === clip.assetId);
-        return asset ? [pictureKey(clip, asset)] : [];
-      }),
+      mounted: [...root.querySelectorAll<HTMLElement>('[data-picture]')].map(
+        (media) => media.dataset.picture!,
+      ),
       width: size.width,
       height: size.height,
     };

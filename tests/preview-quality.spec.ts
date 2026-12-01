@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { cursorFixture as recorded } from '../src/cursor.fixture';
 import { choose, expectChoice } from './choice';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
@@ -394,3 +395,74 @@ for (const [failure, setup] of [
     await page.getByRole('slider', { name: 'Timeline playhead' }).fill('12');
     await expect.poll(green).toBe(true);
   });
+
+// The cursor fixture, its last sample moved to 14 s to match the demo recording it attaches to.
+const cursorFixture = {
+  ...recorded,
+  samples: recorded.samples.map((s, i, all) =>
+    i === all.length - 1 ? { ...s, timeMs: 14000 } : s,
+  ),
+};
+
+// What the preview worker holds: decoded pictures and cursor bitmaps.
+const held = (page: Page) =>
+  canvas(page).evaluate(
+    (element) =>
+      new Promise<{ pictures: number; cursors: number }>((resolve) => {
+        const worker = (element as unknown as { previewWorker: Worker }).previewWorker;
+        worker.addEventListener('message', ({ data }) => resolve(data), { once: true });
+        worker.postMessage({ stats: true });
+      }),
+  );
+
+test('the worker holds only the pictures of mounted clips and the cursors of the edit', async ({
+  page,
+}) => {
+  page.on('dialog', (dialog) => void dialog.accept());
+  await openEditor(page);
+  await page.getByLabel('Attach cursor sidecar').setInputFiles({
+    name: 'synthetic.mp4.cursor.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(cursorFixture)),
+  });
+  await expect.poll(async () => (await held(page)).cursors).toBeGreaterThan(0);
+  // Fourteen stills, two seconds apart, each its own picture.
+  const text = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 180;
+    const paint = canvas.getContext('2d')!;
+    const media = Array.from({ length: 14 }, (_, index) => {
+      paint.fillStyle = `hsl(${index * 25}, 80%, 50%)`;
+      paint.fillRect(0, 0, 320, 180);
+      return { id: `s${index}`, kind: 'image', name: `s${index}.png`, data: canvas.toDataURL() };
+    });
+    return JSON.stringify({
+      version: 3,
+      fps: 30,
+      clips: media.map(({ id }, index) => ({
+        id,
+        assetId: id,
+        track: 'screen',
+        start: index * 60,
+        duration: 60,
+        offset: 0,
+      })),
+      zooms: [],
+      muted: [],
+      layout: { radius: 0, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50 },
+      media,
+    });
+  });
+  await openProject(page, text);
+  for (let index = 0; index < 14; index++) {
+    await page.getByRole('slider', { name: 'Timeline playhead' }).fill(String(index * 60 + 30));
+    await page.waitForTimeout(150);
+  }
+  await choose(quality(page), 'half');
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill(String(13 * 60 + 30));
+  const mounted = await page.locator('[data-picture]').count();
+  expect(mounted).toBeLessThan(4);
+  await expect.poll(async () => (await held(page)).pictures).toBeLessThanOrEqual(mounted);
+  expect((await held(page)).cursors).toBe(0); // → the stills carry no cursor
+});
