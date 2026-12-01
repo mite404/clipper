@@ -324,3 +324,140 @@ test('untouched Place and Insert both pick the first registry lane of the kind',
   await expectChoice(page.getByLabel('Insert onto track'), 'plate');
   await expectChoice(page.getByLabel('Place onto'), 'plate');
 });
+
+// UI-9b: a picture probe as fractions of the stage, read from a PNG in the page or a video's first
+// frame here, so the preview, Copy frame and export are checked at the same spot.
+type Spot = [number, number];
+// The clipboard's PNG, or `png` when given, such as a screenshot of the preview canvas.
+const pngPixels = (page: Page, spots: Spot[], png?: Buffer) =>
+  page.evaluate(
+    async ({ spots, png }) => {
+      const blob = png
+        ? await (await fetch(`data:image/png;base64,${png}`)).blob()
+        : await (await navigator.clipboard.read())[0].getType('image/png');
+      const image = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const g = canvas.getContext('2d')!;
+      g.drawImage(image, 0, 0);
+      return spots.map(([x, y]) =>
+        Array.from(g.getImageData(x * image.width, y * image.height, 1, 1).data.slice(0, 3)),
+      );
+    },
+    { spots, png: png?.toString('base64') },
+  );
+function videoPixels(file: string, spots: Spot[]) {
+  const [w, h] = execFileSync('ffprobe', [
+    '-v',
+    'error',
+    '-select_streams',
+    'v:0',
+    '-show_entries',
+    'stream=width,height',
+    '-of',
+    'csv=p=0',
+    file,
+  ])
+    .toString()
+    .trim()
+    .split(',')
+    .map(Number);
+  const rgb = execFileSync(
+    'ffmpeg',
+    ['-v', 'error', '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    { maxBuffer: 64 << 20 },
+  ); // → one RGB frame, 6 MB at 1080p
+  return spots.map(([x, y]) => {
+    const i = (Math.floor(y * h) * w + Math.floor(x * w)) * 3;
+    return [...rgb.subarray(i, i + 3)];
+  });
+}
+const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 12);
+// Whether the preview paints the backdrop at the first spot, as it does at the second.
+const previewShowsBackdrop = async (page: Page, spots: Spot[]) => {
+  const [at, backdrop] = await pngPixels(
+    page,
+    spots,
+    // The stage's box on screen, whichever element paints it.
+    await page.getByTestId('screen-mask').locator('..').screenshot(),
+  );
+  return near(at, backdrop);
+};
+const eye = (page: Page, verb: 'Hide' | 'Show', label: string) =>
+  page.getByRole('button', { name: `${verb} ${label}`, exact: true });
+
+test.describe('the layer eye', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('hides a layer in the preview, Copy frame and export; Undo, save and reopen', async ({
+    page,
+  }, info) => {
+    test.setTimeout(240000);
+    await open(page);
+    const legacy = await savedProject(page);
+    const mask = page.getByTestId('camera-mask');
+    // The camera inset's centre, and a stage corner that only the backdrop covers.
+    const centre = await mask.evaluate((el) => {
+      const stage = el.parentElement!.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return [
+        (box.x + box.width / 2 - stage.x) / stage.width,
+        (box.y + box.height / 2 - stage.y) / stage.height,
+      ] as Spot;
+    });
+    const spots: Spot[] = [centre, [0.005, 0.01]];
+    await eye(page, 'Hide', 'Talking head').click();
+    await expect(eye(page, 'Show', 'Talking head')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(true);
+
+    await page.getByRole('button', { name: 'Copy frame', exact: true }).click();
+    await expect(status(page)).toContainText('copied');
+    const [copied, backdrop] = await pngPixels(page, spots);
+    expect(near(copied, backdrop), `copied ${copied.join()} backdrop ${backdrop.join()}`).toBe(
+      true,
+    );
+
+    await page.getByRole('button', { name: 'Export video', exact: true }).click();
+    await page.getByRole('button', { name: 'Render video', exact: true }).click();
+    await expect(status(page)).toContainText('Video exported', { timeout: 180000 });
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Save video', exact: true }).click();
+    const download = await downloaded;
+    const file = info.outputPath(download.suggestedFilename());
+    await download.saveAs(file);
+    const [exported, ground] = videoPixels(file, spots);
+    expect(near(exported, ground), `exported ${exported.join()} backdrop ${ground.join()}`).toBe(
+      true,
+    );
+    await page.keyboard.press('Escape');
+
+    // One Undo shows it again.
+    await undo(page).click();
+    await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(false);
+    await expect(eye(page, 'Hide', 'Talking head')).toHaveAttribute('aria-pressed', 'false');
+
+    // Save and reopen keep it hidden, in a version 4 registry.
+    await eye(page, 'Hide', 'Talking head').click();
+    const saved = await savedProject(page);
+    expect(saved.version).toBe(4);
+    expect(saved.tracks.find((t: { id: string }) => t.id === 'camera')).toMatchObject({
+      hidden: true,
+    });
+    const reopen = async (file: object) => {
+      await page.getByLabel('Open local project').setInputFiles({
+        name: 'eye.clipper.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(file)),
+      });
+      await expect(status(page)).toContainText('Project reopened');
+    };
+    await reopen(saved);
+    await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(true);
+    await expect(eye(page, 'Show', 'Talking head')).toBeVisible();
+    // A legacy file, with no registry, opens every layer visible.
+    expect(legacy.version).toBeLessThan(4);
+    page.once('dialog', (dialog) => dialog.accept());
+    await reopen(legacy);
+    await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(false);
+    await expect(eye(page, 'Hide', 'Talking head')).toBeVisible();
+  });
+});

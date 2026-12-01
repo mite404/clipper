@@ -1728,6 +1728,10 @@ p {
   outline: 1px dashed var(--foreground);
   outline-offset: -1px;
 }
+/* UI-9b: a hidden layer's clips read like hidden clips; the lane still takes edits. */
+.track-row:has([data-eye][aria-pressed='true']) .timeline-clip {
+  opacity: 0.45;
+}
 .clip-menu [data-slot='menu-item'] {
   padding: 6px 8px;
   border-radius: 4px;

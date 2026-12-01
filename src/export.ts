@@ -40,6 +40,7 @@ import {
   outputRate,
   outputTick,
   paintOrder,
+  shownTracks,
   sourceFrame,
   timecode,
   type Clip,
@@ -249,7 +250,7 @@ function drawFrame(
   cursor: ReturnType<typeof cursorDrawing>,
 ): void {
   paintBackdrop(context, layout);
-  for (const { id, role, placeholder } of paintOrder(tracks, layout.mode === 'pip')) {
+  for (const { id, role, placeholder } of paintOrder(shownTracks(tracks), layout.mode === 'pip')) {
     const mask = maskRect(role, layout); // → stage rect
     paintShadow(context, role, mask, layout);
     context.save();

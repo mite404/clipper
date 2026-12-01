@@ -1,5 +1,13 @@
 import type { Asset } from './media';
-import { covers, paintOrder, sourceFrame, FPS, type Clip, type TrackDef } from './timeline-model';
+import {
+  covers,
+  paintOrder,
+  shownTracks,
+  sourceFrame,
+  FPS,
+  type Clip,
+  type TrackDef,
+} from './timeline-model';
 import { clipRect, cropPosition, maskRect, stageSize, type Layout, type Rect } from './stage';
 import { cursorAt, TOUCH_CURSOR_ASSET } from './cursor-motion';
 
@@ -18,9 +26,10 @@ export function screenTracks(tracks: TrackDef[]): string[] {
   return paintOrder(tracks).flatMap((t) => (t.role === 'screen' ? [t.id] : []));
 }
 
-// Screen-role clips the renderer paints: the paint path draws nothing for a source not loaded.
+// Screen-role clips the renderer paints: the paint path draws nothing for a source not loaded or
+// on a hidden layer.
 function paintedScreens(clips: Clip[], assets: Asset[], tracks: TrackDef[]) {
-  const screens = screenTracks(tracks);
+  const screens = screenTracks(shownTracks(tracks));
   const painted = clips.filter(
     (clip) => screens.includes(clip.track) && assets.some((asset) => asset.id === clip.assetId),
   );

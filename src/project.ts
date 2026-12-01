@@ -79,8 +79,8 @@ function frame(value: unknown, field: string, min = 0): number {
   return result;
 }
 
-// The voice flag is written only when set, so false is not a value a file may hold.
-function voiceFlag(value: unknown, field: string): true {
+// A flag (voice, hidden) is written only when set, so false is not a value a file may hold.
+function flag(value: unknown, field: string): true {
   if (value !== true) throw new Error(`${field} must be true when present.`);
   return true;
 }
@@ -92,7 +92,7 @@ function audioTrack(item: Record<string, unknown>, id: Track, label: string, i: 
     label,
     kind: 'audio',
     gain: number(item.gain, `tracks[${i}].gain`, 0, 16),
-    ...(item.voice !== undefined && { voice: voiceFlag(item.voice, `tracks[${i}].voice`) }),
+    ...(item.voice !== undefined && { voice: flag(item.voice, `tracks[${i}].voice`) }),
     // Pan is optional; 0 is centre and drops out, so centred tracks save without it.
     ...(item.pan === undefined || item.pan === 0
       ? {}
@@ -100,16 +100,23 @@ function audioTrack(item: Record<string, unknown>, id: Track, label: string, i: 
   };
 }
 
-function trackDef(value: unknown, i: number): TrackDef {
-  const item = object(value, `tracks[${i}]`);
-  const id = string(item.id, `tracks[${i}].id`);
-  const label = string(item.label, `tracks[${i}].label`);
-  if (item.kind === 'audio') return audioTrack(item, id, label, i);
+// A visual track's fields; hidden, like voice, is written only when set.
+function visualTrack(item: Record<string, unknown>, id: Track, label: string, i: number): TrackDef {
   if (item.voice !== undefined) throw new Error(`tracks[${i}].voice applies to audio tracks.`);
   if (item.kind !== 'visual') throw new Error(`tracks[${i}].kind must be visual or audio.`);
   if (item.role !== 'background' && item.role !== 'screen' && item.role !== 'camera')
     throw new Error(`tracks[${i}].role must be background, screen or camera.`);
-  return { id, label, kind: 'visual', role: item.role };
+  const hidden = item.hidden !== undefined && { hidden: flag(item.hidden, `tracks[${i}].hidden`) };
+  return { id, label, kind: 'visual', role: item.role, ...hidden };
+}
+
+function trackDef(value: unknown, i: number): TrackDef {
+  const item = object(value, `tracks[${i}]`);
+  const id = string(item.id, `tracks[${i}].id`);
+  const label = string(item.label, `tracks[${i}].label`);
+  if (item.kind !== 'audio') return visualTrack(item, id, label, i);
+  if (item.hidden !== undefined) throw new Error(`tracks[${i}].hidden applies to visual tracks.`);
+  return audioTrack(item, id, label, i);
 }
 
 // Version 4 and later carry the registry; older files imply the four default tracks.

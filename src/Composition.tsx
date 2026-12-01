@@ -33,6 +33,7 @@ import {
   audible,
   gainFactor,
   paintOrder,
+  shownTracks,
   type Clip,
   type Track,
   type TrackDef,
@@ -279,7 +280,7 @@ export function Composition({
       }}
     >
       <MeterTap onMeter={onMeter} />
-      {paintOrder(tracks, layout.mode === 'pip').map(({ id, role, placeholder }) => {
+      {paintOrder(shownTracks(tracks), layout.mode === 'pip').map(({ id, role, placeholder }) => {
         const mask = maskRect(role, layout, size); // → actual render-pixel rect
         const view = cameraTransform(mask, role === 'screen' ? camera : undefined); // → affine
         const crop = cropPosition(role, layout); // → percent

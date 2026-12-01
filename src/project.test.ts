@@ -1172,7 +1172,14 @@ describe('portable project serialization', () => {
 
 describe('the version 4 track registry', () => {
   const registry: TrackDef[] = [
-    { id: 'bg-1', label: 'Background · Full frame', kind: 'visual', role: 'background' },
+    // A hidden layer (UI-9b) round-trips with the registry.
+    {
+      id: 'bg-1',
+      label: 'Background · Full frame',
+      kind: 'visual',
+      role: 'background',
+      hidden: true,
+    },
     DEFAULT_TRACKS[1],
     DEFAULT_TRACKS[0],
     DEFAULT_TRACKS[2],
@@ -1269,6 +1276,16 @@ describe('the version 4 track registry', () => {
       'an unknown kind',
       { tracks: [...registry.slice(0, 5), { ...registry[5], kind: 'midi' }] },
       /kind/i,
+    ],
+    [
+      'a hidden flag other than true',
+      { tracks: [{ ...registry[0], hidden: false }, ...registry.slice(1)] },
+      /hidden/i,
+    ],
+    [
+      'a hidden audio track',
+      { tracks: [...registry.slice(0, 5), { ...registry[5], hidden: true }] },
+      /hidden applies to visual/i,
     ],
     ['a clip on a missing track', { tracks: registry.slice(0, 5) }, /track/i],
     ['a mute of a missing track', { muted: ['nope'] }, /track/i],

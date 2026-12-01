@@ -13,7 +13,14 @@ export type Track = string;
 export type VisualRole = 'background' | 'screen' | 'camera';
 /** One registry entry. Visual tracks are listed back to front, audio tracks in A order. */
 export type TrackDef =
-  | { id: Track; label: string; kind: 'visual'; role: VisualRole }
+  | {
+      id: Track;
+      label: string;
+      kind: 'visual';
+      role: VisualRole;
+      /** The header's eye: the layer paints nothing. Written only when set. */
+      hidden?: true;
+    }
   | {
       id: Track;
       label: string;
@@ -1040,6 +1047,19 @@ export function moveTrack(tracks: TrackDef[], id: Track, step: 1 | -1): TrackDef
   const next = [...tracks];
   [next[from], next[to]] = [next[to], next[from]];
   return next;
+}
+
+/** The registry without hidden layers: what preview, Copy frame, export and the cursor paint. */
+export const shownTracks = (tracks: TrackDef[]) =>
+  tracks.filter((t) => t.kind !== 'visual' || !t.hidden);
+
+/** The registry with a visual track's eye flipped; the flag drops out when shown. */
+export function toggleTrackHidden(tracks: TrackDef[], id: Track): TrackDef[] {
+  return tracks.map((t) => {
+    if (t.id !== id || t.kind !== 'visual') return t;
+    const { hidden, ...shown } = t;
+    return hidden ? shown : { ...shown, hidden: true };
+  });
 }
 
 /**

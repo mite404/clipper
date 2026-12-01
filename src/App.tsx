@@ -88,6 +88,7 @@ import {
   type Targets,
   lockedChange,
   moveTrack,
+  toggleTrackHidden,
   clipPiece,
   overwrite,
   placeMedia,
@@ -2981,6 +2982,11 @@ export function App() {
     (id: Track, step: 1 | -1) => change({ ...edit, tracks: moveTrack(edit.tracks, id, step) }),
     [change, edit],
   );
+  // The eye: a registry edit, so Undo restores it and Save keeps it; painting skips the layer.
+  const hideTrack = useCallback(
+    (id: Track) => change({ ...edit, tracks: toggleTrackHidden(edit.tracks, id) }, true),
+    [change, edit],
+  );
   const libraryView = useMemo(
     () => (
       <MediaLibrary
@@ -3649,6 +3655,7 @@ export function App() {
                     link: { on: linking, toggle: toggleLinking },
                     targets,
                     onTarget: toggleTarget,
+                    onHideTrack: hideTrack,
                   }}
                   drop={
                     dragging && {

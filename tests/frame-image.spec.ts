@@ -681,3 +681,42 @@ test('copies the frame and edit held at activation, not what changed while it re
   // Output frame 11 is source frame 8 of clip b; clip b was deleted and the playhead moved to 13 during the render.
   expect(near(pixel, hue(8))).toBe(true);
 });
+
+test('a hidden layer paints no clip, mask, shadow or cursor, and the others still paint', async ({
+  page,
+}) => {
+  await buildFixture(page);
+  const result = await page.evaluate(async () => {
+    const w = window as unknown as FrameWindow;
+    const stageModule = '/src/stage.ts',
+      modelModule = '/src/timeline-model.ts';
+    const { maskRect } = await import(stageModule);
+    const { DEFAULT_TRACKS } = await import(modelModule);
+    const layout = { ...(w.__fx.layout as object), shadow: 100 };
+    const mask = maskRect('screen', layout); // → 1280×720 stage rect
+    // Inside the mask clear of the cursor, just below it in the shadow, the cursor, the empty
+    // camera mask.
+    const probes: [number, number][] = [
+      [mask.x + mask.width * 0.1, mask.y + mask.height * 0.9],
+      [mask.x + mask.width / 2, Math.min(719, mask.y + mask.height + 6)],
+      [1056, 260],
+      [200, 400],
+    ];
+    const read = (tracks: unknown[]) =>
+      w.__render({ frame: 2, layout, tracks }).then((blob) => w.__read(blob, probes));
+    const hidden = DEFAULT_TRACKS.map((t: { id: string }) =>
+      t.id === 'screen' ? { ...t, hidden: true } : t,
+    );
+    return { shown: (await read(DEFAULT_TRACKS)).px, hidden: (await read(hidden)).px };
+  });
+  const backdrop = [23, 35, 36];
+  // Control: shown, the clip, its shadow and the cursor all paint over the backdrop.
+  expect(near(result.shown[0], backdrop, 6)).toBe(false);
+  expect(near(result.shown[1], backdrop, 2)).toBe(false);
+  expect(near(result.shown[2], [255, 0, 255], 40)).toBe(true);
+  // Hidden: backdrop at each, with no placeholder, shadow or cursor, and the camera mask stays.
+  expect(near(result.hidden[0], backdrop, 6)).toBe(true);
+  expect(near(result.hidden[1], backdrop, 2)).toBe(true);
+  expect(near(result.hidden[2], backdrop, 6)).toBe(true);
+  expect(near(result.hidden[3], [16, 24, 27], 6)).toBe(true);
+});

@@ -2,6 +2,8 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   Film,
   HeadphoneOff,
   Headphones,
@@ -85,6 +87,8 @@ export type TrackHeaders = {
   /** Where source insertion goes: one video and one audio track, each chip toggling its own. */
   targets?: Targets;
   onTarget?: (kind: keyof Targets, track: Track) => void;
+  /** A visual track's eye: hides or shows the layer as one undo step. */
+  onHideTrack?: (track: Track) => void;
 };
 
 // Header icons by role; audio keeps the voiceover microphone and the music note it always had.
@@ -112,6 +116,30 @@ export type PoolDrag = {
   onDrop: (assetId: string, target: DropTarget, frame: number) => void;
 };
 
+// A visual track's eye: hides or shows the layer as one undo step. Its row's clips dim through
+// CSS on its pressed state.
+function LayerEye({
+  track,
+  onHideTrack,
+}: {
+  track: TrackDef;
+  onHideTrack?: (track: Track) => void;
+}) {
+  if (track.kind !== 'visual' || !onHideTrack) return null;
+  const { hidden, label, id } = track;
+  const [verb, Icon] = hidden ? (['Show', EyeOff] as const) : (['Hide', Eye] as const);
+  return (
+    <IconButton
+      data-eye
+      label={`${verb} ${label}`}
+      aria-pressed={Boolean(hidden)}
+      onClick={() => onHideTrack(id)}
+    >
+      <Icon size={13} />
+    </IconButton>
+  );
+}
+
 // Name, number, toggles and order controls of one track. Up means toward the top of the list,
 // which is toward the front for visual tracks. Memoized: playback re-renders the timeline every
 // few frames, and each header's tooltipped buttons cost more script than the rest of a row.
@@ -123,6 +151,7 @@ const TrackHeader = memo(function TrackHeader({
   onMoveTrack,
   targeted,
   onTarget,
+  onHideTrack,
 }: {
   track: TrackDef;
   registry: TrackDef[];
@@ -131,6 +160,7 @@ const TrackHeader = memo(function TrackHeader({
   onMoveTrack: (id: Track, step: 1 | -1) => void;
   targeted: boolean;
   onTarget?: (kind: keyof Targets, track: Track) => void;
+  onHideTrack?: (track: Track) => void;
 }) {
   const { id, label } = track;
   // A move that reaches the end disables its own button, so focus goes to the other one.
@@ -173,6 +203,7 @@ const TrackHeader = memo(function TrackHeader({
             </IconButton>
           );
         })}
+        <LayerEye track={track} onHideTrack={onHideTrack} />
         {track.kind === 'audio' && (
           <AudioToggles track={track} tracks={tracks} onToggleTrack={onToggleTrack} />
         )}
@@ -1249,7 +1280,8 @@ export function Timeline({
   ruler?: { chapters?: Chapter[]; points?: { in: number | null; out: number | null } };
 }) {
   const { chapters, points } = ruler;
-  const { registry, tracks, onToggleTrack, onMoveTrack, link, targets, onTarget } = headers;
+  const { registry, tracks, onToggleTrack, onMoveTrack, link, targets, onTarget, onHideTrack } =
+    headers;
   const { cut: onRazor, hover: onRazorHover } = razor;
   const seconds = duration / FPS;
   const { viewport, label, minScale, maxScale, scale, setScale, zoom, visible, width } =
@@ -1293,6 +1325,7 @@ export function Timeline({
           onMoveTrack={onMoveTrack}
           targeted={targets?.[track.kind === 'audio' ? 'audio' : 'video'] === id}
           onTarget={onTarget}
+          onHideTrack={onHideTrack}
         />
         <DropZone
           {...zone}
