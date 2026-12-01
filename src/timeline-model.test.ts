@@ -6,6 +6,9 @@ import {
   moveLinked,
   lockedMember,
   memberClash,
+  targetClips,
+  liveTargets,
+  sourceLanes,
   placeClip,
   splitLinked,
   backgroundImage,
@@ -60,6 +63,8 @@ import {
   zoomsOverlap,
   type Clip,
   type TrackDef,
+  type PlaceMedia,
+  type Targets,
 } from './timeline-model';
 
 const clip: Clip = {
@@ -692,16 +697,17 @@ describe('the track registry', () => {
   });
 
   it('places whole sources by kind, creating compatible tracks and refusing without moving', () => {
-    const video = { assetId: 'v', audio: false, duration: 60 };
-    const audio = { assetId: 'a', audio: true, duration: 30 };
+    const video = { assetId: 'v', kind: 'video' as const, hasAudio: false, duration: 60 };
+    const audio = { assetId: 'a', kind: 'audio' as const, hasAudio: true, duration: 30 };
     const lane = [{ ...clip, track: 'camera', start: 0, duration: 90 }];
-    const place = (media: typeof video, target: Parameters<typeof placeMedia>[3], frame: number) =>
-      placeMedia(DEFAULT_TRACKS, lane, media, target, frame);
+    const rule = { targets: { video: null, audio: null }, linking: true };
+    const place = (media: PlaceMedia, target: Parameters<typeof placeMedia>[3], frame: number) =>
+      placeMedia(DEFAULT_TRACKS, lane, media, target, frame, rule);
     expect(place(video, { track: 'camera' }, 90)).toMatchObject({
-      clip: { track: 'camera', start: 90, duration: 60, offset: 0 },
+      placed: [{ track: 'camera', start: 90, duration: 60, offset: 0 }],
       tracks: DEFAULT_TRACKS,
     });
-    expect(place(video, { track: 'camera' }, 89.6)).toMatchObject({ clip: { start: 90 } });
+    expect(place(video, { track: 'camera' }, 89.6)).toMatchObject({ placed: [{ start: 90 }] });
     // A source dropped over a clip overwrites the part it covers.
     expect(place(video, { track: 'camera' }, 89)).toMatchObject({
       clips: [
@@ -709,17 +715,17 @@ describe('the track registry', () => {
         { track: 'camera', start: 89, duration: 60 },
       ],
     });
-    expect(place(video, { track: 'voice' }, 0)).toEqual({
-      refused: 'Voiceover takes audio media.',
-      reason: 'kind',
-    });
-    expect(place(audio, { track: 'screen' }, 0)).toEqual({
-      refused: 'Screen recording takes video or still media.',
-      reason: 'kind',
-    });
+    // Over a lane of the other kind, a part takes the first lane of its own kind (V1, A1).
+    expect(place(video, { track: 'voice' }, 0)).toMatchObject({ placed: [{ track: 'screen' }] });
+    expect(place(audio, { track: 'screen' }, 0)).toMatchObject({ placed: [{ track: 'voice' }] });
     expect(place(video, { track: 'gone' }, 0)).toEqual({
       refused: 'That track no longer exists.',
       reason: 'missing',
+    });
+    const silentOnly = DEFAULT_TRACKS.filter((t) => t.kind === 'audio');
+    expect(placeMedia(silentOnly, [], video, { track: 'voice' }, 0, rule)).toEqual({
+      refused: 'No video track takes it.',
+      reason: 'kind',
     });
     // Before frame 0 it lands at 0, and the clip it overwrites keeps its later source frames.
     expect(place(video, { track: 'camera' }, -40)).toMatchObject({
@@ -728,27 +734,69 @@ describe('the track registry', () => {
     // Ending exactly at 24 hours fits; one frame later is refused, even on a new track.
     const day = 24 * 3600 * 30;
     expect(place(video, { track: 'camera' }, day - 60)).toMatchObject({
-      clip: { start: day - 60 },
+      placed: [{ start: day - 60 }],
     });
     for (const target of [{ track: 'camera' }, { create: 'screen' as const }])
       expect(place(video, target, day - 59)).toEqual({
         refused: 'That would pass the 24-hour timeline.',
         reason: 'occupied',
       });
-    const made = (media: typeof video, create: 'background' | 'screen' | 'audio') => {
+    const made = (media: PlaceMedia, create: 'background' | 'screen' | 'audio') => {
       const result = place(media, { create }, -5);
       if ('refused' in result) throw new Error(result.refused);
-      return result.tracks.find((t) => t.id === result.clip.track)!;
+      return result.tracks.find((t) => t.id === result.track)!;
     };
     expect(made(video, 'background')).toMatchObject({ kind: 'visual', role: 'background' });
     expect(made(video, 'audio')).toMatchObject({ kind: 'visual', role: 'screen' });
     expect(made(audio, 'background')).toMatchObject({ kind: 'audio', gain: 1 });
-    expect(place(video, { create: 'background' }, -5)).toMatchObject({ clip: { start: 0 } });
+    expect(place(video, { create: 'background' }, -5)).toMatchObject({ placed: [{ start: 0 }] });
     // A new masked clip fits its mask; a new Background fills the frame; audio has no sizing.
-    expect(place(video, { track: 'camera' }, 90)).toMatchObject({ clip: { fit: 'contain' } });
-    expect(place(video, { create: 'background' }, 0)).toMatchObject({ clip: { fit: 'cover' } });
+    expect(place(video, { track: 'camera' }, 90)).toMatchObject({ placed: [{ fit: 'contain' }] });
+    expect(place(video, { create: 'background' }, 0)).toMatchObject({ placed: [{ fit: 'cover' }] });
     const voice = place(audio, { track: 'voice' }, 0);
-    expect('clip' in voice && 'fit' in voice.clip).toBe(false);
+    expect('placed' in voice && 'fit' in voice.placed[0]).toBe(false);
+  });
+
+  it('drops a video with sound as a linked pair, the hovered lane taking its kind', () => {
+    const talk = { assetId: 't', kind: 'video' as const, hasAudio: true, duration: 60 };
+    const none = { video: null, audio: null };
+    const lanes = (
+      target: Parameters<typeof placeMedia>[3],
+      targets: Targets = none,
+      linking = true,
+    ) => {
+      const result = placeMedia(DEFAULT_TRACKS, [], talk, target, 0, { targets, linking });
+      if ('refused' in result) throw new Error(result.refused);
+      // → [lane, shares the first clip's link]
+      return result.placed.map((c) => [
+        c.track,
+        !!c.linkId && c.linkId === result.placed[0].linkId,
+      ]);
+    };
+    expect(lanes({ track: 'camera' })).toEqual([
+      ['camera', true],
+      ['voice', true],
+    ]);
+    expect(lanes({ track: 'music' })).toEqual([
+      ['screen', true],
+      ['music', true],
+    ]);
+    // A picked target wins over the hovered lane.
+    expect(lanes({ track: 'camera' }, { video: 'screen', audio: 'music' })).toEqual([
+      ['screen', true],
+      ['music', true],
+    ]);
+    // Link off: only the hovered kind's part, alone.
+    expect(lanes({ track: 'camera' }, none, false)).toEqual([['camera', false]]);
+    expect(lanes({ track: 'music' }, none, false)).toEqual([['music', false]]);
+    // The audio creation row makes an audio track for the sound.
+    const made = placeMedia(DEFAULT_TRACKS, [], talk, { create: 'audio' }, 0, {
+      targets: { video: 'camera', audio: 'voice' },
+      linking: true,
+    });
+    if ('refused' in made) throw new Error(made.refused);
+    expect(made.placed.map((c) => c.track)).toEqual(['camera', made.track]);
+    expect(made.tracks.find((t) => t.id === made.track)?.kind).toBe('audio');
   });
 
   it('sizes clips per instance: snapped to 1% within 10% to 400%, 100% stored as no scale', () => {
@@ -1293,5 +1341,68 @@ describe('clip links', () => {
       '-1s 7f',
       `+${FPS - 1}f`,
     ]);
+  });
+});
+
+describe('source insertion targets', () => {
+  it('keeps a live pick and drops one the registry lost', () => {
+    expect(liveTargets(DEFAULT_TRACKS, { video: 'camera', audio: null })).toEqual({
+      video: 'camera',
+      audio: null,
+    });
+    expect(liveTargets(DEFAULT_TRACKS, { video: 'gone', audio: 'music' })).toEqual({
+      video: null,
+      audio: 'music',
+    });
+  });
+
+  const none = { video: null, audio: null };
+  const talk = { kind: 'video' as const, hasAudio: true };
+  const ids = (lanes: { id: string }[]) => lanes.map((t) => t.id);
+
+  it('lands each part on its target, else the hovered lane of its kind, else V1 or A1', () => {
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, none, true))).toEqual(['screen', 'voice']);
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, none, true, 'camera'))).toEqual([
+      'camera',
+      'voice',
+    ]);
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, none, true, 'music'))).toEqual([
+      'screen',
+      'music',
+    ]);
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, { video: null, audio: 'music' }, true))).toEqual([
+      'screen',
+      'music',
+    ]);
+    // Link off: the hovered kind's part, the picture without a pointer.
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, none, false))).toEqual(['screen']);
+    expect(ids(sourceLanes(DEFAULT_TRACKS, talk, none, false, 'music'))).toEqual(['music']);
+    // A silent video, a still or audio is one part, by the same rule.
+    const silent = { kind: 'video' as const, hasAudio: false };
+    expect(ids(sourceLanes(DEFAULT_TRACKS, silent, none, true, 'music'))).toEqual(['screen']);
+    const still = { kind: 'image' as const, hasAudio: false };
+    expect(ids(sourceLanes(DEFAULT_TRACKS, still, { video: 'camera', audio: null }, true))).toEqual(
+      ['camera'],
+    );
+    const voice = { kind: 'audio' as const, hasAudio: true };
+    expect(ids(sourceLanes(DEFAULT_TRACKS, voice, none, true, 'camera'))).toEqual(['voice']);
+    // No lane of a kind gives no part.
+    const visual = DEFAULT_TRACKS.filter((t) => t.kind === 'visual');
+    expect(ids(sourceLanes(visual, voice, none, true))).toEqual([]);
+  });
+
+  it('links picture and sound with the same range, a single clip alone', () => {
+    const range = { offset: 15, duration: 45 };
+    const lanes = sourceLanes(DEFAULT_TRACKS, talk, { video: 'camera', audio: null }, true);
+    const [video, audio] = targetClips('talk', lanes, range);
+    expect([video.track, audio.track]).toEqual(['camera', 'voice']);
+    expect(video.linkId).toBeDefined();
+    expect(audio.linkId).toBe(video.linkId);
+    expect(audio).toMatchObject({ assetId: 'talk', start: 0, offset: 15, duration: 45 });
+    expect(video.fit).toBe('contain');
+    expect(audio.fit).toBeUndefined();
+    // Every insertion makes a link of its own.
+    expect(targetClips('talk', lanes, range)[0].linkId).not.toBe(video.linkId);
+    expect(targetClips('talk', lanes.slice(0, 1), range)[0].linkId).toBeUndefined();
   });
 });

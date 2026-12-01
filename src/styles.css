@@ -4237,3 +4237,19 @@ body:has(dialog:modal, [data-slot$='dialog-content']:popover-open) [data-slot='t
   font-size: 8px;
   font-weight: 600;
 }
+
+/* UI-9: a source-insertion target chip leads each track's toggles, filled while targeted. Its
+   border would sit under the header's gutter at the row's -3px pull, so that row starts flush. */
+.track-toggles:has(> .track-target) {
+  margin-left: 0;
+}
+.track-toggles > .track-target {
+  border: 1px solid #ffffff1f;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 8px;
+}
+.track-toggles > .track-target[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}

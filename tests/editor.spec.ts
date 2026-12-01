@@ -269,6 +269,9 @@ test('imports qualified H264 and AAC MP4/MOV, rejects ProRes and reopens exporte
   await expect(page.locator('.app-footer [role="status"]')).toContainText(
     'video codec is not supported',
   );
+  // Link off: Insert gives each import's picture alone, and a placement onto an audio lane the
+  // last one's sound alone.
+  await page.getByRole('button', { name: 'Link clips', exact: true }).click();
   for (const file of files) {
     await page.getByRole('button', { name: `Select ${path.basename(file)}`, exact: true }).click();
     const video = page.locator('.source-preview video');
@@ -279,8 +282,9 @@ test('imports qualified H264 and AAC MP4/MOV, rejects ProRes and reopens exporte
     await page.getByRole('button', { name: 'Pause source', exact: true }).click();
     await page.getByRole('button', { name: 'Insert source at playhead', exact: true }).click();
   }
-  await choose(page.getByLabel('Insert onto track'), 'voice');
-  await page.getByRole('button', { name: 'Insert source at playhead', exact: true }).click();
+  await choose(page.getByLabel('Place onto'), 'voice');
+  await page.getByLabel('Place at seconds').fill('0');
+  await page.getByRole('button', { name: 'Place on timeline', exact: true }).click();
   const saving = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save project', exact: true }).click();
   const saved = readFileSync((await (await saving).path())!, 'utf8');

@@ -61,9 +61,11 @@ import {
   type Clip,
   type TrimBounds,
   type DropTarget,
+  type PlaceMedia,
   type NewTrack,
   type Track,
   type TrackDef,
+  type Targets,
   type Zoom,
 } from './timeline-model';
 import { ASSET_DRAG, IconButton, Waveform } from './components';
@@ -80,6 +82,9 @@ export type TrackHeaders = {
   onMoveTrack: (id: Track, step: 1 | -1) => void;
   /** The link toggle above the column: whether a linked clip moves and cuts its members. */
   link?: Link;
+  /** Where source insertion goes: one video and one audio track, each chip toggling its own. */
+  targets?: Targets;
+  onTarget?: (kind: keyof Targets, track: Track) => void;
 };
 
 // Header icons by role; audio keeps the voiceover microphone and the music note it always had.
@@ -100,7 +105,9 @@ export const CREATE: Record<NewTrack, string> = {
 
 /** A pool drag in progress: the source as placement needs it, and where a release goes. */
 export type PoolDrag = {
-  media: { assetId: string; audio: boolean; duration: number };
+  media: PlaceMedia;
+  /** The header targets and the link switch, which pick each part's lane with the drop lane. */
+  rule: { targets: Targets; linking: boolean };
   /** A pool item released on a lane or creation row, at the frame under the pointer. */
   onDrop: (assetId: string, target: DropTarget, frame: number) => void;
 };
@@ -114,12 +121,16 @@ const TrackHeader = memo(function TrackHeader({
   tracks,
   onToggleTrack,
   onMoveTrack,
+  targeted,
+  onTarget,
 }: {
   track: TrackDef;
   registry: TrackDef[];
   tracks: TrackToggles;
   onToggleTrack: (list: keyof TrackToggles, track: Track) => void;
   onMoveTrack: (id: Track, step: 1 | -1) => void;
+  targeted: boolean;
+  onTarget?: (kind: keyof Targets, track: Track) => void;
 }) {
   const { id, label } = track;
   // A move that reaches the end disables its own button, so focus goes to the other one.
@@ -147,6 +158,7 @@ const TrackHeader = memo(function TrackHeader({
         <span>{label}</span>
       </button>
       <span className="track-toggles" ref={toggles}>
+        <TargetChip track={track} targeted={targeted} onTarget={onTarget} />
         {TOGGLES.map(({ list, name, icons }) => {
           const pressed = tracks[list].includes(id);
           const Shown = icons[Number(pressed)];
@@ -169,6 +181,30 @@ const TrackHeader = memo(function TrackHeader({
     </div>
   );
 });
+
+// A track's source-insertion target chip, V or A, filled while it is its kind's target.
+function TargetChip({
+  track,
+  targeted,
+  onTarget,
+}: {
+  track: TrackDef;
+  targeted: boolean;
+  onTarget?: (kind: keyof Targets, track: Track) => void;
+}) {
+  if (!onTarget) return null;
+  const kind = track.kind === 'audio' ? 'audio' : 'video';
+  return (
+    <IconButton
+      label={`Target ${track.label}`}
+      className="icon-button track-target"
+      aria-pressed={targeted}
+      onClick={() => onTarget(kind, track.id)}
+    >
+      {kind === 'audio' ? 'A' : 'V'}
+    </IconButton>
+  );
+}
 
 /**
  * An audio track's mix toggles: mute and solo, shared by the lane header and the mixer. Solo
@@ -248,7 +284,7 @@ function dropHint(
   result: ReturnType<typeof placeMedia>,
   clips: Clip[],
   target: DropTarget,
-  locked: boolean,
+  locked: Track[],
   at: number,
 ) {
   if ('refused' in result)
@@ -256,27 +292,39 @@ function dropHint(
       state: result.reason === 'kind' ? 'incompatible' : result.reason,
       text: result.refused,
     };
-  if (locked) return { state: 'locked', text: 'Locked' };
+  if (result.placed.some((c) => locked.includes(c.track)))
+    return { state: 'locked', text: 'Locked' };
   return { state: 'ok', text: placeText(result, clips, target, at) };
 }
 
-// overwrite() keeps every untouched clip as it was and appends the new one, so any other change
+// overwrite() keeps every untouched clip as it was and appends the new ones, so any other change
 // means the placement hit a clip.
-const overwrites = (before: Clip[], after: Clip[]) =>
-  after.length !== before.length + 1 || before.some((c, i) => c !== after[i]);
+const overwrites = (before: Clip[], after: Clip[], added: number) =>
+  after.length !== before.length + added || before.some((c, i) => c !== after[i]);
 
-// A creation row names the track it would make, since a video on the audio row makes a screen.
-function placeText(
-  result: { tracks: TrackDef[]; clips: Clip[]; clip: Clip },
-  clips: Clip[],
-  target: DropTarget,
-  at: number,
-) {
-  const where = `at ${(at / FPS).toFixed(1)} s`;
-  if (!('create' in target))
-    return `${overwrites(clips, result.clips) ? 'Overwrite' : 'Place'} ${where}`;
-  const made = result.tracks.find((t) => t.id === result.clip.track)!;
-  return `New ${made.kind === 'audio' ? 'audio' : made.role} track ${where}`;
+type Placement = { tracks: TrackDef[]; clips: Clip[]; placed: Clip[]; track: Track };
+
+// Parts landing off the drop lane are named by number, so the drop says where all go: after a
+// creation row's new track, or as the lanes a drop on a lane fills.
+function laneText(result: Placement, create: boolean) {
+  const named = (all: Clip[]) => all.map((c) => trackNumber(result.tracks, c.track)).join(' and ');
+  const others = result.placed.filter((c) => c.track !== result.track);
+  if (!others.length) return '';
+  return create ? ` and ${named(others)}` : ` on ${named(result.placed)}`;
+}
+
+// A creation row names the track it would make, since a silent video on the audio row makes a
+// screen.
+function madeText(result: Placement) {
+  const made = result.tracks.find((t) => t.id === result.track)!;
+  return `New ${made.kind === 'audio' ? 'audio' : made.role} track`;
+}
+
+function placeText(result: Placement, clips: Clip[], target: DropTarget, at: number) {
+  const create = 'create' in target;
+  const overwrite = overwrites(clips, result.clips, result.placed.length);
+  const verb = create ? madeText(result) : overwrite ? 'Overwrite' : 'Place';
+  return `${verb}${laneText(result, create)} at ${(at / FPS).toFixed(1)} s`;
 }
 
 // A lane or creation row that takes pool drops. While a pool item is over it, it says why it
@@ -308,9 +356,8 @@ function DropZone({
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
     const at = dropFrame(event, duration);
-    const refuse = 'track' in target && locked.includes(target.track);
-    const placed = placeMedia(registry, clips, drop.media, target, at); // → placement or refusal
-    const next = dropHint(placed, clips, target, refuse, at);
+    const placed = placeMedia(registry, clips, drop.media, target, at, drop.rule); // → placement or refusal
+    const next = dropHint(placed, clips, target, locked, at);
     setHint((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
   };
   return (
@@ -1202,7 +1249,7 @@ export function Timeline({
   ruler?: { chapters?: Chapter[]; points?: { in: number | null; out: number | null } };
 }) {
   const { chapters, points } = ruler;
-  const { registry, tracks, onToggleTrack, onMoveTrack, link } = headers;
+  const { registry, tracks, onToggleTrack, onMoveTrack, link, targets, onTarget } = headers;
   const { cut: onRazor, hover: onRazorHover } = razor;
   const seconds = duration / FPS;
   const { viewport, label, minScale, maxScale, scale, setScale, zoom, visible, width } =
@@ -1244,6 +1291,8 @@ export function Timeline({
           tracks={tracks}
           onToggleTrack={onToggleTrack}
           onMoveTrack={onMoveTrack}
+          targeted={targets?.[track.kind === 'audio' ? 'audio' : 'video'] === id}
+          onTarget={onTarget}
         />
         <DropZone
           {...zone}

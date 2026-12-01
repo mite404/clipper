@@ -113,7 +113,7 @@ test('a pool drop lands at the release frame on a scrolled, rescaled lane, and a
   expect(await starts(screen)).toEqual(['0.0 seconds', '10.0 seconds']);
 });
 
-test('drops overwrite occupied spans and refuse the wrong media kind, Escape, the outside and outside files', async ({
+test('drops overwrite occupied spans, send a part to its own kind and refuse Escape, the outside and outside files', async ({
   page,
 }) => {
   await open(page);
@@ -125,10 +125,19 @@ test('drops overwrite occupied spans and refuse the wrong media kind, Escape, th
   expect(await starts(camera)).toEqual(['0.0 seconds', '3.3 seconds']);
   await undo(page).click();
   expect(await starts(camera)).toEqual(['0.0 seconds']);
-  await drag(page, 'Voiceover', camera, 359);
-  await expect(status(page)).toContainText('Talking head takes video or still media');
-  await drag(page, 'Flower study', voice, 359);
-  await expect(status(page)).toContainText('Voiceover takes audio media');
+  // Over a lane of the other kind, with no target picked, a part takes A1 or V1 at that frame.
+  await drag(page, 'Voiceover', camera, 300);
+  await expect(status(page)).toContainText('Placed Voiceover on Voiceover at 10.0 seconds');
+  expect(await starts(voice)).toEqual(['0.0 seconds', '10.0 seconds']);
+  await undo(page).click();
+  const screen = lane(page, 'Screen recording');
+  const shown = await starts(screen);
+  await drag(page, 'Flower study', voice, 300);
+  await expect(status(page)).toContainText(
+    'Placed Flower study on Screen recording at 10.0 seconds',
+  );
+  await undo(page).click();
+  expect(await starts(screen)).toEqual(shown);
   await expect(undo(page)).toBeDisabled();
 
   // While dragging, the lane says the drop would overwrite.

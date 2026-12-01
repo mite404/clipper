@@ -82,6 +82,10 @@ import {
   type TrackDef,
   type Zoom,
   insertClip,
+  targetClips,
+  liveTargets,
+  sourceLanes,
+  type Targets,
   lockedChange,
   moveTrack,
   clipPiece,
@@ -103,7 +107,6 @@ import {
   setSizing,
   trackGain,
   scaleFromText,
-  initialSizing,
   backgroundImage,
   isReferenced,
   removeBackgroundImage,
@@ -358,15 +361,26 @@ function resizeStill(edit: Edit, clip: Clip, duration: number): Edit {
 // What placement needs of a source: whole video and audio ranges, a still's default duration.
 const placed = (asset: Asset) => ({
   assetId: asset.id,
-  audio: asset.kind === 'audio',
+  kind: asset.kind,
+  hasAudio: asset.hasAudio,
   duration: sourceRangeEnd(asset),
 });
 
-// Where a source can go: its compatible tracks, then the tracks it could create.
-function placeOptions(audio: boolean, tracks: TrackDef[]) {
-  const creates: NewTrack[] = audio ? ['audio'] : ['screen', 'background'];
+const NO_TARGETS: Targets = { video: null, audio: null };
+
+// The targets a pick in the one-track source list sets: a video lane the video target; an audio
+// lane the audio one, and for a picture source the video target off, so the list shows the pick.
+function listPick(tracks: TrackDef[], id: Track, picture: boolean): Partial<Targets> {
+  if (tracks.find((t) => t.id === id)?.kind !== 'audio') return { video: id };
+  return picture ? { audio: id, video: null } : { audio: id };
+}
+
+// Where a source can go: the lanes a drop could hover for one of its parts, then the tracks it
+// could create.
+function placeOptions(asset: Asset, tracks: TrackDef[]) {
+  const creates: NewTrack[] = asset.kind === 'audio' ? ['audio'] : ['screen', 'background'];
   return [
-    ...sourceTracks(tracks, audio ? 'audio' : 'image').map((t) => ({
+    ...sourceTracks(tracks, asset.hasAudio ? asset.kind : 'image').map((t) => ({
       value: t.id,
       label: `${trackNumber(tracks, t.id)} · ${t.label}`,
     })),
@@ -387,7 +401,7 @@ function PlaceOnTimeline({
   const [choice, setChoice] = useState('');
   const [seconds, setSeconds] = useState('');
   if (!asset) return null;
-  const options = placeOptions(asset.kind === 'audio', tracks);
+  const options = placeOptions(asset, tracks);
   // Same default target as Insert onto track, then the first option.
   const value =
     [choice, defaultTrack(tracks, asset.kind)].find((v) => options.some((o) => o.value === v)) ??
@@ -592,6 +606,8 @@ function SourceSidecar({ asset, onPick }: { asset?: Asset; onPick?: (file: File)
 export function SourceMonitor({
   asset,
   tracks,
+  targets = NO_TARGETS,
+  onTarget,
   onInsert,
   time,
   onTime,
@@ -608,7 +624,11 @@ export function SourceMonitor({
   markRef?: { current: ((which: 'in' | 'out') => void) | null };
   /** The edit's registry, so the target list follows created and reordered tracks. */
   tracks: TrackDef[];
-  onInsert: (track: Track, offset: number, duration: number) => void;
+  /** The header targets this list shows and picks, one per kind; none when absent. */
+  targets?: Targets;
+  onTarget?: (choice: Partial<Targets>) => void;
+  /** Inserts the marked range onto the targets. */
+  onInsert: (offset: number, duration: number) => void;
   /** Pause source playback while workspace controls cannot be used. */
   blocked?: boolean;
   /** The source's transcript row; omitted for stills. */
@@ -617,10 +637,17 @@ export function SourceMonitor({
   onSidecar?: (file: File) => void;
 }) {
   const [sourceUrl, setSourceUrl] = useState(() => asset?.url);
-  const [choice, setChoice] = useState<Track>(() => defaultTrack(tracks, asset?.kind));
-  // A choice the registry no longer has, after an undo or a move, falls back to the default.
-  const targets = sourceTracks(tracks, asset?.kind);
-  const track = targets.some((t) => t.id === choice) ? choice : defaultTrack(tracks, asset?.kind);
+  // UI-8's one-track list, kept as a second view of the header targets until UI-9c removes it. It
+  // lists the lanes a part of the source could take and shows the picked target, the video one
+  // first, else the lane Insert's first part takes. Picking an audio lane for a picture source
+  // sets the audio target and clears the video one, so the list shows that pick.
+  const picture = asset?.kind !== 'audio';
+  const choices = sourceTracks(tracks, asset?.kind);
+  const track =
+    [picture ? targets.video : null, targets.audio].find((id) =>
+      choices.some((t) => t.id === id),
+    ) ??
+    ((asset && sourceLanes(tracks, asset, targets, false)[0]?.id) || '');
   const [range, setRange] = useState(() => ({ start: 0, end: sourceRangeEnd(asset) }));
   useEffect(() => {
     if (!markRef) return;
@@ -671,7 +698,6 @@ export function SourceMonitor({
   if (asset?.url !== sourceUrl) {
     setSourceUrl(asset?.url);
     setRange({ start: 0, end: sourceRangeEnd(asset) });
-    setChoice(defaultTrack(tracks, asset?.kind));
     setPreview({ playing: false, error: '' });
   }
   return (
@@ -790,22 +816,27 @@ export function SourceMonitor({
         <Choice
           label="Insert onto track"
           value={track}
-          // No default fits, so name the gap instead of showing a track Insert would not use.
+          // No target, so name the gap instead of showing a track Insert would not use.
           options={[
             ...(track
               ? []
-              : [{ value: '', label: `No ${asset?.kind === 'audio' ? 'audio' : 'video'} track` }]),
-            ...targets.map((t) => ({
+              : [
+                  {
+                    value: '',
+                    label: `No ${picture ? 'video' : 'audio'} track`,
+                  },
+                ]),
+            ...choices.map((t) => ({
               value: t.id,
               label: `${trackNumber(tracks, t.id)} · ${t.label}`,
             })),
           ]}
-          onChange={setChoice}
+          onChange={(id) => onTarget?.(listPick(tracks, id, picture))}
         />
         <IconButton
           label="Insert source at playhead"
           disabled={!asset || !track || range.end <= range.start}
-          onClick={() => onInsert(track, range.start, range.end - range.start)}
+          onClick={() => onInsert(range.start, range.end - range.start)}
         >
           <Plus size={15} />
         </IconButton>
@@ -1589,6 +1620,23 @@ export function App() {
       // Blocked storage only loses the memory, never the choice.
     }
   };
+  // Source-insertion targets: session state, never saved or undone, checked against the registry.
+  // None starts picked, so each part lands by `sourceLanes` until the user picks one.
+  const [chosenTargets, setChosenTargets] = useState(NO_TARGETS);
+  const targets = useMemo(
+    () => liveTargets(edit.tracks, chosenTargets),
+    [edit.tracks, chosenTargets],
+  );
+  const pickTarget = useCallback(
+    (choice: Partial<Targets>) => setChosenTargets((chosen) => ({ ...chosen, ...choice })),
+    [],
+  );
+  // A header chip picks its track, or turns its kind's target off when it is already the one.
+  const toggleTarget = useCallback(
+    (kind: keyof Targets, track: Track) =>
+      pickTarget({ [kind]: targets[kind] === track ? null : track }),
+    [targets, pickTarget],
+  );
   // The sequence pane shows the timeline or the audio mixer; view state, never saved.
   const [mixer, setMixer] = useState(false);
   const [message, setMessage] = useState('Ready for your next story.');
@@ -2193,19 +2241,19 @@ export function App() {
     (assetId: string, target: DropTarget, at: number) => {
       const source = assets.find((a) => a.id === assetId);
       if (!source) return;
-      const result = placeMedia(edit.tracks, edit.clips, placed(source), target, at);
+      const rule = { targets, linking };
+      const result = placeMedia(edit.tracks, edit.clips, placed(source), target, at, rule);
       if ('refused' in result) {
         setMessage(`${result.refused} Nothing was placed.`);
         return;
       }
       if (!change({ ...edit, tracks: result.tracks, clips: result.clips })) return;
-      setSelected(result.clip.id);
-      setMessage(
-        `Placed ${source.name} on ${labelOf(result.tracks, result.clip.track)} at ` +
-          `${(result.clip.start / FPS).toFixed(1)} seconds.`,
-      );
+      const [first] = result.placed;
+      setSelected(first.id);
+      const onto = result.placed.map((c) => labelOf(result.tracks, c.track)).join(' and ');
+      setMessage(`Placed ${source.name} on ${onto} at ${(first.start / FPS).toFixed(1)} seconds.`);
     },
-    [assets, edit, change],
+    [assets, edit, change, targets, linking],
   );
   // A trimmed or moved clip, released: it overwrites what it lands on as one undo step, and a move
   // with linking on takes its link's members along, refused whole when any member's lane is
@@ -2721,33 +2769,33 @@ export function App() {
     if (summary) setMessage(summary);
     setBusy(false);
   };
+  // The source range onto the header targets as one undo step; a picture and its sound inserted
+  // together are one link.
   const insert = useCallback(
-    (track: Track, offset: number, length: number) => {
+    (offset: number, duration: number) => {
       if (!asset) return;
-      if (edit.tracks.some((t) => t.id === track && t.kind === 'audio') && !asset.hasAudio) {
-        setMessage('This source has no audio. Choose a video track.');
+      const at = frameRef.current;
+      const lanes = sourceLanes(edit.tracks, asset, targets, linking);
+      const clips = targetClips(asset.id, lanes, { offset, duration }).map((clip) => ({
+        ...clip,
+        start: at,
+      }));
+      if (!clips.length) {
+        setMessage(`No ${asset.kind === 'audio' ? 'audio' : 'video'} track takes ${asset.name}.`);
         return;
       }
-      const clip: Clip = {
-        id: crypto.randomUUID(),
-        assetId: asset.id,
-        track,
-        start: frameRef.current,
-        duration: length,
-        offset,
-        ...initialSizing(edit.tracks.find((t) => t.id === track)!),
-      };
-      const next = { ...edit, clips: insertClip(edit.clips, clip, frameRef.current) };
+      const next = { ...edit, clips: clips.reduce((all, c) => insertClip(all, c, at), edit.clips) };
       const failure = stillInsertionError(asset, next, assets);
       if (failure) {
         setMessage(failure);
         return;
       }
       if (!change(next)) return;
-      setSelected(clip.id);
-      setMessage(`Inserted ${asset.name} onto ${labelOf(edit.tracks, track)}.`);
+      setSelected(clips[0].id);
+      const onto = clips.map((c) => labelOf(edit.tracks, c.track)).join(' and ');
+      setMessage(`Inserted ${asset.name} onto ${onto}.`);
     },
-    [asset, assets, edit, change],
+    [asset, assets, edit, change, targets, linking],
   );
   const downloadBlob = (blob: Blob, name: string) => {
     const url = URL.createObjectURL(blob);
@@ -2980,6 +3028,8 @@ export function App() {
       <SourceMonitor
         asset={asset}
         tracks={edit.tracks}
+        targets={targets}
+        onTarget={pickTarget}
         onInsert={insert}
         time={sourceTime}
         onTime={seekSource}
@@ -2989,7 +3039,17 @@ export function App() {
         onSidecar={(file) => dropSidecar(asset, [file])}
       />
     ),
-    [asset, edit.tracks, insert, sourceTime, seekSource, sourceBlocked, transcription.row],
+    [
+      asset,
+      edit.tracks,
+      targets,
+      pickTarget,
+      insert,
+      sourceTime,
+      seekSource,
+      sourceBlocked,
+      transcription.row,
+    ],
   );
   // The preview is laid out at most 1920 wide, and at a fraction of that, then scaled to the pane:
   // a 4K export must not make it a 3840 layout. Copy frame and export always render the full output.
@@ -3592,8 +3652,16 @@ export function App() {
                     onToggleTrack: toggleTrackIn,
                     onMoveTrack: moveTrackBy,
                     link: { on: linking, toggle: toggleLinking },
+                    targets,
+                    onTarget: toggleTarget,
                   }}
-                  drop={dragging && { media: placed(dragging), onDrop: place }}
+                  drop={
+                    dragging && {
+                      media: placed(dragging),
+                      rule: { targets, linking },
+                      onDrop: place,
+                    }
+                  }
                   clips={edit.clips}
                   assets={assets}
                   zooms={edit.zooms}

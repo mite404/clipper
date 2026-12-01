@@ -451,6 +451,68 @@ export function snapFrame(frame: number, targets: number[], radius: number): num
   );
 }
 
+/** Source-insertion targets from the track headers: one video and one audio lane, null when unset. */
+export type Targets = { video: Track | null; audio: Track | null };
+
+/** The picks the registry still has: a lane lost to an undo or a reopen is no target. */
+export function liveTargets(tracks: TrackDef[], chosen: Targets): Targets {
+  const live = (id: Track | null) => (tracks.some((t) => t.id === id) ? id : null);
+  return { video: live(chosen.video), audio: live(chosen.audio) };
+}
+
+const laneKind = (track: TrackDef): keyof Targets => (track.kind === 'audio' ? 'audio' : 'video');
+
+/**
+ * The lanes a source's parts land on, picture first (Mite's UI-9a rule): each kind's target, else
+ * the hovered lane when it is of that kind, else the first lane of that kind (V1, A1). A video with
+ * sound gives both parts while linking is on; while it is off, only the hovered kind's part, the
+ * picture without a pointer. A kind with no lane at all gives no lane.
+ */
+export function sourceLanes(
+  tracks: TrackDef[],
+  source: { kind: 'video' | 'audio' | 'image'; hasAudio: boolean },
+  targets: Targets,
+  linking: boolean,
+  hovered?: Track,
+): TrackDef[] {
+  const over = tracks.find((t) => t.id === hovered);
+  const kinds: (keyof Targets)[] =
+    source.kind === 'audio'
+      ? ['audio']
+      : !source.hasAudio
+        ? ['video']
+        : linking
+          ? ['video', 'audio']
+          : [over ? laneKind(over) : 'video'];
+  return kinds.flatMap((kind) => {
+    const lane =
+      tracks.find((t) => t.id === targets[kind]) ??
+      (over && laneKind(over) === kind ? over : tracks.find((t) => laneKind(t) === kind));
+    return lane ? [lane] : [];
+  });
+}
+
+/**
+ * A source range's clips on its lanes, start 0. Picture and sound together share one fresh link,
+ * the only way a link is ever made; a single clip stands alone.
+ */
+export function targetClips(
+  assetId: string,
+  lanes: TrackDef[],
+  range: { offset: number; duration: number },
+): Clip[] {
+  const link = lanes.length > 1 ? { linkId: crypto.randomUUID() } : {};
+  return lanes.map((track) => ({
+    id: crypto.randomUUID(),
+    assetId,
+    track: track.id,
+    start: 0,
+    ...range,
+    ...initialSizing(track),
+    ...link,
+  }));
+}
+
 /** Insert on one track and ripple only that track's later material. */
 export function insertClip(clips: Clip[], clip: Clip, frame: number): Clip[] {
   const crossing = clips.find(
@@ -911,46 +973,53 @@ export function paintOrder(
 /** Where a pool drop or keyboard placement goes: an existing track, or a track it creates. */
 export type DropTarget = { track: Track } | { create: NewTrack };
 
+/** A pool source as placement needs it: its whole range, and which parts it has. */
+export type PlaceMedia = {
+  assetId: string;
+  kind: 'video' | 'audio' | 'image';
+  hasAudio: boolean;
+  duration: number;
+};
+
 /**
- * Place a whole source at a frame, overwriting what it lands on: an existing track must take the
- * source's kind; a creation target makes a track of the source's kind, so audio always makes audio
- * and video never makes audio. A refusal names the track and the reason.
+ * Place a whole source at a frame on the lanes `sourceLanes` picks with the drop lane hovered,
+ * overwriting what each part lands on. A creation row makes a track for the part of its kind, an
+ * audio row a screen for a silent picture, and that new lane takes its part before any target.
+ * `track` is the lane dropped on or made. A refusal names the reason.
  */
 export function placeMedia(
   tracks: TrackDef[],
   clips: Clip[],
-  media: { assetId: string; audio: boolean; duration: number },
+  media: PlaceMedia,
   target: DropTarget,
   frame: number,
+  { targets, linking }: { targets: Targets; linking: boolean },
 ):
-  | { tracks: TrackDef[]; clips: Clip[]; clip: Clip }
+  | { tracks: TrackDef[]; clips: Clip[]; placed: Clip[]; track: Track }
   | { refused: string; reason: 'missing' | 'kind' | 'occupied' } {
+  const make = (row: NewTrack): NewTrack =>
+    media.kind === 'audio' ? 'audio' : row === 'audio' && !media.hasAudio ? 'screen' : row;
   const created =
-    'create' in target
-      ? createTrack(
-          tracks,
-          media.audio ? 'audio' : target.create === 'audio' ? 'screen' : target.create,
-        )
-      : { tracks, id: target.track };
+    'create' in target ? createTrack(tracks, make(target.create)) : { tracks, id: target.track };
   const track = created.tracks.find((t) => t.id === created.id);
   if (!track) return { refused: 'That track no longer exists.', reason: 'missing' };
-  if ((track.kind === 'audio') !== media.audio)
+  const chosen = 'create' in target ? { ...targets, [laneKind(track)]: track.id } : targets;
+  const lanes = sourceLanes(created.tracks, media, chosen, linking, track.id);
+  if (!lanes.length)
     return {
-      refused: `${track.label} takes ${media.audio ? 'video or still' : 'audio'} media.`,
+      refused: `No ${media.kind === 'audio' ? 'audio' : 'video'} track takes it.`,
       reason: 'kind',
     };
-  const clip: Clip = {
-    id: crypto.randomUUID(),
-    assetId: media.assetId,
-    track: track.id,
-    start: Math.max(0, Math.round(frame)),
-    duration: media.duration,
-    offset: 0,
-    ...initialSizing(track),
-  };
+  const start = Math.max(0, Math.round(frame));
   // Save refuses an edit past the cap, so placement never reports success for one.
-  if (clip.start + clip.duration > MAX_FRAMES)
+  if (start + media.duration > MAX_FRAMES)
     return { refused: 'That would pass the 24-hour timeline.', reason: 'occupied' };
-  const placed = overwrite(clips, clip, (c) => c.track === clip.track, 1, clipPiece);
-  return { tracks: created.tracks, clips: placed, clip };
+  const placed = targetClips(media.assetId, lanes, { offset: 0, duration: media.duration }).map(
+    (clip) => ({ ...clip, start }),
+  );
+  const next = placed.reduce(
+    (all, clip) => overwrite(all, clip, (c) => c.track === clip.track, 1, clipPiece),
+    clips,
+  );
+  return { tracks: created.tracks, clips: next, placed, track: track.id };
 }
