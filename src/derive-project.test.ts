@@ -85,6 +85,20 @@ describe('rangeOfPoints', () => {
     expect(rangeOfPoints({ in: null, out: 0 }, end)).toEqual({ start: 0, end: 1 });
   });
 
+  it('refuses a negative or fractional frame, which no range holds', () => {
+    for (const points of [
+      { in: -1, out: 3 },
+      { in: -1, out: null },
+      { in: 2, out: -1 },
+      { in: null, out: -1 },
+      { in: 1.5, out: 8 },
+      { in: 2, out: 7.5 },
+      { in: Number.NaN, out: null },
+    ])
+      expect(rangeOfPoints(points, 10)).toBeNull();
+    expect(rangeOfPoints({ in: 0, out: 3 }, 10)).toEqual({ start: 0, end: 4 });
+  });
+
   it('is a range sliceEdit accepts, at the last frame of the sequence', () => {
     const range = rangeOfPoints({ in: 399, out: 399 }, end)!;
     expect(sliceEdit(base(), range).frames).toBe(1);
@@ -128,6 +142,37 @@ describe('teaserOf', () => {
     expect(() => teaserOf(base(), ranges)).toThrow('Range 2: A range cannot be empty or reversed.');
     expect(() => teaserOf(base(), [{ start: 0, end: 999 }])).toThrow(/^Range 1: .*past the end/);
     expect(() => teaserOf(base(), [])).toThrow('A program needs at least one part.');
+  });
+
+  it('refuses a last range that ends in a gap, which playback would cut off, and names it', () => {
+    // Clips at [0,10) and [100,110): a final range [0,20) holds only 10 playable frames.
+    const gappy = base({
+      clips: [
+        clip({ id: 'g1', track: 'screen', duration: 10 }),
+        clip({ id: 'g2', track: 'screen', start: 100, duration: 10 }),
+      ],
+      captions: undefined,
+      chapters: [{ frame: 17, title: 'late' }],
+    });
+    const last = [{ start: 0, end: 20 }];
+    expect(() => teaserOf(gappy, last)).toThrow(
+      /^Range 1: ends 10 frames after its last clip, in a gap/,
+    );
+    expect(() => teaserOf(gappy, [{ start: 0, end: 50 }, ...last])).toThrow(/^Range 2: .*gap/);
+    // A gap inside the teaser is fine, and so is a last range that ends on its last clip.
+    expect(
+      teaserOf(gappy, [...last.map((r) => ({ ...r, end: 10 })), { start: 100, end: 110 }]).clips,
+    ).toHaveLength(2);
+    expect(
+      teaserOf(gappy, [
+        { start: 0, end: 20 },
+        { start: 100, end: 110 },
+      ]).clips,
+    ).toHaveLength(2);
+    expect(teaserOf(gappy, [{ start: 0, end: 10 }]).clips).toHaveLength(1);
+    expect(() => teaserOf(gappy, [{ start: 0, end: 25 }])).toThrow(/ends 15 frames after/);
+    // One frame past the last clip is already a gap.
+    expect(() => teaserOf(gappy, [{ start: 0, end: 11 }])).toThrow(/^Range 1: .*gap/);
   });
 
   it('does not change the edit it is given', () => {
