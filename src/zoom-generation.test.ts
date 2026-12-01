@@ -207,3 +207,21 @@ it('focuses each split piece through its own sizing, not one shared by the sourc
   expect(after.x).toBeCloseTo(62.5, 6);
   expect(after.y).toBeCloseTo(38.2142857, 6);
 });
+
+it('places source shots where a retimed clip plays them, and applies the minimum to the timeline length', () => {
+  // The clip shows source frames 15 to 215 over timeline 60 to 160 at 2x.
+  const fast: Clip[] = [{ ...clips[0], duration: 100, speed: 2 }];
+  const shot = anchored[0]; // → source frames 21 to 123, 102 long
+  const at = (list: Clip[], zoom: AnchoredZoom = shot) =>
+    resolveZooms([zoom], list, [asset], layout, DEFAULT_TRACKS).map((z) => [z.start, z.duration]);
+  expect(at(fast)).toEqual([[63, 51]]); // → 60 + (21 - 15) / 2, and 102 / 2
+  // Half speed: the same source takes twice the timeline.
+  expect(at([{ ...clips[0], duration: 400, speed: 0.5 }])).toEqual([[72, 204]]);
+  // Ten source frames last five timeline frames at 2x, under the minimum of six; at 1x they stay.
+  const brief = { ...shot, duration: 10 };
+  expect(at(fast, brief)).toEqual([]);
+  expect(at([{ ...clips[0], duration: 100 }], brief)).toEqual([[66, 10]]);
+  // The clip's cut-back out point ends the piece: source 21 to 50 at 2x is 15 frames (14.5 up).
+  const cut: Clip[] = [{ ...clips[0], duration: 18, speed: 2, sourceEnd: 50 }];
+  expect(at(cut)).toEqual([[63, 15]]);
+});

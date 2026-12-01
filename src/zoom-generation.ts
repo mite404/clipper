@@ -1,4 +1,5 @@
 import type { Asset } from './media';
+import { outPoint, timelineAt } from './retime';
 import { screenTracks } from './cursor-render';
 import type { AnchoredZoom, ZoomAnchor } from './project';
 import { ZOOM_LIMITS, zoomsOverlap, type Clip, type TrackDef, type Zoom } from './timeline-model';
@@ -32,14 +33,17 @@ function sourcePieces(
       (clip.originId ?? clip.id) === source.clipId,
   );
   for (const clip of matching) {
+    // The shot is anchored in source frames; the piece lives on the timeline, where a retimed clip
+    // plays them faster or slower. At 1x both conversions are the identity.
     const start = Math.max(source.start, clip.offset);
-    const end = Math.min(source.start + zoom.duration, clip.offset + clip.duration);
-    if (end - start < ZOOM_LIMITS.minFrames) continue;
+    const end = Math.min(source.start + zoom.duration, outPoint(clip));
+    const duration = Math.round((end - start) / (clip.speed ?? 1));
+    if (duration < ZOOM_LIMITS.minFrames) continue;
     pieces.push({
       ...zoom,
       id: pieces.length ? `${zoom.id}/${clip.id}` : zoom.id,
-      start: clip.start + start - clip.offset,
-      duration: end - start,
+      start: Math.round(timelineAt(clip, start)),
+      duration,
       ...focus(source, asset, layout, clip),
     });
   }
