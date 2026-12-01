@@ -794,6 +794,15 @@ p {
   gap: 5px;
   margin-top: 8px;
 }
+.source-lane {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: var(--muted-foreground);
+}
 .source-insert :is(select, .select) {
   flex: 1;
   font-size: 9px;

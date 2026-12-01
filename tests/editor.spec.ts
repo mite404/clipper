@@ -63,7 +63,6 @@ test('imports still images with editable clip duration, alpha and portable reope
   await page.getByRole('button', { name: 'Select overlay.PNG', exact: true }).click();
   await expect(page.locator('.source-preview img')).toHaveJSProperty('naturalWidth', 400);
   await expect(page.getByLabel('Still duration seconds', { exact: true })).toHaveValue('5');
-  await expect.poll(() => choiceLabels(page.getByLabel('Insert onto track'))).toHaveLength(2);
   const stillDuration = page.getByLabel('Still duration seconds', { exact: true });
   await stillDuration.fill('0');
   await stillDuration.press('Enter');
@@ -140,7 +139,7 @@ test('imports still images with editable clip duration, alpha and portable reope
     page.locator('[data-testid="screen-mask"] img[src^="blob:"]').first(),
   ).toHaveJSProperty('naturalWidth', 400);
   await page.getByRole('button', { name: 'Select portrait.JPG', exact: true }).click();
-  await choose(page.getByLabel('Insert onto track'), 'camera');
+  await page.getByRole('button', { name: 'Target Talking head', exact: true }).click();
   await page.getByLabel('Still duration seconds', { exact: true }).fill('1');
   await page.getByRole('button', { name: 'Insert source at playhead' }).click();
   await expect(page.getByTestId('track-camera').getByRole('button')).toHaveCount(3);
@@ -497,8 +496,11 @@ test('pauses source video and audio while export blocks the workspace without re
     if (kind === 'audio')
       await page.getByRole('button', { name: 'Select Voiceover', exact: true }).click();
     await markRange(page, 30, 90);
-    const target = kind === 'video' ? 'camera' : 'music';
-    await choose(page.getByLabel('Insert onto track'), target);
+    const target = page.getByRole('button', {
+      name: kind === 'video' ? 'Target Talking head' : 'Target Music',
+      exact: true,
+    });
+    await target.click();
     const source = page.locator(`.source-preview ${kind}`);
     if (kind === 'video')
       await page.getByRole('button', { name: 'Play source', exact: true }).click();
@@ -523,7 +525,7 @@ test('pauses source video and audio while export blocks the workspace without re
     await expect(page.getByRole('progressbar', { name: 'Video export progress' })).toHaveCount(0);
     await expect(rangeIn(page)).toHaveText('1 s');
     await expect(rangeOut(page)).toHaveText('3 s');
-    await expectChoice(page.getByLabel('Insert onto track'), target);
+    await expect(target).toHaveAttribute('aria-pressed', 'true');
     await expect(source).toHaveJSProperty('paused', true);
     await expect(source).toHaveJSProperty('currentTime', held);
     await expect(page.locator('.source-error')).toHaveCount(0);
@@ -694,7 +696,7 @@ test('imports local video and audio without uploading them', async ({ page }) =>
   await page.getByRole('button', { name: 'Insert source at playhead' }).click();
   await expect(page.getByTestId('track-screen').getByRole('button')).toHaveCount(3);
   await page.getByRole('button', { name: 'Select music.wav' }).click();
-  await choose(page.getByLabel('Insert onto track'), 'music');
+  await page.getByRole('button', { name: 'Target Music', exact: true }).click();
   await markRange(page, 15, 60);
   await page.getByRole('button', { name: 'Insert source at playhead' }).click();
   await expect(page.getByTestId('track-music').getByRole('button')).toHaveCount(2);
@@ -1381,7 +1383,7 @@ test('fits a new clip in its mask and sizes each use on its own, by slider, numb
   await page.goto('/');
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
   await page.getByRole('button', { name: 'Select A conversation', exact: true }).click();
-  await choose(page.getByLabel('Insert onto track'), 'screen');
+  await page.getByRole('button', { name: 'Target Screen recording', exact: true }).click();
   await page.getByRole('button', { name: 'Insert source at playhead' }).click();
   const screen = page.getByTestId('track-screen');
   const inserted = screen.getByRole('button', { name: 'A conversation at 0.0 seconds' });

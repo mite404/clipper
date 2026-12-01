@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { choiceLabels, choose, expectChoice, expectChoiceLabel } from './choice';
+import { choiceLabels, choose, expectChoice } from './choice';
 
 // The demo timeline is 360 frames. Every lane is full, so a free span comes from a delete.
 const FRAMES = 360;
@@ -300,16 +300,13 @@ test('Insert and Place start on the same track and fall back when Undo removes t
 }) => {
   await open(page);
   await pool(page, 'Flower study').click();
-  const insertOnto = page.getByLabel('Insert onto track');
   await expectChoice(page.getByLabel('Place onto'), 'screen');
-  await expectChoice(insertOnto, 'screen');
   await choose(page.getByLabel('Place onto'), { label: 'New screen track · Masked' });
   await page.getByRole('button', { name: 'Place on timeline' }).click();
   await expect(status(page)).toContainText('Placed Flower study on Screen 2 · Masked');
-  await choose(insertOnto, { label: 'V3 · Screen 2 · Masked' });
+  await page.getByRole('button', { name: 'Target Screen 2 · Masked', exact: true }).click();
   await undo(page).click();
-  // The chosen track is gone, so Insert targets the default track the select now shows.
-  await expectChoice(insertOnto, 'screen');
+  // The targeted track is gone, so Insert takes the default track.
   await page.getByRole('button', { name: 'Insert source at playhead' }).click();
   await expect(status(page)).toContainText('Inserted Flower study onto Screen recording.');
   expect(await headers(page)).toHaveLength(4);
@@ -384,8 +381,6 @@ test('a video in a file with only audio tracks names the missing track and canno
   });
   await expect(status(page)).toContainText('Project reopened');
   await pool(page, 'Flower study').click();
-  const insertOnto = page.getByLabel('Insert onto track');
-  await expectChoice(insertOnto, '');
-  await expectChoiceLabel(insertOnto, 'No video track');
+  await expect(page.getByTestId('source-lane')).toHaveText('No video track');
   await expect(page.getByRole('button', { name: 'Insert source at playhead' })).toBeDisabled();
 });

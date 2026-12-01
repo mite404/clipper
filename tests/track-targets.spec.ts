@@ -103,8 +103,8 @@ test('a video with source audio inserts onto both targets as one linked undo ste
   await expect(target(page, 'Talking head')).toHaveAttribute('aria-pressed', 'true');
   await expect(target(page, 'Screen recording')).toHaveAttribute('aria-pressed', 'false');
   expect(await pressed(page)).toBe(1);
-  // The old selector is a second view of the same target.
-  await expectChoice(page.getByLabel('Insert onto track'), 'camera');
+  // The source panel reads the target back, with no control of its own.
+  await expect(page.getByTestId('source-lane')).toHaveText('Onto V2 · Talking head');
   const before = (await savedProject(page)).clips as SavedClip[];
   const [camera, voice] = [await count(page, 'camera'), await count(page, 'voice')];
   await insert(page);
@@ -272,13 +272,16 @@ test('a target whose ID now names a lane of the other kind is no target', async 
   expect((await savedProject(page)).version).toBe(4);
 });
 
-test('the source list shows and enables what Insert really does', async ({ page }, info) => {
+test('the header targets are the only insert control, and Insert does what they allow', async ({
+  page,
+}, info) => {
   await open(page);
-  const list = page.getByLabel('Insert onto track');
-  // A silent take ignores the audio target: the list names V1, where Insert puts it.
+  // A silent take ignores the audio target: Insert puts it on V1.
   await target(page, 'Music').click();
   await select(page, 'Flower study');
-  await expectChoice(list, 'screen');
+  // UI-9c: the source panel no longer carries UI-8's track list.
+  await expect(page.getByLabel('Insert onto track')).toHaveCount(0);
+  await expect(page.getByTestId('source-lane')).toHaveText('Onto V1 · Screen recording');
   await insert(page);
   await expect(status(page)).toContainText('Inserted Flower study onto Screen recording.');
   // With only audio lanes, a video with sound and Link on inserts its sound on A1.
@@ -297,7 +300,6 @@ test('the source list shows and enables what Insert really does', async ({ page 
   });
   await expect(status(page)).toContainText('Project reopened');
   await select(page, 'Talk.mp4');
-  await expectChoice(list, 'voice');
   await insert(page);
   await expect(status(page)).toContainText('Inserted Talk.mp4 onto Voiceover.');
 });
@@ -321,8 +323,9 @@ test('untouched Place and Insert both pick the first registry lane of the kind',
   });
   await expect(status(page)).toContainText('Project reopened');
   await select(page, 'Flower study');
-  await expectChoice(page.getByLabel('Insert onto track'), 'plate');
   await expectChoice(page.getByLabel('Place onto'), 'plate');
+  await insert(page);
+  await expect(status(page)).toContainText('Inserted Flower study onto Back plate.');
 });
 
 // UI-9b: a picture probe as fractions of the stage, read from a PNG in the page or a video's first

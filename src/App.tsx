@@ -391,7 +391,7 @@ function PlaceOnTimeline({
   const [seconds, setSeconds] = useState('');
   if (!asset) return null;
   const options = placeOptions(asset, tracks);
-  // Same default target as Insert onto track, then the first option.
+  // The lane Insert takes first, then the first option.
   const value = [choice, lane].find((v) => options.some((o) => o.value === v)) ?? options[0].value;
   return (
     <form
@@ -594,7 +594,6 @@ export function SourceMonitor({
   asset,
   tracks,
   lane = asset ? (sourceLanes(tracks, asset, NO_TARGETS, true)[0]?.id ?? '') : '',
-  onTarget,
   onInsert,
   time,
   onTime,
@@ -613,8 +612,6 @@ export function SourceMonitor({
   tracks: TrackDef[];
   /** The lane Insert puts the source's first part on, by `sourceLanes`; '' when none takes it. */
   lane?: Track;
-  /** Picks a header target, of the picked lane's kind. */
-  onTarget?: (choice: Partial<Targets>) => void;
   /** Inserts the marked range onto the targets. */
   onInsert: (offset: number, duration: number) => void;
   /** Pause source playback while workspace controls cannot be used. */
@@ -625,12 +622,6 @@ export function SourceMonitor({
   onSidecar?: (file: File) => void;
 }) {
   const [sourceUrl, setSourceUrl] = useState(() => asset?.url);
-  // UI-8's one-track list, kept as a second view of the header targets until UI-9c removes it. It
-  // lists the lanes of the kinds the source has, shows the lane Insert really takes first, and a
-  // pick sets that lane's kind's target.
-  const picture = asset?.kind !== 'audio';
-  const choices = sourceTracks(tracks, asset?.hasAudio ? asset.kind : picture ? 'image' : 'audio');
-  const track = lane;
   const [range, setRange] = useState(() => ({ start: 0, end: sourceRangeEnd(asset) }));
   useEffect(() => {
     if (!markRef) return;
@@ -796,33 +787,15 @@ export function SourceMonitor({
         </div>
       )}
       <div className="source-insert">
-        <Choice
-          label="Insert onto track"
-          value={track}
-          // No target, so name the gap instead of showing a track Insert would not use.
-          options={[
-            ...(track
-              ? []
-              : [
-                  {
-                    value: '',
-                    label: `No ${picture ? 'video' : 'audio'} track`,
-                  },
-                ]),
-            ...choices.map((t) => ({
-              value: t.id,
-              label: `${trackNumber(tracks, t.id)} · ${t.label}`,
-            })),
-          ]}
-          onChange={(id) =>
-            onTarget?.({
-              [tracks.find((t) => t.id === id)?.kind === 'audio' ? 'audio' : 'video']: id,
-            })
-          }
-        />
+        {/* Where Insert lands, set by the header targets; read only. */}
+        <span className="source-lane" data-testid="source-lane">
+          {lane
+            ? `Onto ${trackNumber(tracks, lane)} · ${tracks.find((t) => t.id === lane)?.label}`
+            : `No ${asset?.kind === 'audio' ? 'audio' : 'video'} track`}
+        </span>
         <IconButton
           label="Insert source at playhead"
-          disabled={!asset || !track || range.end <= range.start}
+          disabled={!asset || !lane || range.end <= range.start}
           onClick={() => onInsert(range.start, range.end - range.start)}
         >
           <Plus size={15} />
@@ -3028,7 +3001,6 @@ export function App() {
         asset={asset}
         tracks={edit.tracks}
         lane={sourceLane}
-        onTarget={pickTarget}
         onInsert={insert}
         time={sourceTime}
         onTime={seekSource}
@@ -3042,7 +3014,6 @@ export function App() {
       asset,
       edit.tracks,
       sourceLane,
-      pickTarget,
       insert,
       sourceTime,
       seekSource,

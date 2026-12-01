@@ -90,7 +90,7 @@ test('checkbox Enter toggles, select Enter opens its picker, and Space stays tra
 }) => {
   await open(page);
   const state = page.getByTestId('transport-state');
-  const track = page.getByLabel('Insert onto track');
+  const track = page.getByLabel('Place onto');
   await tabTo(page, track);
   await spaceToggles(page, track);
   if (await track.evaluate((el) => el.tagName === 'SELECT')) {
