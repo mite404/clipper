@@ -17,9 +17,10 @@ type Scrub = {
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
 // control and no undo step can start; live edits and one committed gesture otherwise. Only a
 // pointer's changes are the drag's own: a key marks its slider (`data-keyed`) until the next
-// pointer event there, so a keyed change, on the held slider too, is an edit of its own. Each
-// change carries its slider and the pointer that last acted on it (`data-pointer`), so the app
-// tells the held pointer's moves from another slider's or another pointer's.
+// pointer event there, so a keyed change, on the held slider too, is an edit of its own, as is a
+// value set by script (untrusted). Each change carries its slider and the pointer that last acted
+// on it (`data-pointer`), so the app tells the held pointer's moves from another slider's or
+// another pointer's.
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
@@ -40,8 +41,9 @@ function gesture<T extends HTMLInputElement>(
     onKeyDown: (event: KeyboardEvent<T>) => (event.currentTarget.dataset.keyed = ''),
     onChange: (event: ChangeEvent<T>) => {
       const apply = () => onValue(Number(event.target.value));
-      if (scrub && !('keyed' in event.currentTarget.dataset))
-        scrub.onScrubMove(apply, event.currentTarget, Number(event.currentTarget.dataset.pointer));
+      const { dataset } = event.currentTarget;
+      if (scrub && !('keyed' in dataset) && event.nativeEvent.isTrusted)
+        scrub.onScrubMove(apply, event.currentTarget, Number(dataset.pointer));
       else apply();
     },
   };

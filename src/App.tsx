@@ -1910,9 +1910,13 @@ export function App() {
   // True while one of the drag's own moves runs.
   const moving = useRef(false);
   // Runs `done` once on this pointer's release or cancel anywhere, even after its control
-  // unmounted mid-drag; another pointer's release runs nothing.
+  // unmounted mid-drag; another pointer's release runs nothing. A newer wait on the same pointer
+  // replaces the older one.
+  const releases = useRef(new Map<number, AbortController>());
   const onRelease = (pointerId: number, done: () => void) => {
+    releases.current.get(pointerId)?.abort();
     const off = new AbortController();
+    releases.current.set(pointerId, off);
     const release = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
       off.abort();
@@ -1922,6 +1926,10 @@ export function App() {
     window.addEventListener('pointercancel', release, { signal: off.signal });
   };
   const scrubStart = (owner: Element, pointerId: number) => {
+    // A press means this pointer's earlier press is over, even when its release never arrived
+    // (capture lost without pointerup): end what that press left first.
+    scrubEnd(false, pointerId);
+    ignored.current.delete(pointerId);
     const live = scrubbing.current;
     // A control a live drag holds refuses any other pointer: its press, moves and release.
     if (live?.owner === owner && !live.over) {

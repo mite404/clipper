@@ -547,6 +547,54 @@ test('a pan filled mid fader drag ends the drag, which then ignores its moves', 
   await expect(undo(page)).toBeDisabled();
 });
 
+// REF-73 review round 5.
+test('a value filled into the held fader ends its drag, which then ignores its moves', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const { voice, to, away } = await holdVoiceover(page);
+  await to('-6.0 dB');
+  await voice.fill('-2');
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await away();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await page.mouse.up();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('a fresh press drags again after an ended drag lost its release', async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  const pan = page.getByRole('slider', { name: 'Music pan' });
+  const first = await holdFader(page, 'Voiceover gain');
+  await first.to('-6.0 dB');
+  await pan.fill('0.5');
+  // The release never reaches the window, as when capture is lost without pointerup.
+  await page.evaluate(() =>
+    window.addEventListener('pointerup', (event) => event.stopPropagation(), {
+      capture: true,
+      once: true,
+    }),
+  );
+  await page.mouse.up();
+  const second = await holdFader(page, 'Voiceover gain');
+  await second.to('-2.0 dB');
+  await page.mouse.up();
+  await expect(second.fader).toHaveAttribute('aria-valuetext', '-2.0 dB');
+  await undo(page).click();
+  await expect(second.fader).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+  await undo(page).click();
+  await expect(second.fader).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
 test.describe('with a touchscreen', () => {
   test.use({ hasTouch: true });
 
