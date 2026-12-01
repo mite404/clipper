@@ -50,7 +50,7 @@ import {
   type VisualRole,
   type Zoom,
 } from './timeline-model';
-import { cursorDrawing, decodeCursorImages } from './cursor-render';
+import { cursorDrawing, decodeCursorImages, screenTracks } from './cursor-render';
 import { prepareFraming, framingAt } from './framing';
 import { accumulationAlpha, cursorBlurOffsets } from './motion-blur';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
@@ -184,9 +184,14 @@ const rendered = (clips: Clip[], tracks: TrackDef[]) => {
   return clips.filter((clip) => !clip.hidden && (shown.has(clip.track) || !known.has(clip.track)));
 };
 
-// The assets those clips use: only their cursors are decoded.
-const usedBy = (clips: Clip[], assets: Asset[]) =>
-  assets.filter((asset) => clips.some((clip) => clip.assetId === asset.id));
+// The assets whose cursors a render may draw: those of clips on shown screen tracks. Audio and
+// camera clips never own a cursor, so a shared asset's cursor is never decoded for them.
+const cursorAssets = (clips: Clip[], assets: Asset[], tracks: TrackDef[]) => {
+  const screens = new Set(screenTracks(shownTracks(tracks)));
+  return assets.filter((asset) =>
+    clips.some((clip) => clip.assetId === asset.id && screens.has(clip.track)),
+  );
+};
 
 const isVisual = (tracks: TrackDef[], clip: Clip) =>
   tracks.some((t) => t.id === clip.track && t.kind === 'visual');
@@ -491,7 +496,7 @@ export async function renderFrameImage({
   const images = new Map<string, ImageBitmap>();
   try {
     const visible = clips.filter((clip) => isVisual(tracks, clip) && covers(clip, frame));
-    const cursorImages = await decodeCursorImages(usedBy(clips, assets));
+    const cursorImages = await decodeCursorImages(cursorAssets(visible, assets, tracks));
     await loadCaptionFont(captions);
     await openInputs(inputs, images, visible, assets, check, signal);
     const layers: Layer[] = [];
@@ -633,7 +638,7 @@ export async function renderVideo({
   const images = new Map<string, ImageBitmap>();
   const iterators: Frames[] = [];
   try {
-    const cursorImages = await decodeCursorImages(usedBy(clips, assets));
+    const cursorImages = await decodeCursorImages(cursorAssets(clips, assets, tracks));
     await loadCaptionFont(captions);
     await openInputs(inputs, images, clips, assets, check, signal);
     const mixed = audio && (await mixAudio(inputs, audioClips, gains, pans, frames, check));

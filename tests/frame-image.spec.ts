@@ -779,8 +779,35 @@ test('Copy frame and export skip a hidden layer before opening its media or curs
           { id: 'c', assetId: good.id, track: 'camera', start: 0, duration: 18, offset: 0 },
         ],
       },
+      // Shared media: the cursed asset is hidden on the screen but still plays on Voiceover and
+      // shows on the camera, neither of which owns a cursor.
+      linked: {
+        assets: [good, cursed],
+        tracks: hide('screen'),
+        clips: [
+          { id: 'x', assetId: 'broken-cursor', track: 'screen', start: 0, duration: 30, offset: 0 },
+          { id: 'v', assetId: 'broken-cursor', track: 'voice', start: 0, duration: 30, offset: 0 },
+          { id: 'k', assetId: 'broken-cursor', track: 'camera', start: 0, duration: 18, offset: 0 },
+        ],
+      },
     };
     const out: Record<string, unknown> = {};
+    // Copy frame decodes cursors only for the screen clips covering its frame: a broken cursor on
+    // a visible screen clip from frame 20 leaves frame 2 copyable.
+    out.later = await renderFrameImage({
+      assets: [good, cursed],
+      clips: [
+        ...screen.slice(0, 1),
+        { id: 'y', assetId: 'broken-cursor', track: 'screen', start: 20, duration: 10, offset: 0 },
+      ],
+      layout: w.__fx.layout,
+      zooms: [],
+      width: 1920,
+      frame: 2,
+    }).then(
+      (png: Blob) => png.size > 0,
+      (error: Error) => error.message,
+    );
     for (const [name, edit] of Object.entries(cases)) {
       const base = { ...edit, layout: w.__fx.layout, zooms: [], width: 1920 };
       const run = async () => {
@@ -800,5 +827,5 @@ test('Copy frame and export skip a hidden layer before opening its media or curs
   });
   // Both render, at the whole edit's 30 frames (1 s).
   const rendered = { png: true, seconds: expect.closeTo(1, 1) };
-  expect(result).toEqual({ still: rendered, cursor: rendered });
+  expect(result).toEqual({ still: rendered, cursor: rendered, linked: rendered, later: true });
 });
