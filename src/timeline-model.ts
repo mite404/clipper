@@ -316,24 +316,28 @@ export function linkDelta(clips: Clip[], moved: Clip): number {
  * lane: only the moved clip may change lane. Each overwrites what it lands on in its lane.
  */
 export function moveLinked(clips: Clip[], moved: Clip): Clip[] {
+  const placed = landed(clips, moved);
+  const moving = new Set(placed.map((c) => c.id));
+  // Members never cut each other: only what lies at the destination is overwritten.
+  return placed.reduce(
+    (next, p) => overwrite(next, p, (o) => o.track === p.track && !moving.has(o.id), 1, clipPiece),
+    clips,
+  );
+}
+
+// Every member of a moved clip's link where the move lands it, the moved clip on its new lane.
+function landed(clips: Clip[], moved: Clip): Clip[] {
   const delta = linkDelta(clips, moved);
   const from = clips.find((c) => c.id === moved.id) ?? moved;
-  const group = members(clips, from);
-  const moving = new Set(group.map((c) => c.id));
-  // Members never cut each other: only what lies at the destination is overwritten.
-  return group.reduce((next, c) => {
-    const placed =
-      c.id === moved.id
-        ? { ...moved, start: from.start + delta }
-        : { ...c, start: c.start + delta };
-    return overwrite(
-      next,
-      placed,
-      (o) => o.track === placed.track && !moving.has(o.id),
-      1,
-      clipPiece,
-    );
-  }, clips);
+  return members(clips, from).map((c) =>
+    c.id === moved.id ? { ...moved, start: from.start + delta } : { ...c, start: c.start + delta },
+  );
+}
+
+// The original members a release moves together: undefined unless it is a linked move.
+function linkedMove(clips: Clip[], clip: Clip, linking: boolean): Clip[] | undefined {
+  const now = clips.find((c) => c.id === clip.id);
+  return linking && now?.linkId && isMove(now, clip) ? members(clips, now) : undefined;
 }
 
 /**
@@ -346,9 +350,19 @@ export function lockedMember(
   linking: boolean,
   locked: Track[],
 ): Track | undefined {
-  const now = clips.find((c) => c.id === clip.id);
-  if (!linking || !now?.linkId || !isMove(now, clip)) return undefined;
-  return members(clips, now).find((c) => locked.includes(c.track))?.track;
+  return linkedMove(clips, clip, linking)?.find((c) => locked.includes(c.track))?.track;
+}
+
+/**
+ * The lane where two members of a linked move would land on each other, which refuses the whole
+ * move: the dragged clip moved onto a lane another member travels on.
+ */
+export function memberClash(clips: Clip[], clip: Clip, linking: boolean): Track | undefined {
+  if (!linkedMove(clips, clip, linking)) return undefined;
+  const placed = landed(clips, clip);
+  const overlap = (a: Clip, b: Clip) =>
+    a.track === b.track && a.start < b.start + b.duration && b.start < a.start + a.duration;
+  return placed.find((a, i) => placed.slice(i + 1).some((b) => overlap(a, b)))?.track;
 }
 
 // A release that keeps the clip's length and source offset moves it; anything else trims it.

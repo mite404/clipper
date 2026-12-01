@@ -5,6 +5,7 @@ import {
   linkDrifts,
   moveLinked,
   lockedMember,
+  memberClash,
   placeClip,
   splitLinked,
   backgroundImage,
@@ -1231,6 +1232,14 @@ describe('clip links', () => {
       ['v', 50, 20],
       ['t', 80, 90],
     ]);
+  });
+
+  it('names the lane where two members of a linked move would land on each other', () => {
+    const music = { ...sound, id: 'm', track: 'music', start: 40 };
+    // The voice member dragged onto Music, where the music member travels too.
+    expect(memberClash([video, sound, music], { ...sound, track: 'music' }, true)).toBe('music');
+    expect(memberClash([video, sound, music], { ...sound, track: 'music' }, false)).toBe(undefined);
+    expect(memberClash([video, sound, music], { ...sound, start: 50 }, true)).toBeUndefined();
   });
 
   it('names a locked member a linked move would take, frame change or not', () => {

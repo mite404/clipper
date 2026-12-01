@@ -89,7 +89,7 @@ import {
   placeMedia,
   placeClip,
   lockedMember,
-  splitClip,
+  memberClash,
   splitLinked,
   addChapter,
   chapterId,
@@ -1461,9 +1461,10 @@ export function Inspector({
 const LINKING_KEY = 'clipper.linking';
 
 // An agent's cut, as the Razor makes it; → the new clips, or null at an edge or a gap.
-function agentCut(clips: Clip[], id: string, at: number): Clip[] | null {
-  const next = splitClip(clips, id, at);
-  return next.length === clips.length ? null : next;
+// It cuts the clip's spanning link members with it while linking is on, as Razor and Cmd+K do.
+function agentCut(clips: Clip[], id: string, at: number, linking: boolean): Clip[] | null {
+  const next = splitLinked(clips, at, (c) => c.id === id, linking);
+  return next === clips ? null : next;
 }
 
 // An agent's trim, as [ and ] make it; → the new clips, or null when it would not shorten the clip.
@@ -2215,6 +2216,11 @@ export function App() {
       setSpeed(0);
       const held = lockedMember(edit.clips, clip, linking, locked);
       if (held) return setMessage(`${labelOf(edit.tracks, held)} is locked.`);
+      const clash = memberClash(edit.clips, clip, linking);
+      if (clash)
+        return setMessage(
+          `Linked clips would overlap on ${labelOf(edit.tracks, clash)}. Nothing moved.`,
+        );
       change({ ...edit, clips: placeClip(edit.clips, clip, linking) }, discrete);
     },
     [edit, change, linking, locked],
@@ -2269,13 +2275,13 @@ export function App() {
       if (!target) return false;
       const clips =
         action === 'split'
-          ? agentCut(edit.clips, id, at)
+          ? agentCut(edit.clips, id, at, linking)
           : agentTrim(edit.clips, target, action, at);
       if (!clips) return false;
       setSpeed(0);
       return change({ ...edit, clips }, true);
     },
-    [edit, locked, change],
+    [edit, locked, change, linking],
   );
   // Up and Down step the playhead to the previous and next edit point.
   const jumpEdit = useCallback(

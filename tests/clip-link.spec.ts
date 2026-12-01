@@ -5,8 +5,8 @@ import { DEFAULT_TRACKS } from '../src/timeline-model';
 // The demo is 360 frames long; c1 (camera) and a1 (voice) are the linked pair in every fixture.
 const LENGTH = 360;
 
-async function openEditor(page: Page) {
-  await page.goto('/');
+async function openEditor(page: Page, path = '/') {
+  await page.goto(path);
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
 }
 
@@ -27,29 +27,26 @@ type SavedClip = {
 
 // Reopens the demo as a version 5 file whose camera clip c1 (0 to 120) and voice clip a1 are one
 // link, as a simultaneous insertion would leave them. a1 starts and runs as asked.
-// `tail` splits c1 into a linked pair on its lane: c1 (0 to 20) and cTail (30 to 120).
+// `tail` splits c1 into a linked pair on its lane: c1 (0 to 20) and cTail (30 to 120); `music`
+// links the music clip a2 too, over the same 0 to 120; `path` opens the editor at another URL.
 async function openLinked(
   page: Page,
   voice: { start?: number; duration?: number; hidden?: true } = {},
-  tail = false,
+  { tail = false, music = false, path = '/' } = {},
 ) {
-  await openEditor(page);
+  await openEditor(page, path);
   const file = await savedProject(page);
   file.version = 5;
   file.tracks = DEFAULT_TRACKS;
-  for (const clip of file.clips as SavedClip[]) {
-    if (clip.id === 'c1') {
-      Object.assign(clip, { duration: tail ? 20 : 120, linkId: 'link-1' });
-      if (tail) file.clips.push({ ...clip, id: 'cTail', start: 30, duration: 90, offset: 30 });
-    }
-    if (clip.id === 'a1')
-      Object.assign(clip, {
-        start: voice.start ?? 0,
-        duration: voice.duration ?? 120,
-        linkId: 'link-1',
-        ...(voice.hidden && { hidden: true }),
-      });
-  }
+  const linked: Record<string, object> = {
+    c1: { duration: tail ? 20 : 120, linkId: 'link-1' },
+    a1: { start: 0, duration: 120, ...voice, linkId: 'link-1' },
+    ...(music && { a2: { start: 0, duration: 120, offset: 0, linkId: 'link-1' } }),
+  };
+  const clips = file.clips as SavedClip[];
+  for (const clip of clips) Object.assign(clip, linked[clip.id]);
+  const camera = clips.find((c) => c.id === 'c1')!;
+  if (tail) file.clips.push({ ...camera, id: 'cTail', start: 30, duration: 90, offset: 30 });
   await page.reload();
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
   await page.getByLabel('Open local project').setInputFiles({
@@ -107,7 +104,7 @@ test('a linked clip moves its members by the same frames as one undo step', asyn
 test('two linked members on one lane move without leaving a piece of either behind', async ({
   page,
 }) => {
-  await openLinked(page, {}, true);
+  await openLinked(page, {}, { tail: true });
   await dragClip(page, 'c1', 50);
   await expect.poll(() => start(page, 'c1')).toBeGreaterThan(30);
   const camera = ((await savedProject(page)).clips as SavedClip[]).filter(
@@ -129,6 +126,56 @@ test('a linked member on a locked lane refuses a move that only changes lane', a
   await expect(page.getByTestId('track-camera').locator('[data-clip="c1"]')).toHaveCount(1);
   await expect(page.getByTestId('track-screen').locator('[data-clip]')).toHaveCount(screen);
   await expect(undo(page)).toBeDisabled();
+});
+
+test('a linked move whose members would land on each other is refused whole', async ({ page }) => {
+  await openLinked(page, {}, { music: true });
+  // a1 dragged onto Music would cover a2, which travels with it on that lane.
+  await dragClip(page, 'a1', 10, 'music');
+  await expect(page.locator('.app-footer [role="status"]')).toContainText(
+    'Linked clips would overlap on Music. Nothing moved.',
+  );
+  await expect(page.getByTestId('track-voice').locator('[data-clip="a1"]')).toHaveCount(1);
+  expect([await start(page, 'a1'), await start(page, 'a2'), await start(page, 'c1')]).toEqual([
+    0, 0, 0,
+  ]);
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('the agent bridge cuts a linked clip with its members, and a locked member refuses', async ({
+  page,
+}) => {
+  await openLinked(page, {}, { path: '/?agent-test' });
+  type Snap = { ref: string; component: string; label?: string; offPage?: boolean }[];
+  const camera = async () =>
+    (
+      await page.evaluate(() =>
+        (window as unknown as { clipperAgent: { snapshot(): Snap } }).clipperAgent.snapshot(),
+      )
+    ).find((c) => c.label === 'A conversation at 0.0 seconds' && !c.offPage)!.ref;
+  const split = (ref: string) =>
+    page.evaluate(
+      (r) =>
+        (
+          window as unknown as { clipperAgent: { act(i: unknown): Promise<{ ok: boolean }> } }
+        ).clipperAgent.act({ steps: [{ ref: r, action: 'split', args: [2] }] }),
+      ref,
+    );
+  // A locked member holds the whole link: nothing is cut and the bridge says so.
+  await page.getByRole('button', { name: 'Lock Voiceover' }).click();
+  expect((await split(await camera())).ok).toBe(false);
+  await expect(undo(page)).toBeDisabled();
+  await page.getByRole('button', { name: 'Lock Voiceover' }).click();
+  expect((await split(await camera())).ok).toBe(true);
+  const clips = (await savedProject(page)).clips as SavedClip[];
+  const lane = (track: string) =>
+    clips.filter((c) => c.track === track).sort((a, b) => a.start - b.start);
+  const [cameraLeft, cameraRight] = lane('camera');
+  const [voiceLeft, voiceRight] = lane('voice');
+  expect([cameraRight.start, voiceRight.start]).toEqual([60, 60]);
+  expect([cameraLeft.linkId, voiceLeft.linkId]).toEqual(['link-1', 'link-1']);
+  expect(cameraRight.linkId).not.toBe('link-1');
+  expect(voiceRight.linkId).toBe(cameraRight.linkId);
 });
 
 test('each released drag is its own undo step, however soon it follows the last', async ({
