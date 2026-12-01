@@ -17,7 +17,7 @@ type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 const PAN_SNAP = 0.1;
 
 // The app's scrub-gesture callbacks a slider shares.
-type Scrub = {
+export type Scrub = {
   /**
    * A press starts a drag; the app ends it on that pointer's release, even after this unmounts.
    * With `reset` (Alt), the press is one discrete edit instead, refused on a control another
@@ -35,7 +35,7 @@ type Scrub = {
 // value set by script (untrusted). Each change carries its slider and the pointer that last acted
 // on it (`data-pointer`), so the app tells the held pointer's moves from another slider's or
 // another pointer's. A pointer's value passes through `snap` first.
-function gesture<T extends HTMLInputElement>(
+export function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
   scrub: Scrub,

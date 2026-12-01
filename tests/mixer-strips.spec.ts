@@ -485,6 +485,30 @@ test('Alt+click resets a track or master fader to 0 dB, one step, refused when l
   await expect(music).toHaveAttribute('aria-valuetext', locked);
 });
 
+test('Alt+click resets the transport and toolbar master gain to 0 dB, outside undo', async ({
+  page,
+}) => {
+  await openEditor(page);
+  // An undoable step the reset must not join or take: a zoom at the playhead.
+  await page.getByRole('button', { name: 'Add zoom at playhead' }).click();
+  for (const name of ['Master gain', 'Master output gain']) {
+    const slider = page.getByRole('slider', { name });
+    await slider.focus();
+    await slider.press('Home');
+    await expect(slider).toHaveAttribute('aria-valuetext', '-24 dB');
+    // Near the low end, so a plain click there would land far from 0 dB.
+    const box = (await slider.boundingBox())!;
+    await slider.click({ modifiers: ['Alt'], position: { x: box.width * 0.1, y: box.height / 2 } });
+    await expect(slider).toHaveAttribute('aria-valuetext', '0 dB');
+  }
+  await undo(page).click();
+  await expect(undo(page)).toBeDisabled();
+  await expect(page.getByRole('slider', { name: 'Master gain' })).toHaveAttribute(
+    'aria-valuetext',
+    '0 dB',
+  );
+});
+
 test('a track fader at its bottom stop reads -inf and adds nothing to the export', async ({
   page,
 }, info) => {

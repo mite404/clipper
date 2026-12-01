@@ -120,7 +120,7 @@ import {
   zoomsOverlap,
 } from './timeline-model';
 import { BackdropControls } from './BackdropControls';
-import { Mixer } from './Mixer';
+import { Mixer, gesture, type Scrub } from './Mixer';
 import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
 import { classifyChange, isCursorStep, sameCursor, type Gesture, type UndoStep } from './history';
@@ -1518,17 +1518,20 @@ function TransportMeter({
 }
 
 // The recording gain's horizontal surface: the transport and the timeline toolbar hold one
-// instance each of the same control, never both in the toolbar's view at once.
+// instance each of the same control, never both in the toolbar's view at once. Its drags and its
+// Alt+click reset to 0 dB are owned like the mixer master's, outside undo.
 function MasterGainSlider({
   className,
   label,
   gain,
   onGain,
+  scrub,
 }: {
   className: string;
   label: string;
   gain: number;
   onGain: (db: number) => void;
+  scrub: Scrub;
 }) {
   return (
     <label className={className}>
@@ -1541,7 +1544,7 @@ function MasterGainSlider({
         step={GAIN_LIMITS.step}
         value={gain}
         aria-valuetext={`${gain} dB`}
-        onChange={(event) => onGain(Number(event.target.value))}
+        {...gesture(false, onGain, scrub)}
       />
       <output>{gain} dB</output>
     </label>
@@ -2067,6 +2070,7 @@ export function App() {
       moving.current = false;
     }
   };
+  const scrub: Scrub = { onScrubStart: scrubStart, onScrubMove: scrubMove };
   // A dirty drag is a step waiting to happen, so Undo is ready: it ends the drag, then takes it back.
   const openDrag = scrubbing.current;
   const canUndo =
@@ -3537,6 +3541,7 @@ export function App() {
                 label="Master gain"
                 gain={recordingGain}
                 onGain={setMasterGain}
+                scrub={scrub}
               />
               <IconButton
                 label="Audio mixer"
@@ -3612,6 +3617,7 @@ export function App() {
                 label="Master output gain"
                 gain={recordingGain}
                 onGain={setMasterGain}
+                scrub={scrub}
               />
             )}
           </div>
