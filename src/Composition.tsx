@@ -198,15 +198,18 @@ function TrackBus({
 // the last project's picture.
 const pictureKey = (clip: Clip, asset: Asset) => `${clip.id} ${asset.url}`;
 
-// A still posts its picture each time a source loads. A bitmap whose element has moved on to
-// another source while it decoded is stale, and is dropped.
+// Every picture reaches the worker here. One whose element unmounted, or moved on to another
+// source, while it decoded is stale: the worker has pruned that key, so it is closed instead.
+function post(media: HTMLElement, clip: string, picture: VideoFrame | ImageBitmap, worker: Worker) {
+  if (!media.isConnected || media.dataset.picture !== clip) return picture.close();
+  worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
+}
+
+// A still posts its picture each time a source loads.
 function feedStill(media: HTMLImageElement, worker: Worker) {
   const send = () => {
     const clip = media.dataset.picture!;
-    void createImageBitmap(media).then((picture) => {
-      if (media.dataset.picture !== clip) return picture.close();
-      worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
-    });
+    void createImageBitmap(media).then((picture) => post(media, clip, picture, worker));
   };
   if (media.complete && media.naturalWidth) send();
   media.addEventListener('load', send);
@@ -215,21 +218,18 @@ function feedStill(media: HTMLImageElement, worker: Worker) {
 // A video posts a frame each time it presents one; a paused video presents none, so a load or a
 // seek posts the frame it settles on too.
 function feedVideo(media: HTMLVideoElement, worker: Worker) {
-  const post = () => {
-    if (media.readyState < 2) return;
-    const picture = new VideoFrame(media);
-    const clip = media.dataset.picture!;
-    worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
+  const send = () => {
+    if (media.readyState >= 2) post(media, media.dataset.picture!, new VideoFrame(media), worker);
   };
   const next = () => {
     if (!media.isConnected) return;
-    post();
+    send();
     media.requestVideoFrameCallback(next);
   };
   media.requestVideoFrameCallback(next);
-  media.addEventListener('loadeddata', post);
-  media.addEventListener('seeked', post);
-  post();
+  media.addEventListener('loadeddata', send);
+  media.addEventListener('seeked', send);
+  send();
 }
 
 // The posts that keep the preview worker's pictures current. Each element is wired once; it

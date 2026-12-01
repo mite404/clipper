@@ -481,3 +481,49 @@ test('the worker holds only the pictures of mounted clips and the cursors of the
   await expect.poll(async () => (await held(page)).pictures).toBeLessThanOrEqual(mounted);
   expect((await held(page)).cursors).toBe(0); // → the stills carry no cursor
 });
+
+// A still whose decode ends after its element unmounted must not leave a picture in the worker.
+test('a still decoded after its clip unmounted leaves no picture behind', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept());
+  // Each still decode takes 800 ms, so it lands after the seek below has unmounted its element.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    window.createImageBitmap = ((...args: Parameters<typeof createImageBitmap>) =>
+      args[0] instanceof HTMLImageElement
+        ? new Promise((resolve) => setTimeout(() => resolve(decode(...args)), 800))
+        : decode(...args)) as typeof createImageBitmap;
+  });
+  await openEditor(page);
+  const text = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [320, 180];
+    const paint = canvas.getContext('2d')!;
+    const media = ['#ff0000', '#0000ff'].map((colour, index) => {
+      paint.fillStyle = colour;
+      paint.fillRect(0, 0, 320, 180);
+      return { id: `s${index}`, kind: 'image', name: `s${index}.png`, data: canvas.toDataURL() };
+    });
+    return JSON.stringify({
+      version: 3,
+      fps: 30,
+      clips: media.map(({ id }, index) => ({
+        id,
+        assetId: id,
+        track: 'screen',
+        start: index * 300,
+        duration: 60,
+        offset: 0,
+      })),
+      zooms: [],
+      muted: [],
+      layout: { radius: 0, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50 },
+      media,
+    });
+  });
+  await openProject(page, text);
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('330');
+  await expect(page.locator('[data-picture]')).toHaveCount(1);
+  await page.waitForTimeout(2000); // → every delayed decode has landed
+  const mounted = await page.locator('[data-picture]').count();
+  expect((await held(page)).pictures).toBeLessThanOrEqual(mounted);
+});
