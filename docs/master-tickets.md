@@ -267,7 +267,8 @@ Mite set this order on 2026-11-30. It replaces any older ordering below where th
    follow-up outside CLIP-33 (right-split ids grow `<id>-<frame>` on main). U0, 2a' and 2b reviewer
    LAND (Astra T-1ba8a5c7; 2a' after two CHANGES rounds); accepted 2026-12-01 on `39400fa` as
    `8b41b22`, `f67c18c`, `7b7d4a7` (files byte-identical to the reviewed trees except a union in
-   `history.test.ts`); full gates and sweep 349/349
+   `history.test.ts`); full gates and sweep 349/349; delivered at `77caed9`, exact-SHA CI46545856428
+   green
 4. [CLIP-34](#clip-34) transcript-suggested silence and filler cuts
 5. [CLIP-50](#clip-50) mixer channel strips
 6. [CLIP-52](#clip-52) preview quality renders at a real lower resolution (owner request 2026-12-01)
@@ -834,7 +835,7 @@ against `aa6db5b`.
 | Owner                    | Paths                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Media-pool views         | UI-8 reference/source research only; canonical T-fd12a7e5; exact-path grant before edits (UI-7 delivered)                                                                                                                                                                                                                                                                                         |
-| Track targets/visibility | UI-9 research only; canonical T-cbade74d, insertion/model contract and exact-path grant before edits                                                                                                                                                                                                                                                                                              |
+| Track targets/visibility | UI-9 queued for the design lane (T-cbade74d archived 2026-12-01; contract artifact 7b5e77c8, rev 8), insertion/model contract and exact-path grant before edits                                                                                                                                                                                                                                   |
 | Queue implementation     | Queue/docs and acceptance; sole main push slot                                                                                                                                                                                                                                                                                                                                                    |
 | Light implementation     | REF-37 frame-store: `src/App.tsx` frame tick, zoom fallback, timecode, end check and playhead hunks; `src/Timeline.tsx` playhead only; new `src/frame-store.ts`, `src/frame-store.test.ts`                                                                                                                                                                                                        |
 | Design implementation    | CLIP-50, in an independent checkout of `47973bd`: `src/App.tsx`, `src/Composition.tsx`, `src/Mixer.stories.tsx`, `src/Mixer.tsx`, `src/audio-meter.ts`, `src/components.tsx`, `src/export.ts`, `src/project.test.ts`, `src/project.ts`, `src/scrub-audio.test.ts`, `src/scrub-audio.ts`, `src/styles.css`, `src/timeline-model.ts`, `tests/mixer-strips.spec.ts`, `tests/transport-audio.spec.ts` |
@@ -1634,7 +1635,12 @@ the 450 ms gap did not recur in 20 cold plays) and the sole reviewer T-1ba8a5c7 
 through `ebe94c8` LAND after five rounds on the mixer's horizontal scrolling. The final round
 removed all scripted scrolling for native focus scrolling with scroll padding. Coordinator ruling:
 clicking a slider already partly visible at the strips' edge and pressing arrows does not scroll it.
-CLIP-50 waits for acceptance after CLIP-21, CLIP-42 and CLIP-22.
+CLIP-50 waits for acceptance after CLIP-21, CLIP-42 and CLIP-22. Rebased 2026-12-01 onto the
+captions stack (one pan/voice union in `project.ts`/`timeline-model.ts`, reviewer LAND), plus
+coordinator fix `6851df5` moving the audio-track parse into one helper after the union broke
+Fallow's CRAP limit (reviewer LAND). Accepted on `77caed9`: sweep 358/359, only the known
+`performance.spec.ts:48` cadence miss (rafP75 66.7 ms, as on unchanged main); static gates, unit
+751/751 and build on the final tree.
 
 [CLIP-51](#clip-51) was promoted on 2026-11-21. The canonical preview owner verified product
 `41039a9` after [green exact-SHA CI][clip51-ci], with `1b81360` retained for rollback. Public Chrome
@@ -1834,8 +1840,9 @@ and leave unrelated clips fixed. No ripple or cross-track reassignment. The owne
 request supersedes the previous no-linking restriction: add a link/unlink toggle above the Tracks
 column so associated audio moves with its video. The supplied icon reference and exact request are
 in the
-[existing movement thread](https://ampcode.com/threads/T-e625cc4d-8431-4df9-b146-0869cf28ac8b).
-Current insertion creates independent clips; no A/V association identity exists yet. Do not infer
+[existing movement thread](https://ampcode.com/threads/T-e625cc4d-8431-4df9-b146-0869cf28ac8b)
+(archived 2026-12-01; the owner's settled linking contract replaces its proposals). Current
+insertion creates independent clips; no A/V association identity exists yet. Do not infer
 association from neighboring tracks, equal starts or the same asset alone. The existing owner must
 scope explicit association creation, split/trim lifecycle and legacy persistence, plus toggle
 default/scope, reciprocal movement and linked-group bounds/collision behavior before source grant.
