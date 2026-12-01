@@ -1,0 +1,356 @@
+/* Publish dialog: Clipper dialog tokens (see .help-dialog in styles.css) applied to ui-sdk parts. */
+.pd-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #070a0dc9;
+  backdrop-filter: blur(5px);
+  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pd-backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+
+/* The dialog element is a transparent frame; the form and the preview are the two surfaces. */
+.pd-root {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  inset: 0;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  padding: 20px;
+  max-width: none;
+  max-height: 100dvh;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  transition:
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    scale 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pd-root::backdrop {
+  background: transparent;
+}
+.pd-root:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  scale: 0.96;
+}
+.pd-root[data-ending-style] {
+  transition-duration: 150ms;
+}
+
+.pd-surface {
+  background: #24272a;
+  border: 1px solid #ffffff18;
+  border-radius: 13px;
+  box-shadow: 0 20px 80px #0009;
+}
+.pd-form {
+  width: 440px;
+  padding: 24px 26px 22px;
+  display: flex;
+  flex-direction: column;
+}
+.pd-preview {
+  width: 420px;
+  padding: 18px 20px 20px;
+}
+.pd-form h2 {
+  font-weight: 500;
+  font-size: 24px;
+  letter-spacing: -0.7px;
+}
+.pd-form > p {
+  font-size: 11px;
+  color: #8f99a3;
+  margin: 8px 0 18px;
+}
+.pd-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 16px;
+}
+.pd-field > :not(.pd-seg) {
+  align-self: stretch;
+}
+.pd-label {
+  font-size: 10px;
+  font-weight: 550;
+  color: #aab2bd;
+  letter-spacing: 0.2px;
+  margin-bottom: 7px;
+}
+.pd-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Segmented control: ui-sdk parts, Clipper chip colors, indicator slides to the checked item. */
+.pd-seg {
+  position: relative;
+  display: inline-flex;
+  isolation: isolate;
+  border: 1px solid #ffffff12;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #252729;
+}
+.pd-seg-indicator {
+  position: absolute;
+  z-index: -1;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  background: #313038;
+  transition-property: left, width;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pd-seg-item {
+  background: transparent;
+  padding: 6px 12px;
+  font-size: 10px;
+  color: #8f969e;
+  border-right: 1px solid #ffffff12;
+  transition: color 150ms ease;
+}
+.pd-seg-item:last-of-type {
+  border-right: 0;
+}
+.pd-seg-item[data-checked] {
+  color: #d6cce6;
+}
+.pd-seg-item[data-disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pd-seg-item:not([data-checked], [data-disabled]):hover {
+    color: #d1d5dc;
+  }
+}
+
+.pd-composer {
+  position: relative;
+}
+.pd-composer textarea {
+  color: #d8dae0;
+  background: #252729;
+  border: 1px solid #ffffff12;
+  font: inherit;
+  width: 100%;
+  resize: none;
+  min-height: 124px;
+  padding: 10px 10px 30px;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 6px;
+}
+.pd-counter {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.pd-counter[data-over] {
+  color: #f08a8a;
+}
+
+.pd-media-card {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 8px;
+  margin-top: 8px;
+  background: #252729;
+  border: 1px solid #ffffff12;
+  border-radius: 5px;
+}
+.pd-media-card img {
+  width: 64px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid #ffffff14;
+}
+.pd-media-card div {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.pd-media-card b {
+  display: block;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pd-media-card span {
+  color: var(--muted-foreground);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9px;
+}
+.pd-alt-input {
+  width: 100%;
+  padding: 7px 8px;
+  font-size: 10px;
+  margin-top: 7px;
+}
+.pd-note {
+  font-size: 9px;
+  line-height: 1.5;
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid #ffffff0e;
+  background: #ffffff06;
+  color: #9aa1ab;
+}
+.pd-note[data-tone='warn'] {
+  background: #f0c36a12;
+  border-color: #f0c36a30;
+  color: #e6c98a;
+}
+.pd-note[data-tone='error'] {
+  background: #f08a8a12;
+  border-color: #f08a8a30;
+  color: #f0a0a0;
+}
+
+.pd-cost {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  color: #aab2bd;
+}
+.pd-cost dt {
+  font-weight: 550;
+}
+.pd-cost dd {
+  margin: 0;
+  font-family: 'IBM Plex Mono', monospace;
+  text-align: right;
+}
+.pd-cost .pd-cost-lines {
+  grid-column: 1 / -1;
+  font-family: inherit;
+  text-align: left;
+  font-size: 9px;
+  color: var(--muted-foreground);
+}
+
+.pd-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.pd-actions .pd-primary {
+  margin-left: auto;
+  min-width: 150px;
+}
+.pd-text-button {
+  color: #8f969e;
+  background: transparent;
+  padding: 6px 3px;
+  font-size: 10px;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+.pd-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--green);
+  color: #253321;
+  padding: 10px 14px;
+  border: 1px solid #d3e2cb;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pd-text-button:not(:disabled):hover {
+    color: #d1d5dc;
+    background: #ffffff06;
+  }
+}
+
+/* Preview panel */
+.pd-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.pd-preview-head h3 {
+  font-size: 13px;
+  font-weight: 550;
+}
+.pd-stage {
+  border-radius: 9px;
+  padding: 14px;
+  background: #1a1c1e;
+  border: 1px solid #ffffff0e;
+}
+.pd-foot {
+  font-size: 9px;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+  margin-top: 12px;
+}
+
+/* The post is a PNG from xeet, drawn at 2x; the stage only frames it. */
+.pd-shot {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: 12px;
+}
+.pd-rendering {
+  font-size: 10px;
+  color: var(--muted-foreground);
+  padding: 40px 0;
+  text-align: center;
+}
+
+@media (max-width: 920px) {
+  .pd-root {
+    flex-direction: column;
+    align-items: center;
+  }
+  .pd-form,
+  .pd-preview {
+    width: min(440px, 100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pd-root:is([data-starting-style], [data-ending-style]) {
+    scale: 1;
+  }
+}
+
+.pd-frame {
+  width: 100%;
+  accent-color: #b2a0ed;
+}
