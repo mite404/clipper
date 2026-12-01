@@ -81,7 +81,7 @@ journeys cannot accidentally target a stale shared preview.
   unsaved-edit guards, save recovery and UI-driven HD/4K export in MP4, MOV and WebM.
 - `storybook` builds and tests the shared library and its stress states (`storybook.spec.ts` only).
 - `publish` runs `publish.spec.ts`: the Publish dialog in Storybook and the editor, and the post
-  page its preview link opens, served from a fresh `npm run build:share`.
+  page its preview link opens, built fresh into the run's own directory.
 - `performance` builds production code and repeats the responsiveness assertions five times.
 - `all` builds every preview, including the post page, and discovers the entire existing suite,
   including new spec files. It is the only command that runs these specs: `controls.spec.ts`,

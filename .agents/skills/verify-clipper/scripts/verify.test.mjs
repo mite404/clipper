@@ -21,6 +21,7 @@ test('CI and isolated projects send UI journeys to production and source fixture
       BASE_URL: 'http://127.0.0.1:4317',
       PERF_URL: 'http://127.0.0.1:4318',
       STORYBOOK_URL: 'http://127.0.0.1:4319',
+      SHARE_URL: 'http://127.0.0.1:4320',
       VERIFY_JOURNEY: 'all',
       VERIFY_BUILD_DIR: '/tmp/clipper-target-test',
       VERIFY_PRODUCTION: '1',

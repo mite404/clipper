@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import base, { shareServer } from '../../../../playwright.config.ts';
+import base from '../../../../playwright.config.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const journey = process.env.VERIFY_JOURNEY;
@@ -13,22 +13,20 @@ if (journey === 'export' || journey === 'all')
     cwd: root,
     reuseExistingServer: false,
   });
-for (const [enabled, url, directory] of [
+// Each preview serves this run's own build, so overlapping runs never share output files.
+for (const [enabled, url, directory, mode = ''] of [
   [process.env.VERIFY_PRODUCTION === '1', process.env.PERF_URL, 'editor'],
   [['storybook', 'publish', 'all'].includes(journey), process.env.STORYBOOK_URL, 'storybook'],
+  [['publish', 'all'].includes(journey), process.env.SHARE_URL, 'share', ' --mode share'],
 ]) {
   if (enabled)
     servers.push({
-      command: `node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${new URL(url).port} --strictPort --outDir ${JSON.stringify(path.join(build, directory))}`,
+      command: `node node_modules/vite/bin/vite.js preview${mode} --host 127.0.0.1 --port ${new URL(url).port} --strictPort --outDir ${JSON.stringify(path.join(build, directory))}`,
       url,
       cwd: root,
       reuseExistingServer: false,
     });
 }
-// ponytail: build:share writes the repo's dist-share, so two runs that share it must not overlap;
-// build into the run's scratch directory if parallel publish runs are ever needed.
-if (journey === 'publish' || journey === 'all')
-  servers.push({ ...shareServer, cwd: root, reuseExistingServer: false });
 
 export default {
   ...base,

@@ -28,9 +28,9 @@ const journeys = {
   delivery: { specs: ['refinements.spec.ts'], grep: 'reopens|malformed', production: true },
   export: { specs: ['export.spec.ts'], tools: true },
   storybook: { specs: ['storybook.spec.ts'], storybook: true },
-  publish: { specs: ['publish.spec.ts'], production: true, storybook: true },
+  publish: { specs: ['publish.spec.ts'], production: true, storybook: true, share: true },
   performance: { specs: ['performance.spec.ts'], production: true, repeat: 5 },
-  all: { specs: [], tools: true, production: true, storybook: true },
+  all: { specs: [], tools: true, production: true, storybook: true, share: true },
 };
 
 function help() {
@@ -158,6 +158,18 @@ async function run(journey, name) {
       ) {
         throw new Error('Production build failed. See run.log.');
       }
+    }
+    if (journey.share) {
+      const outDir = path.join(scratch, 'share');
+      const args = [
+        'node_modules/vite/bin/vite.js',
+        'build',
+        '--mode',
+        'share',
+        '--outDir',
+        outDir,
+      ];
+      if (await command(args)) throw new Error('Post page build failed. See run.log.');
     }
     if (journey.storybook) {
       if (
