@@ -31,6 +31,7 @@ import {
 } from './stage';
 import {
   audible,
+  covers,
   gainFactor,
   paintOrder,
   shownTracks,
@@ -39,11 +40,11 @@ import {
   type TrackDef,
   type Zoom,
 } from './timeline-model';
-import { cursorFrame } from './cursor-render';
+import { cursorFrame, decodeCursorImages } from './cursor-render';
 import { cursorBlurOffsets } from './motion-blur';
+import type { PreviewMessage, PreviewState } from './preview-worker';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
-import { loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
 
 export type CompositionProps = {
@@ -190,33 +191,127 @@ function TrackBus({
   );
 }
 
-// The captions on one canvas over every layer, drawn by the painter the export uses, so the two
-// place the same rows in the same box. The canvas is cleared and drawn again on each frame.
-function CaptionCanvas({ captions, layout }: { captions?: Captions; layout: Layout }) {
+// A still posts its picture once it has loaded.
+function feedStill(media: HTMLImageElement, clip: string, worker: Worker) {
+  const send = () =>
+    void createImageBitmap(media).then((picture) =>
+      worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]),
+    );
+  if (media.complete) send();
+  else media.addEventListener('load', send, { once: true });
+}
+
+// A video posts a frame each time it presents one; a paused video presents none, so a load or a
+// seek posts the frame it settles on too.
+function feedVideo(media: HTMLVideoElement, clip: string, worker: Worker) {
+  const post = () => {
+    if (media.readyState < 2) return;
+    const picture = new VideoFrame(media);
+    worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
+  };
+  const next = () => {
+    if (!media.isConnected) return;
+    post();
+    media.requestVideoFrameCallback(next);
+  };
+  media.requestVideoFrameCallback(next);
+  media.addEventListener('loadeddata', post);
+  media.addEventListener('seeked', post);
+  post();
+}
+
+// The posts that keep the preview worker's pictures current. Each element is wired once, by its
+// `data-picture`.
+function feed(root: Element, worker: Worker, fed: WeakSet<Element>) {
+  for (const media of root.querySelectorAll<HTMLVideoElement | HTMLImageElement>(
+    '[data-picture]',
+  )) {
+    if (fed.has(media)) continue;
+    fed.add(media);
+    const wire = media instanceof HTMLImageElement ? feedStill : feedVideo;
+    wire(media as HTMLImageElement & HTMLVideoElement, media.dataset.picture!, worker);
+  }
+}
+
+// The whole picture on one canvas, backed at the composition size (the output divided by the
+// preview quality) and stretched to the stage's box. A worker paints it with export's painters:
+// backdrop, shadows, masks, layers, the zoom camera, the cursor and captions. The DOM stage beside
+// it stays laid out, transparent, for Remotion's media clock, hit-testing and geometry.
+function PreviewCanvas({
+  clips,
+  captions,
+  assets,
+  layout,
+  tracks,
+  camera,
+  offsets,
+}: Pick<CompositionProps, 'clips' | 'captions' | 'assets' | 'layout' | 'tracks'> & {
+  camera: { scale: number; x: number; y: number };
+  /** The cursor blur's sub-sample offsets in timeline frames, [0] when sharp. */
+  offsets: number[];
+}) {
   const frame = useCurrentFrame();
   const size = useVideoConfig();
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [fontReady, setFontReady] = useState(0);
-  const shown = showsCaptions(captions);
-  useEffect(() => {
-    if (shown) void loadCaptionFont(captions).then(() => setFontReady((n) => n + 1));
-  }, [shown, captions]);
+  const worker = useRef<Worker | null>(null);
+  const fed = useRef(new WeakSet<Element>());
+  // A layout effect, declared first, so the worker exists before the first state post below.
   useLayoutEffect(() => {
-    const context = canvas.current?.getContext('2d');
-    if (!context) return;
-    const stage = stageSize(layout);
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, size.width, size.height);
-    context.setTransform(size.width / stage.width, 0, 0, size.width / stage.width, 0, 0);
-    paintCaptions(context, captions, frame, stage);
-  }, [captions, layout, frame, size.width, size.height, fontReady]);
-  if (!shown) return null;
+    const w = new Worker(new URL('./preview-worker.ts', import.meta.url), { type: 'module' });
+    const offscreen = canvas.current!.transferControlToOffscreen();
+    w.postMessage({ canvas: offscreen } satisfies PreviewMessage, [offscreen]);
+    worker.current = w;
+    // The measurement page asks the worker for its draw log through the canvas.
+    Object.assign(canvas.current!, { previewWorker: w });
+    return () => w.terminate();
+  }, []);
+  useEffect(() => {
+    void decodeCursorImages(assets).then(async (images) => {
+      const cursors = await Promise.all(
+        [...images].map(
+          async ([url, image]) => [url, await createImageBitmap(image)] as [string, ImageBitmap],
+        ),
+      ); // → [data URL, bitmap][]
+      worker.current?.postMessage(
+        { cursors } satisfies PreviewMessage,
+        cursors.map(([, bitmap]) => bitmap),
+      );
+    });
+  }, [assets]);
+  useLayoutEffect(() => {
+    const w = worker.current!;
+    feed(canvas.current!.parentElement!, w, fed.current);
+    // The covering visual clips in edit order, as export collects them.
+    const layers = clips.flatMap((clip) => {
+      const asset = assets.find((a) => a.id === clip.assetId);
+      const visual = tracks.some((t) => t.id === clip.track && t.kind === 'visual');
+      if (!asset || !visual || !covers(clip, frame)) return [];
+      const { width, height } = asset;
+      const sizing = { fit: clip.fit, scale: clip.scale };
+      return [{ clip: clip.id, track: clip.track, sizing, size: { width, height } }];
+    });
+    const state: PreviewState = {
+      layout,
+      tracks,
+      camera,
+      layers,
+      cursors: offsets.flatMap((offset) => {
+        const cursor = cursorFrame(clips, assets, frame + offset, layout, tracks);
+        return cursor ? [cursor] : [];
+      }),
+      captions,
+      frame,
+      clips: clips.map((clip) => clip.id),
+      width: size.width,
+      height: size.height,
+    };
+    w.postMessage({ state } satisfies PreviewMessage);
+  });
   return (
     <canvas
       ref={canvas}
-      data-testid="caption-canvas"
-      width={size.width}
-      height={size.height}
+      data-testid="preview-canvas"
+      data-backing={`${size.width}x${size.height}`}
       style={{
         position: 'absolute',
         inset: 0,
@@ -273,155 +368,168 @@ export function Composition({
     });
   }, []);
   return (
-    <AbsoluteFill
-      style={{
-        background: fillCss(layout),
-        color: '#fff',
-      }}
-    >
-      <MeterTap onMeter={onMeter} />
-      {paintOrder(shownTracks(tracks), layout.mode === 'pip').map(({ id, role, placeholder }) => {
-        const mask = maskRect(role, layout, size); // → actual render-pixel rect
-        const view = cameraTransform(mask, role === 'screen' ? camera : undefined); // → affine
-        const crop = cropPosition(role, layout); // → percent
-        const contentTransform = () =>
-          role === 'camera' && layout.cameraMirrored
-            ? 'translateX(100%) scaleX(-1)'
-            : `translate(${view.x - mask.x}px, ${view.y - mask.y}px) scale(${view.scale})`;
-        return (
-          <div
-            key={id}
-            data-testid={`${id}-mask`}
-            data-role={role}
-            // A drop hit test passes through the stage's own transparent wrappers.
-            data-hit-through={!placeholder}
-            style={{
-              position: 'absolute',
-              left: mask.x,
-              top: mask.y,
-              width: mask.width,
-              height: mask.height,
-              borderRadius: role === 'background' ? 0 : layout.radius * scale,
-              overflow: 'hidden',
-              boxShadow: maskShadowCss(role, layout, scale),
-              ...(placeholder && { background: '#10181b' }),
-            }}
-          >
+    <>
+      {/* Laid out as the picture is, never painted: the canvas below draws it. */}
+      <AbsoluteFill
+        style={{
+          background: fillCss(layout),
+          color: '#fff',
+          opacity: 0,
+        }}
+      >
+        <MeterTap onMeter={onMeter} />
+        {paintOrder(shownTracks(tracks), layout.mode === 'pip').map(({ id, role, placeholder }) => {
+          const mask = maskRect(role, layout, size); // → actual render-pixel rect
+          const view = cameraTransform(mask, role === 'screen' ? camera : undefined); // → affine
+          const crop = cropPosition(role, layout); // → percent
+          const contentTransform = () =>
+            role === 'camera' && layout.cameraMirrored
+              ? 'translateX(100%) scaleX(-1)'
+              : `translate(${view.x - mask.x}px, ${view.y - mask.y}px) scale(${view.scale})`;
+          return (
             <div
-              data-testid={`${id}-content`}
-              data-hit-through
+              key={id}
+              data-testid={`${id}-mask`}
+              data-role={role}
+              // A drop hit test passes through the stage's own transparent wrappers.
+              data-hit-through={!placeholder}
               style={{
-                width: '100%',
-                height: '100%',
-                transform: contentTransform(),
-                transformOrigin: '0 0',
+                position: 'absolute',
+                left: mask.x,
+                top: mask.y,
+                width: mask.width,
+                height: mask.height,
+                borderRadius: role === 'background' ? 0 : layout.radius * scale,
+                overflow: 'hidden',
+                boxShadow: maskShadowCss(role, layout, scale),
+                ...(placeholder && { background: '#10181b' }),
               }}
             >
+              <div
+                data-testid={`${id}-content`}
+                data-hit-through
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  transform: contentTransform(),
+                  transformOrigin: '0 0',
+                }}
+              >
+                {clips
+                  .filter((clip) => clip.track === id)
+                  .map((clip) => {
+                    const asset = assets.find((a) => a.id === clip.assetId);
+                    if (!asset) return null;
+                    const cover = clipRect(mask, asset, crop, clip);
+                    const style = {
+                      position: 'absolute' as const,
+                      left: cover.x,
+                      top: cover.y,
+                      width: cover.width,
+                      height: cover.height,
+                    };
+                    return (
+                      <Sequence
+                        key={clip.id}
+                        from={clip.start}
+                        durationInFrames={clip.duration}
+                        premountFor={30}
+                        postmountFor={30}
+                      >
+                        {asset.kind === 'image' ? (
+                          <Img data-picture={clip.id} src={asset.url} alt="" style={style} />
+                        ) : (
+                          <Video
+                            data-picture={clip.id}
+                            src={asset.url}
+                            trimBefore={clip.offset}
+                            muted
+                            pauseWhenBuffering
+                            style={style}
+                          />
+                        )}
+                      </Sequence>
+                    );
+                  })}
+                {cursors.map(
+                  (cursor, index) =>
+                    cursor?.track === id && (
+                      <Img
+                        key={index}
+                        data-testid="cursor-preview"
+                        src={cursor.imageDataUrl}
+                        alt=""
+                        draggable={false}
+                        style={{
+                          position: 'absolute',
+                          left: cursor.x,
+                          top: cursor.y,
+                          width: cursor.width,
+                          height: cursor.height,
+                          transform: `rotate(${cursor.rotation}deg)`,
+                          transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
+                          pointerEvents: 'none',
+                          ...(cursors.length > 1 && { opacity: 1 / cursors.length }),
+                        }}
+                      />
+                    ),
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {tracks
+          .filter((track): track is Extract<TrackDef, { kind: 'audio' }> => track.kind === 'audio')
+          .map((track) => (
+            <TrackBus
+              key={track.id}
+              track={track.id}
+              pan={track.pan ?? 0}
+              bus={buses.get(track.id)}
+              onBus={registerBus}
+              onTrackMeter={onTrackMeter}
+            >
               {clips
-                .filter((clip) => clip.track === id)
+                .filter((clip) => clip.track === track.id)
                 .map((clip) => {
                   const asset = assets.find((a) => a.id === clip.assetId);
-                  if (!asset) return null;
-                  const cover = clipRect(mask, asset, crop, clip);
-                  const style = {
-                    position: 'absolute' as const,
-                    left: cover.x,
-                    top: cover.y,
-                    width: cover.width,
-                    height: cover.height,
-                  };
                   return (
-                    <Sequence
-                      key={clip.id}
-                      from={clip.start}
-                      durationInFrames={clip.duration}
-                      premountFor={30}
-                      postmountFor={30}
-                    >
-                      {asset.kind === 'image' ? (
-                        <Img src={asset.url} alt="" style={style} />
-                      ) : (
-                        <Video
+                    asset &&
+                    asset.hasAudio && (
+                      <Sequence
+                        key={clip.id}
+                        from={clip.start}
+                        durationInFrames={clip.duration}
+                        layout="none"
+                      >
+                        <Audio
                           src={asset.url}
                           trimBefore={clip.offset}
-                          muted
-                          pauseWhenBuffering
-                          style={style}
+                          // Amplification above 1 needs the Web Audio path; every clip takes it so a
+                          // pooled audio element never changes route.
+                          useWebAudioApi
+                          volume={
+                            audible(clip.track, muted, solo)
+                              ? gains.get(clip.track)! * gainFactor(clip.gain)
+                              : 0
+                          }
                         />
-                      )}
-                    </Sequence>
+                      </Sequence>
+                    )
                   );
                 })}
-              {cursors.map(
-                (cursor, index) =>
-                  cursor?.track === id && (
-                    <Img
-                      key={index}
-                      data-testid="cursor-preview"
-                      src={cursor.imageDataUrl}
-                      alt=""
-                      draggable={false}
-                      style={{
-                        position: 'absolute',
-                        left: cursor.x,
-                        top: cursor.y,
-                        width: cursor.width,
-                        height: cursor.height,
-                        transform: `rotate(${cursor.rotation}deg)`,
-                        transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
-                        pointerEvents: 'none',
-                        ...(cursors.length > 1 && { opacity: 1 / cursors.length }),
-                      }}
-                    />
-                  ),
-              )}
-            </div>
-          </div>
-        );
-      })}
-      {tracks
-        .filter((track): track is Extract<TrackDef, { kind: 'audio' }> => track.kind === 'audio')
-        .map((track) => (
-          <TrackBus
-            key={track.id}
-            track={track.id}
-            pan={track.pan ?? 0}
-            bus={buses.get(track.id)}
-            onBus={registerBus}
-            onTrackMeter={onTrackMeter}
-          >
-            {clips
-              .filter((clip) => clip.track === track.id)
-              .map((clip) => {
-                const asset = assets.find((a) => a.id === clip.assetId);
-                return (
-                  asset &&
-                  asset.hasAudio && (
-                    <Sequence
-                      key={clip.id}
-                      from={clip.start}
-                      durationInFrames={clip.duration}
-                      layout="none"
-                    >
-                      <Audio
-                        src={asset.url}
-                        trimBefore={clip.offset}
-                        // Amplification above 1 needs the Web Audio path; every clip takes it so a
-                        // pooled audio element never changes route.
-                        useWebAudioApi
-                        volume={
-                          audible(clip.track, muted, solo)
-                            ? gains.get(clip.track)! * gainFactor(clip.gain)
-                            : 0
-                        }
-                      />
-                    </Sequence>
-                  )
-                );
-              })}
-          </TrackBus>
-        ))}
-      <CaptionCanvas captions={captions} layout={layout} />
-    </AbsoluteFill>
+            </TrackBus>
+          ))}
+      </AbsoluteFill>
+      <PreviewCanvas
+        clips={clips}
+        captions={captions}
+        assets={assets}
+        layout={layout}
+        tracks={tracks}
+        camera={camera}
+        offsets={offsets}
+      />
+    </>
   );
 }

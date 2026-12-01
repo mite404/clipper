@@ -116,9 +116,11 @@ export function captionGlyphs({ items }: Captions): string {
  * Wait for the bundled font, with the glyphs the captions need, so no frame is set in a fallback.
  * Without text the browser loads only the Latin subset, never the extended one.
  */
-export async function loadCaptionFont(captions: Captions | undefined): Promise<void> {
-  if (showsCaptions(captions))
-    await document.fonts.load(FONT(captions.style.size), captionGlyphs(captions));
+export async function loadCaptionFont(
+  captions: Captions | undefined,
+  fonts: FontFaceSet = document.fonts,
+): Promise<void> {
+  if (showsCaptions(captions)) await fonts.load(FONT(captions.style.size), captionGlyphs(captions));
 }
 
 /**
@@ -128,7 +130,7 @@ export async function loadCaptionFont(captions: Captions | undefined): Promise<v
  * nothing for no captions, hidden captions, or a frame between captions.
  */
 export function paintCaptions(
-  context: CanvasRenderingContext2D,
+  context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   captions: Captions | undefined,
   frame: number,
   stage: Stage,

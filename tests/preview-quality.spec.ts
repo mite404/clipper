@@ -12,8 +12,8 @@ async function openEditor(page: Page) {
 
 const quality = (page: Page) => page.getByRole('combobox', { name: 'Preview quality' });
 
-// The preview is DOM laid out at the composition size and scaled to the pane, so the layout box of
-// the stage is its backing size; the screen mask's share of it is the geometry.
+// The stage is laid out at the composition size and scaled to the pane, so its layout box is the
+// backing size; the screen mask's share of it is the geometry.
 const layout = (page: Page) =>
   page.getByTestId('screen-mask').evaluate((element) => {
     const mask = element as HTMLElement;
@@ -24,32 +24,141 @@ const layout = (page: Page) =>
       mask: mask.offsetWidth / stage.offsetWidth,
     };
   });
+const canvas = (page: Page) => page.getByTestId('preview-canvas');
 
-// Full is the output size up to 1920 wide, so a 3840 export lays out the same preview as 1920.
+// The preview canvas is backed at the output divided by 1, 2 and 4, and fills one on-screen box.
 for (const output of [1920, 3840])
-  test(`lays the preview out at 1, 1/2 and 1/4 of 1920 for a ${output}px export, with the same geometry`, async ({
+  test(`backs the preview at 1, 1/2 and 1/4 of a ${output}px export, in the same box and geometry`, async ({
     page,
   }) => {
     await openEditor(page);
     await choose(page.getByRole('combobox', { name: 'Export resolution' }), String(output));
     await expectChoice(quality(page), 'full');
-    const base = 1920;
     const full = await layout(page);
-    expect(full).toMatchObject({ width: base, height: (base * 9) / 16 });
+    expect(full).toMatchObject({ width: output, height: (output * 9) / 16 });
+    await expect(canvas(page)).toHaveAttribute('data-backing', `${output}x${(output * 9) / 16}`);
+    const box = await canvas(page).boundingBox();
     for (const [name, divisor] of [
       ['half', 2],
       ['quarter', 4],
     ] as const) {
       await choose(quality(page), name);
-      await expect.poll(() => layout(page).then((l) => l.width)).toBe(base / divisor);
-      const shrunk = await layout(page);
-      expect(shrunk.height).toBe((base * 9) / 16 / divisor);
+      const [width, height] = [output / divisor, (output * 9) / 16 / divisor];
+      await expect(canvas(page)).toHaveAttribute('data-backing', `${width}x${height}`);
+      await expect.poll(() => layout(page).then((l) => l.width)).toBe(width);
+      expect((await layout(page)).height).toBe(height);
       // The mask takes the same share of the stage, to the pixel the smaller layout can hold.
-      expect(Math.abs(shrunk.mask - full.mask)).toBeLessThan(0.002);
+      expect(Math.abs((await layout(page)).mask - full.mask)).toBeLessThan(0.002);
+      expect(await canvas(page).boundingBox()).toEqual(box);
     }
     await choose(quality(page), 'full');
-    await expect.poll(() => layout(page).then((l) => l.width)).toBe(base);
+    await expect.poll(() => layout(page).then((l) => l.width)).toBe(output);
   });
+
+test.describe('at device pixel ratio 2', () => {
+  test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 900 } });
+
+  // A 1080p backing is wider than the preview box at DPR 2, Half and Quarter narrower: detail
+  // falls at each step. The measure is the variance of the 4-neighbour Laplacian over the box.
+  test('detail drops from Full to Half to Quarter at a fixed frame', async ({ page }, info) => {
+    await openEditor(page);
+    await page.getByRole('slider', { name: 'Timeline playhead' }).fill('100');
+    const detail: Record<string, number> = {};
+    const shots: Record<string, Buffer> = {};
+    for (const name of ['full', 'half', 'quarter'] as const) {
+      await choose(quality(page), name);
+      await page.waitForTimeout(600);
+      shots[name] = await canvas(page).screenshot({ path: info.outputPath(`${name}.png`) });
+      detail[name] = laplacian(info.outputPath(`${name}.png`));
+    }
+    info.annotations.push({ type: 'laplacian variance', description: JSON.stringify(detail) });
+    expect(detail.full).toBeGreaterThan(detail.half * 1.1);
+    expect(detail.half).toBeGreaterThan(detail.quarter * 1.1);
+    // And the pictures differ, beyond encoder noise, between Full and Quarter.
+    expect(shots.full.equals(shots.quarter)).toBe(false);
+  });
+});
+
+// The 4-neighbour Laplacian's variance over a PNG's grey levels.
+function laplacian(file: string): number {
+  const [w, h] = execFileSync('ffprobe', [
+    '-v',
+    'error',
+    '-show_entries',
+    'stream=width,height',
+    '-of',
+    'csv=p=0',
+    file,
+  ])
+    .toString()
+    .trim()
+    .split(',')
+    .map(Number);
+  const grey = execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    file,
+    '-f',
+    'rawvideo',
+    '-pix_fmt',
+    'gray',
+    '-',
+  ]);
+  const at = (x: number, y: number) => grey[y * w + x];
+  let [sum, squares, n] = [0, 0, 0];
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const l = 4 * at(x, y) - at(x - 1, y) - at(x + 1, y) - at(x, y - 1) - at(x, y + 1);
+      sum += l;
+      squares += l * l;
+      n++;
+    }
+  return squares / n - (sum / n) ** 2;
+}
+
+// The webm container differs run to run, so the export is compared by its decoded video frames.
+test('Copy frame writes the same bytes and export the same frames at every preview quality', async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await openEditor(page);
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('100');
+  const copied = async () => {
+    await page.getByRole('button', { name: 'Copy frame', exact: true }).click();
+    await expect(page.locator('.app-footer [role="status"]')).toContainText('copied');
+    return page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const bytes = new Uint8Array(await (await item.getType('image/png')).arrayBuffer());
+      return Array.from(bytes).join();
+    });
+  };
+  const exported = async () => {
+    await page.getByRole('button', { name: 'Export video', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export video' });
+    await choose(dialog.getByRole('combobox', { name: 'Format' }), 'webm');
+    await page.getByRole('button', { name: 'Render video', exact: true }).click();
+    await expect(page.locator('.app-footer [role="status"]')).toContainText('Video exported', {
+      timeout: 120000,
+    });
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Save video', exact: true }).click();
+    const file = (await (await downloaded).path())!;
+    await page.keyboard.press('Escape');
+    // → one md5 per decoded video frame
+    return execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-i', file, '-map', '0:v', '-f', 'framemd5', '-'],
+      {
+        encoding: 'utf8',
+      },
+    );
+  };
+  const [frame, video] = [await copied(), await exported()];
+  await choose(quality(page), 'quarter');
+  expect(await copied()).toBe(frame);
+  expect(await exported()).toBe(video);
+});
 
 test('Copy frame stays at the full 1920px output size when the preview is Quarter, and the frame holds', async ({
   page,
@@ -152,9 +261,9 @@ test('remembers the choice on this device, starts at Full, and ignores a value i
 
 for (const [width, height, preview] of [
   [1080, 1080, 1080],
-  [3840, 2160, 1920],
+  [3840, 2160, 3840],
 ] as const)
-  test(`writes ${width}px × ${height}px while keeping the preview ${preview} wide`, async ({
+  test(`writes ${width}px × ${height}px with the Full preview ${preview} wide`, async ({
     page,
   }, info) => {
     test.setTimeout(240000);

@@ -105,7 +105,6 @@ test('the preview and Copy frame draw the same caption at the same frame, and no
   const frames: Record<number, White> = {};
   for (const frame of [5, 15, 35]) {
     await seek(page, frame);
-    if (frame !== 5) await expect(page.getByTestId('caption-canvas')).toBeVisible();
     await expect
       .poll(async () => (await white(page, await stage(page).screenshot())).count > TEXT)
       .toBe(frame !== 5);
@@ -137,12 +136,10 @@ test('hidden captions draw nothing, and match a project with no captions byte fo
   const none = await (async () => {
     await openWith(page, undefined);
     await seek(page, 15);
-    await expect(page.getByTestId('caption-canvas')).toHaveCount(0);
     return copiedFrame(page);
   })();
   await openWith(page, { style: STYLE, items: ITEMS, hidden: true });
   await seek(page, 15);
-  await expect(page.getByTestId('caption-canvas')).toHaveCount(0);
   const hidden = await copiedFrame(page);
   expect((await white(page, hidden)).count).toBeLessThan(TEXT);
   expect(hidden.equals(none)).toBe(true);

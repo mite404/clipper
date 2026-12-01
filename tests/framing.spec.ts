@@ -282,8 +282,8 @@ for (const width of [1920, 3840]) {
         buffer: Buffer.from(fixture.project),
       });
       await choose(page.getByRole('combobox', { name: 'Export resolution' }), String(width));
-      // The preview lays out at most 1920 wide, even for a 4K export.
-      const layout = Math.min(width, 1920);
+      // At Full quality the preview lays out at the output size, 4K included.
+      const layout = width;
       await expect(page.getByTestId('screen-mask')).toHaveCSS(
         'width',
         `${(layout * 880) / 1280}px`,

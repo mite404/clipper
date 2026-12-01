@@ -50,7 +50,7 @@ import {
   type VisualRole,
   type Zoom,
 } from './timeline-model';
-import { cursorDrawing, decodeCursorImages, screenTracks } from './cursor-render';
+import { cursorDrawing, decodeCursorImages, screenTracks, type CursorFrame } from './cursor-render';
 import { prepareFraming, framingAt } from './framing';
 import { accumulationAlpha, cursorBlurOffsets } from './motion-blur';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
@@ -198,11 +198,15 @@ const isVisual = (tracks: TrackDef[], clip: Clip) =>
 
 // A decoded picture for one video track at the frame being drawn.
 // A decoded picture with the sizing of the clip it came from, never looked up by source.
-type Layer = {
+export type Layer = {
   track: Track;
-  image: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+  image: HTMLCanvasElement | OffscreenCanvas | ImageBitmap | VideoFrame;
   sizing: Pick<Clip, 'fit' | 'scale'>;
+  /** The picture's own size where `image` has none of its own (a VideoFrame). */
+  size?: { width: number; height: number };
 };
+/** A 2D context on the page or in a worker: the preview worker paints with `drawFrame` too. */
+export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 // The output widths each aspect renders at; the height follows from the stage's ratio.
 const WIDTHS: Record<NonNullable<Layout['aspect']> | 'wide', readonly number[]> = {
@@ -222,7 +226,7 @@ function rasterSize(width: keyof typeof OUTPUT_SIZES, layout: Layout) {
 // its role's rect, crop and zoom. Anything that must move with the screen, such as a recorded
 // cursor, is drawn inside its clip.
 // The stage behind the panels: the layout's colour or gradient over the whole stage.
-function paintBackdrop(context: CanvasRenderingContext2D, layout: Layout): void {
+function paintBackdrop(context: Context2D, layout: Layout): void {
   const { fill = DEFAULT_FILL, fillTo, fillAngle = DEFAULT_GRADIENT.angle } = layout;
   const stage = stageSize(layout);
   if (fillTo === undefined) context.fillStyle = fill;
@@ -238,12 +242,7 @@ function paintBackdrop(context: CanvasRenderingContext2D, layout: Layout): void 
 
 // A panel's drop shadow, only outside its rounded box as CSS `box-shadow` has it. Canvas shadow
 // sizes ignore the transform, so they take the render scale.
-function paintShadow(
-  context: CanvasRenderingContext2D,
-  role: VisualRole,
-  mask: Rect,
-  layout: Layout,
-): void {
+function paintShadow(context: Context2D, role: VisualRole, mask: Rect, layout: Layout): void {
   const scale = context.getTransform().a; // → render pixels per stage pixel
   const shadow = role === 'background' ? undefined : panelShadow(layout.shadow, scale);
   if (!shadow) return;
@@ -264,13 +263,49 @@ function paintShadow(
   context.restore();
 }
 
-function drawFrame(
-  context: CanvasRenderingContext2D,
+// One picture fitted into its panel by its clip's sizing, in the panel's local pixels.
+function paintLayer(
+  context: Context2D,
+  layer: Layer,
+  mask: Rect,
+  crop: ReturnType<typeof cropPosition>,
+) {
+  const source = layer.size ?? (layer.image as { width: number; height: number });
+  const cover = clipRect(mask, source, crop, layer.sizing); // → local rect
+  context.drawImage(layer.image, cover.x, cover.y, cover.width, cover.height);
+}
+
+// The recorded cursor at its hotspot and rotation, in the clip's local pixels.
+function paintCursor(context: Context2D, cursor: CursorFrame & { image: CanvasImageSource }) {
+  context.save();
+  context.translate(cursor.x + cursor.hotspotX, cursor.y + cursor.hotspotY);
+  context.rotate((cursor.rotation * Math.PI) / 180);
+  context.drawImage(cursor.image, -cursor.hotspotX, -cursor.hotspotY, cursor.width, cursor.height);
+  context.restore();
+}
+
+// A track's cursors. The preview's blur ghosts share the cursor's alpha, 1/n each; export passes
+// one cursor at most, drawn opaque.
+function paintCursors(
+  context: Context2D,
+  cursors: (CursorFrame & { image: CanvasImageSource })[],
+  track: string,
+) {
+  context.globalAlpha = 1 / Math.max(1, cursors.length);
+  for (const cursor of cursors) if (cursor.track === track) paintCursor(context, cursor);
+}
+
+/**
+ * One composition frame without captions, in stage pixels: export, Copy frame and the preview
+ * worker all paint through it.
+ */
+export function drawFrame(
+  context: Context2D,
   layout: Layout,
   tracks: TrackDef[],
   camera: { scale: number; x: number; y: number },
   layers: Layer[],
-  cursor: ReturnType<typeof cursorDrawing>,
+  cursors: (CursorFrame & { image: CanvasImageSource })[],
 ): void {
   paintBackdrop(context, layout);
   for (const { id, role, placeholder } of paintOrder(shownTracks(tracks), layout.mode === 'pip')) {
@@ -294,24 +329,9 @@ function drawFrame(
       context.scale(-1, 1);
     };
     mirrorCamera();
-    for (const layer of layers) {
-      if (layer.track !== id) continue;
-      const cover = clipRect(mask, layer.image, cropPosition(role, layout), layer.sizing); // → local rect
-      context.drawImage(layer.image, cover.x, cover.y, cover.width, cover.height);
-    }
-    if (cursor?.track === id) {
-      context.save();
-      context.translate(cursor.x + cursor.hotspotX, cursor.y + cursor.hotspotY);
-      context.rotate((cursor.rotation * Math.PI) / 180);
-      context.drawImage(
-        cursor.image,
-        -cursor.hotspotX,
-        -cursor.hotspotY,
-        cursor.width,
-        cursor.height,
-      );
-      context.restore();
-    }
+    for (const layer of layers)
+      if (layer.track === id) paintLayer(context, layer, mask, cropPosition(role, layout));
+    paintCursors(context, cursors, id);
     context.restore();
   }
 }
@@ -365,7 +385,9 @@ function drawComposition(
       tracks,
       camera,
       layers,
-      cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks),
+      [cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks)].flatMap(
+        (cursor) => (cursor ? [cursor] : []),
+      ),
     );
   if (offsets.length === 1) draw(context, offsets[0]); // a sharp frame, drawn as ever
   else {

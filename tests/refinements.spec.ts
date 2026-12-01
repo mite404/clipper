@@ -79,8 +79,8 @@ test('renders at selected HD and 4K dimensions while preserving fitted framing a
         const style = getComputedStyle(element.parentElement!);
         return { width: parseFloat(style.width), height: parseFloat(style.height) };
       });
-      // The preview is laid out at the output size up to 1920 wide: a 4K export previews at 1920.
-      const layout = Math.min(width, 1920);
+      // At Full quality the preview is laid out at the output size, 4K included.
+      const layout = width;
       expect(root).toEqual({ width: layout, height: (layout * 9) / 16 });
       const scale = layout / 1280;
       await expect(page.getByTestId('screen-mask')).toHaveCSS('width', `${880 * scale}px`);

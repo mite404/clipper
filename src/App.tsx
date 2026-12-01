@@ -3201,11 +3201,10 @@ export function App() {
       transcription.row,
     ],
   );
-  // The preview is laid out at most 1920 wide, and at a fraction of that, then scaled to the pane:
-  // a 4K export must not make it a 3840 layout. Copy frame and export always render the full output.
-  const previewSize = output.width === 3840 ? OUTPUT_SIZES[1920] : output;
-  const previewWidth = previewSize.width / PREVIEW_DIVISORS[previewQuality];
-  const previewHeight = previewSize.height / PREVIEW_DIVISORS[previewQuality];
+  // The preview canvas is backed at the output size divided by the quality (CLIP-52), then
+  // stretched to the pane. Copy frame and export always render the full output.
+  const previewWidth = output.width / PREVIEW_DIVISORS[previewQuality];
+  const previewHeight = output.height / PREVIEW_DIVISORS[previewQuality];
   const playerView = useMemo(
     () => (
       <Player
