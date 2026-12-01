@@ -85,22 +85,26 @@ function voiceFlag(value: unknown, field: string): true {
   return true;
 }
 
+// An audio track's fields; the optional ones drop out at their defaults, so legacy files keep them out.
+function audioTrack(item: Record<string, unknown>, id: Track, label: string, i: number): TrackDef {
+  return {
+    id,
+    label,
+    kind: 'audio',
+    gain: number(item.gain, `tracks[${i}].gain`, 0, 16),
+    ...(item.voice !== undefined && { voice: voiceFlag(item.voice, `tracks[${i}].voice`) }),
+    // Pan is optional; 0 is centre and drops out, so centred tracks save without it.
+    ...(item.pan === undefined || item.pan === 0
+      ? {}
+      : { pan: number(item.pan, `tracks[${i}].pan`, PAN_LIMITS.min, PAN_LIMITS.max) }),
+  };
+}
+
 function trackDef(value: unknown, i: number): TrackDef {
   const item = object(value, `tracks[${i}]`);
   const id = string(item.id, `tracks[${i}].id`);
   const label = string(item.label, `tracks[${i}].label`);
-  if (item.kind === 'audio')
-    return {
-      id,
-      label,
-      kind: 'audio',
-      gain: number(item.gain, `tracks[${i}].gain`, 0, 16),
-      ...(item.voice !== undefined && { voice: voiceFlag(item.voice, `tracks[${i}].voice`) }),
-      // Pan is optional; 0 is centre and drops out, so centred tracks save without it.
-      ...(item.pan === undefined || item.pan === 0
-        ? {}
-        : { pan: number(item.pan, `tracks[${i}].pan`, PAN_LIMITS.min, PAN_LIMITS.max) }),
-    };
+  if (item.kind === 'audio') return audioTrack(item, id, label, i);
   if (item.voice !== undefined) throw new Error(`tracks[${i}].voice applies to audio tracks.`);
   if (item.kind !== 'visual') throw new Error(`tracks[${i}].kind must be visual or audio.`);
   if (item.role !== 'background' && item.role !== 'screen' && item.role !== 'camera')
