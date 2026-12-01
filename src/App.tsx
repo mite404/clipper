@@ -1989,9 +1989,10 @@ export function App() {
     scrubbing.current = null;
   };
   // The recording's master gain, on the transport, toolbar and master strip: outside undo, but
-  // still an edit that ends a drag.
+  // still an edit that ends a drag, unless it is the master strip's own drag moving. That drag is
+  // owned like any other and leaves no step, since the edit never changes under it.
   const setMasterGain = (db: number) => {
-    endScrub();
+    if (!moving.current) endScrub();
     setRecordingGain(db);
   };
   // A change from the open drag's control is its move; an ignored pointer's changes nothing until

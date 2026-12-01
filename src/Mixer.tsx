@@ -28,12 +28,6 @@ type Scrub = {
   onScrubMove: (apply: () => void, owner: Element, pointerId: number) => void;
 };
 
-// The master fader's wiring, outside undo: no drag to own, so every change and reset applies.
-const UNOWNED: Scrub = {
-  onScrubStart: (_owner, _pointer, reset) => reset?.(),
-  onScrubMove: (apply) => apply(),
-};
-
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
 // control and no undo step can start; live edits and one committed gesture otherwise. Only a
 // pointer's changes are the drag's own: a key marks its slider (`data-keyed`) until the next
@@ -44,7 +38,7 @@ const UNOWNED: Scrub = {
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
-  scrub = UNOWNED,
+  scrub: Scrub,
   snap = (value: number) => value,
 ) {
   if (locked) return { disabled: true };
@@ -149,8 +143,8 @@ function Fader({
   text: string;
   disabled?: boolean;
   onGain: (db: number) => void;
-  /** Absent on the master fader, which is outside undo. */
-  scrub?: Scrub;
+  /** The master fader's drags are owned the same way, though its value stays outside undo. */
+  scrub: Scrub;
   /** The bottom stop: a track fader's sits at -inf, below the master's finite floor. */
   min?: number;
 }) {
@@ -262,6 +256,7 @@ export function Mixer({
             db={masterGain}
             text={`${masterGain} dB`}
             onGain={onMasterGain}
+            scrub={scrub}
           />
         </div>
       </div>

@@ -80,7 +80,7 @@ function StripDeck({ stress = false, soloed = false }: { stress?: boolean; soloe
           )
         }
         onMasterGain={setMasterGain}
-        onScrubStart={() => {}}
+        onScrubStart={(_owner, _pointer, reset) => reset?.()}
         onScrubMove={(apply) => apply()}
       />
     </main>

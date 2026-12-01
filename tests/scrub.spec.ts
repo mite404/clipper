@@ -653,6 +653,60 @@ test.describe('with a touchscreen', () => {
 test.describe('with a touchscreen on the held fader', () => {
   test.use({ hasTouch: true });
 
+  // CLIP-53 review round 2: an Alt touch that moves before it lifts, as Playwright's tap cannot.
+  async function altTouchDrag(page: Page, slider: Locator, from: number, to: number) {
+    const box = (await slider.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const at = (share: number) => [{ x, y: box.y + box.height * share }];
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: at(from),
+      modifiers: 1,
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: at(to),
+      modifiers: 1,
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], modifiers: 1 });
+    await cdp.detach();
+  }
+
+  test('an Alt touch on the master resets it once, and its moves and release change nothing', async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+    const master = page.getByRole('slider', { name: 'Master fader' });
+    await master.focus();
+    await master.press('End');
+    await expect(master).toHaveAttribute('aria-valuetext', '12 dB');
+    const { fader: voice, to } = await holdFader(page, 'Voiceover gain');
+    await to('-12.0 dB');
+    await altTouchDrag(page, master, 0.1, 0.5);
+    await expect(master).toHaveAttribute('aria-valuetext', '0 dB');
+    await page.mouse.up();
+    await expect(master).toHaveAttribute('aria-valuetext', '0 dB');
+    await expect(voice).toHaveAttribute('aria-valuetext', '-12.0 dB');
+  });
+
+  test('an Alt touch on the master a mouse holds is refused, and the drag carries on', async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+    const { fader: master, to } = await holdFader(page, 'Master fader');
+    await to('-12 dB');
+    await altTouchDrag(page, master, 0.1, 0.3);
+    await expect(master).toHaveAttribute('aria-valuetext', '-12 dB');
+    await to('-6 dB');
+    await page.mouse.up();
+    await expect(master).toHaveAttribute('aria-valuetext', '-6 dB');
+    // The master stays outside undo.
+    await expect(undo(page)).toBeDisabled();
+  });
+
   // CLIP-53 review round 1.
   test('an Alt touch on the fader a mouse holds is refused, and the drag carries on', async ({
     page,
