@@ -979,4 +979,22 @@ describe('followClips on a retimed clip', () => {
       ['a', 160, 175, 'a b c'],
     ]);
   });
+
+  it('cuts the text with the part of a stretched caption that survives frame 0', () => {
+    // Source frame 0 plays at frame 20 at 2x; at 1x from start 10 the caption maps to [-10, 30).
+    const before = clip('v', 20, 70, { speed: 2 });
+    const after = clip('v', 10, 140);
+    expect(spans(followClips([linked('a', 10, 20)], [before], [after]))).toEqual([
+      ['a', 0, 30, 'b c d'],
+    ]);
+  });
+
+  it('cuts the text with the part of a stretched caption that survives 24 hours', () => {
+    const before = clip('v', MAX_FRAMES - 100, 100, { speed: 2 });
+    const after = clip('v', MAX_FRAMES - 100, 200);
+    // [MAX - 60, MAX - 20) maps to [MAX - 20, MAX + 60): only its first quarter fits.
+    expect(spans(followClips([linked('a', MAX_FRAMES - 60, 40)], [before], [after]))).toEqual([
+      ['a', MAX_FRAMES - 20, MAX_FRAMES, 'a'],
+    ]);
+  });
 });

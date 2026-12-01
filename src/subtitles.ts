@@ -1,5 +1,5 @@
 import { MAX_TEXT, cleanLines } from './subtitle-style';
-import { outPoint, timelineAt } from './retime';
+import { outPoint, splitOffset, timelineAt } from './retime';
 import {
   FPS,
   MAX_FRAMES,
@@ -18,7 +18,9 @@ type Segment = { start: number; end: number; text: string };
 export type Cue = { start: number; end: number; text: string };
 
 /** The part of a clip a cue needs: where it sits on the timeline and where its source starts. */
-type Use = Pick<Clip, 'start' | 'duration' | 'offset' | 'speed'>;
+// `exact` cuts words on the unrounded source line even for an unretimed clip, which a use next to a
+// retimed one needs so each word lands on exactly one side of their join.
+type Use = Pick<Clip, 'start' | 'duration' | 'offset' | 'speed' | 'sourceEnd'> & { exact?: true };
 
 // The timeline frame a source time plays at, fractional between frames. At 1x it is the legacy
 // expression in its legacy order; otherwise `timelineAt`, the one place a clip's speed enters.
@@ -61,22 +63,48 @@ export function sliceText(text: string, from: number, to: number): string {
  * `buildCaptions` does.
  */
 export function cuesForUse(use: Use, segments: Segment[]): Cue[] {
-  const [from, to] = [use.start, use.start + use.duration];
-  return segments.flatMap(({ start, end, text }) => {
-    if (((end - start) * FPS) / (use.speed ?? 1) < HALF_FRAME) return [];
-    const [whole, wholeEnd] = [
-      Math.round(timelineFrame(use, start)),
-      Math.round(timelineFrame(use, end)),
-    ];
-    const first = Math.max(from, whole);
-    const last = Math.min(to, wholeEnd);
-    if (last <= first) return [];
-    const cut = first > whole || last < wholeEnd;
-    const kept = cut
-      ? sliceText(text, (first - whole) / (wholeEnd - whole), (last - whole) / (wholeEnd - whole))
-      : text;
-    return kept ? [{ start: first + 0, end: last + 0, text: kept }] : [];
+  // A retimed use, or one beside it, cuts a segment to the footage the clip really shows, exactly
+  // at its out point, and splits the words by the unrounded source fraction of that part.
+  const exact = use.exact || use.speed !== undefined || use.sourceEnd !== undefined;
+  const cue = exact ? exactCue : roundedCue;
+  return segments.flatMap((segment) => {
+    if (((segment.end - segment.start) * FPS) / (use.speed ?? 1) < HALF_FRAME) return [];
+    return cue(use, segment);
   });
+}
+
+// Whether text shows, and the cue for it between two whole frames.
+const shownCue = (first: number, last: number, text: string): Cue[] =>
+  text ? [{ start: first + 0, end: last + 0, text }] : [];
+
+// The cue of one segment cut where its words are on the footage the use shows, in unrounded source.
+function exactCue(use: Use, { start, end, text }: Segment): Cue[] {
+  const [a, b] = [Math.max(start, use.offset / FPS), Math.min(end, outPoint(use) / FPS)];
+  const first = Math.max(use.start, Math.round(timelineFrame(use, a)));
+  const last = Math.min(use.start + use.duration, Math.round(timelineFrame(use, b)));
+  if (last <= first) return [];
+  const whole = a === start && b === end;
+  return shownCue(
+    first,
+    last,
+    whole ? text : sliceText(text, (a - start) / (end - start), (b - start) / (end - start)),
+  );
+}
+
+// The cue of one segment of an unretimed use: rounded to whole frames, then cut to the use.
+function roundedCue(use: Use, { start, end, text }: Segment): Cue[] {
+  const [whole, wholeEnd] = [
+    Math.round(timelineFrame(use, start)),
+    Math.round(timelineFrame(use, end)),
+  ];
+  const first = Math.max(use.start, whole);
+  const last = Math.min(use.start + use.duration, wholeEnd);
+  if (last <= first) return [];
+  const cut = first > whole || last < wholeEnd;
+  const kept = cut
+    ? sliceText(text, (first - whole) / (wholeEnd - whole), (last - whole) / (wholeEnd - whole))
+    : text;
+  return shownCue(first, last, kept);
 }
 
 /** A clip that carries dialogue, with the segments of its source. */
@@ -222,20 +250,39 @@ function stack(chunks: Chunk[], lines: number): Stretch[] {
 }
 
 // One stretch of footage in a use: clips that touch on the timeline, share a track and a source
-// and put source frame 0 in one place, as the halves of a split do. Their words are cut at the
-// stretch's ends only, so a segment across a cut stays whole.
+// and have one timeline to source line, as the halves of a split do. Their words are cut at the
+// stretch's ends only, so a segment across a cut stays whole. Pieces with another line, such as
+// rounded retimed ones, are separate stretches.
 type Run = Use & { rank: number; assetId: string; clips: Clip[]; segments: Segment[] };
+// Whether `clip` plays on from the run's last clip: the same source on one rank, touching on the
+// timeline, at one speed, with one timeline to source line and no jump in the footage.
+const continuesRun = (run: Run, clip: Clip, rank: number): boolean =>
+  run.rank === rank &&
+  run.assetId === clip.assetId &&
+  run.start + run.duration === clip.start &&
+  (run.speed ?? 1) === (clip.speed ?? 1) &&
+  splitOffset(run, clip.start - run.start) === clip.offset &&
+  outPoint(run.clips[run.clips.length - 1]) === clip.offset;
+
+const retimed = (run: Run): boolean => run.speed !== undefined || run.sourceEnd !== undefined;
+
+// The run ends where its last clip's footage does, which a cut-back out point can move. A run that
+// plays on from a retimed one in the source is cut on the same unrounded line.
+function settle(runs: Run[]): void {
+  for (const run of runs) {
+    const end = outPoint(run.clips[run.clips.length - 1]);
+    if (end !== outPoint(run)) run.sourceEnd = end;
+  }
+  const joins = (a: Run, b: Run) =>
+    a !== b && a.rank === b.rank && a.assetId === b.assetId && outPoint(a) === b.offset;
+  for (const a of runs)
+    for (const b of runs) if (joins(a, b) && (retimed(a) || retimed(b))) a.exact = b.exact = true;
+}
+
 function runsOf(uses: VoiceUse[]): Run[] {
   const runs: Run[] = [];
   for (const { clip, segments, rank } of [...uses].sort((a, b) => a.clip.start - b.clip.start)) {
-    const run = runs.find(
-      (r) =>
-        r.rank === rank &&
-        r.assetId === clip.assetId &&
-        r.start + r.duration === clip.start &&
-        (r.speed ?? 1) === (clip.speed ?? 1) &&
-        outPoint(r.clips[r.clips.length - 1]) === clip.offset,
-    );
+    const run = runs.find((r) => continuesRun(r, clip, rank));
     if (run) {
       run.duration += clip.duration;
       run.clips.push(clip);
@@ -251,6 +298,7 @@ function runsOf(uses: VoiceUse[]): Run[] {
         segments,
       });
   }
+  settle(runs);
   return runs;
 }
 

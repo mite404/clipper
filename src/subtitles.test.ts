@@ -252,6 +252,9 @@ const assets = [
   { id: 'half', transcript: { segments: [seg(0, 4, 'one two three four')] } },
   { id: 'multi', transcript: { segments: [seg(0, 2, 'a b c d')] } },
   { id: 'multi2', transcript: { segments: [seg(0, 2, 'e f g h')] } },
+  { id: 'abcd', transcript: { segments: [seg(5 / 30, 33.55 / 30, 'A B C D')] } },
+  { id: 'mid', transcript: { segments: [seg(1, 50 / 30, 'a b c d')] } },
+  { id: 'late', transcript: { segments: [seg(25 / 30, 29 / 30, 'a b')] } },
   {
     id: 'lead',
     transcript: {
@@ -738,5 +741,47 @@ describe('cues on a retimed clip', () => {
     const halves = splitClip([whole], 'v', 12);
     expect(rows(build(halves, OFF))).toEqual(rows(build([whole], OFF)));
     expect(rows(build([whole], OFF))).toEqual([[0, 30, 'a b c d']]);
+  });
+
+  it('gives each word to exactly one side of a speed join, cut on the unrounded source line', () => {
+    // Source [5,33.55) "A B C D" cut at 30 between a 1x and a 2x clip. The cut falls at 25/28.55 =
+    // 0.8757 of the segment; rounding the left half alone would put it at 25/29 = 0.862, past D at
+    // 0.875, and D would show on neither side.
+    const left = spoken('l', 5, 25, { assetId: 'abcd', offset: 5 });
+    const right = spoken('r', 30, 2, { assetId: 'abcd', offset: 30, speed: 2 });
+    expect(rows(build([left, right], OFF))).toEqual([[5, 30, 'A B C D']]);
+  });
+
+  it('drops a word wholly outside the exact out point, though rounding keeps its frame', () => {
+    // One source frame kept of a 4x clip: the word at source frames 1 to 3 is excluded.
+    const kept = clip({ start: 0, offset: 0, duration: 1, speed: 4, sourceEnd: 1 });
+    expect(cuesForUse(kept, [seg(1 / 30, 3 / 30, 'gone')])).toEqual([]);
+    // A segment the out point cuts keeps the words on the shown side: source 8 to 14 cut at 10.
+    const cutBack = clip({ start: 0, offset: 0, duration: 3, speed: 4, sourceEnd: 10 });
+    expect(cuesForUse(cutBack, [seg(8 / 30, 14 / 30, 'w x')])).toEqual([
+      { start: 2, end: 3, text: 'w' },
+    ]);
+  });
+
+  it('maps pieces whose timeline to source line differs one by one, not as one merged run', () => {
+    // Six 5-source-frame pieces at 2x last 3 frames each, so piece 6 starts at 15, not at 12.5.
+    const pieces = Array.from({ length: 6 }, (_, i) =>
+      spoken(`p${i}`, 3 * i, 3, {
+        assetId: 'late',
+        offset: 5 * i,
+        speed: 2,
+        sourceEnd: 5 * (i + 1),
+      }),
+    );
+    const found = build(pieces, OFF);
+    expect(rows(found)).toEqual([[15, 17, 'a b']]); // source 25 to 29 at 2x from frame 15
+    expect(found.map((d) => d.clipId)).toEqual(['p5']);
+  });
+
+  it('cuts a merged run at the last piece cut-back out point', () => {
+    // Two 2x halves of source 0 to 20 and 20 to 36 (the second cut back from 40), one segment 30 to 50.
+    const left = spoken('l', 0, 10, { assetId: 'mid', speed: 2 });
+    const right = spoken('r', 10, 10, { assetId: 'mid', offset: 20, speed: 2, sourceEnd: 36 });
+    expect(rows(build([left, right], OFF))).toEqual([[15, 18, 'a']]);
   });
 });

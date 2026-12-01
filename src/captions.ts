@@ -277,8 +277,8 @@ const minus = (span: Span, cuts: Span[]): Span[] =>
 
 // The part of a caption between two frames of `before`, moved to where `to` plays the same
 // footage. At one speed that is a whole-frame shift, the origin of source frame 0 moving; at
-// another, the cut caption is stretched with its footage and its ends rounded to whole frames.
-// ponytail: a stretched caption's text is not re-cut at the 0 and 24 hour edges, only its span.
+// another, the cut caption is stretched with its footage and its ends rounded to whole frames,
+// and what falls before frame 0 or past 24 hours is cut away with its share of the text.
 function carry(
   caption: Caption,
   id: string,
@@ -297,8 +297,14 @@ function carry(
   const cut = part(caption, id, frames.start, frames.end);
   if (!cut) return undefined;
   const place = (frame: number) => Math.round(timelineAt(to, sourceAt(before, frame)));
-  const [start, end] = [Math.max(0, place(cut.start)), Math.min(MAX_FRAMES, place(endOf(cut)))];
-  return end > start ? { ...cut, start, duration: end - start } : undefined;
+  const [from, to2] = [place(cut.start), place(endOf(cut))];
+  const [start, end] = [Math.max(0, from), Math.min(MAX_FRAMES, to2)];
+  if (end <= start) return undefined;
+  const text =
+    start > from || end < to2
+      ? sliceText(cut.text, (start - from) / (to2 - from), (end - from) / (to2 - from))
+      : cut.text;
+  return text ? { ...cut, start, duration: end - start, text } : undefined;
 }
 
 // Where a clip shows the source range [from, to), in `before` timeline frames, rounded.
