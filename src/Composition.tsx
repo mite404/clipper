@@ -14,6 +14,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -45,6 +46,7 @@ import { cursorBlurOffsets } from './motion-blur';
 import type { PreviewMessage, PreviewState } from './preview-worker';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
+import { loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
 
 export type CompositionProps = {
@@ -242,6 +244,76 @@ function feed(root: Element, worker: Worker, fed: WeakSet<Element>) {
   }
 }
 
+// The cursor's ghosts on one track in the DOM stage, each at 1/n opacity; one sharp cursor alone.
+function CursorGhosts({
+  cursors,
+  track,
+}: {
+  cursors: ReturnType<typeof cursorFrame>[];
+  track: string;
+}) {
+  return cursors.map(
+    (cursor, index) =>
+      cursor?.track === track && (
+        <Img
+          key={index}
+          data-testid="cursor-preview"
+          src={cursor.imageDataUrl}
+          alt=""
+          draggable={false}
+          style={{
+            position: 'absolute',
+            left: cursor.x,
+            top: cursor.y,
+            width: cursor.width,
+            height: cursor.height,
+            transform: `rotate(${cursor.rotation}deg)`,
+            transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
+            pointerEvents: 'none',
+            ...(cursors.length > 1 && { opacity: 1 / cursors.length }),
+          }}
+        />
+      ),
+  );
+}
+
+// The captions over the DOM stage, drawn only when the worker has failed and the stage paints.
+function CaptionCanvas({ captions, layout }: { captions?: Captions; layout: Layout }) {
+  const frame = useCurrentFrame();
+  const size = useVideoConfig();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [fontReady, setFontReady] = useState(0);
+  const shown = showsCaptions(captions);
+  useEffect(() => {
+    if (shown) void loadCaptionFont(captions).then(() => setFontReady((n) => n + 1));
+  }, [shown, captions]);
+  useLayoutEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+    const stage = stageSize(layout);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, size.width, size.height);
+    context.setTransform(size.width / stage.width, 0, 0, size.width / stage.width, 0, 0);
+    paintCaptions(context, captions, frame, stage);
+  }, [captions, layout, frame, size.width, size.height, fontReady]);
+  if (!shown) return null;
+  return (
+    <canvas
+      ref={canvas}
+      data-testid="caption-canvas"
+      width={size.width}
+      height={size.height}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+      }}
+    />
+  );
+}
+
 // The whole picture on one canvas, backed at the composition size (the output divided by the
 // preview quality) and stretched to the stage's box. A worker paints it with export's painters:
 // backdrop, shadows, masks, layers, the zoom camera, the cursor and captions. The DOM stage beside
@@ -254,10 +326,13 @@ function PreviewCanvas({
   tracks,
   camera,
   offsets,
+  onFail,
 }: Pick<CompositionProps, 'clips' | 'captions' | 'assets' | 'layout' | 'tracks'> & {
   camera: { scale: number; x: number; y: number };
   /** The cursor blur's sub-sample offsets in timeline frames, [0] when sharp. */
   offsets: number[];
+  /** Called once when the worker cannot start or stops with an error. */
+  onFail: () => void;
 }) {
   const frame = useCurrentFrame();
   const size = useVideoConfig();
@@ -267,13 +342,21 @@ function PreviewCanvas({
   // A layout effect, declared first, so the worker exists before the first state post below.
   useLayoutEffect(() => {
     const w = new Worker(new URL('./preview-worker.ts', import.meta.url), { type: 'module' });
-    const offscreen = canvas.current!.transferControlToOffscreen();
-    w.postMessage({ canvas: offscreen } satisfies PreviewMessage, [offscreen]);
+    w.addEventListener('error', onFail);
+    w.addEventListener('messageerror', onFail);
+    try {
+      const offscreen = canvas.current!.transferControlToOffscreen();
+      w.postMessage({ canvas: offscreen } satisfies PreviewMessage, [offscreen]);
+    } catch {
+      w.terminate();
+      onFail();
+      return;
+    }
     worker.current = w;
     // The measurement page asks the worker for its draw log through the canvas.
     Object.assign(canvas.current!, { previewWorker: w });
     return () => w.terminate();
-  }, []);
+  }, [onFail]);
   useEffect(() => {
     void decodeCursorImages(assets).then(async (images) => {
       const cursors = await Promise.all(
@@ -288,7 +371,8 @@ function PreviewCanvas({
     });
   }, [assets]);
   useLayoutEffect(() => {
-    const w = worker.current!;
+    const w = worker.current;
+    if (!w) return;
     feed(canvas.current!.parentElement!, w, fed.current);
     // The covering visual clips in edit order, as export collects them.
     const layers = clips.flatMap((clip) => {
@@ -370,6 +454,8 @@ export function Composition({
   const gains = new Map(
     tracks.flatMap((t) => (t.kind === 'audio' ? [[t.id, t.gain * master]] : [])),
   );
+  // A worker that cannot paint hands the picture back to the DOM stage and its caption canvas.
+  const [failed, fail] = useReducer(() => true, false);
   // Each audio track's live bus, registered from the TrackBus effect once its context exists.
   const [buses, setBuses] = useState<ReadonlyMap<Track, TrackBusNodes>>(new Map());
   const registerBus = useCallback((track: Track, bus: TrackBusNodes | null) => {
@@ -382,12 +468,12 @@ export function Composition({
   }, []);
   return (
     <>
-      {/* Laid out as the picture is, never painted: the canvas below draws it. */}
+      {/* Laid out as the picture is, and painted only if the worker fails: the canvas draws it. */}
       <AbsoluteFill
         style={{
           background: fillCss(layout),
           color: '#fff',
-          opacity: 0,
+          opacity: Number(failed),
         }}
       >
         <MeterTap onMeter={onMeter} />
@@ -469,29 +555,7 @@ export function Composition({
                       </Sequence>
                     );
                   })}
-                {cursors.map(
-                  (cursor, index) =>
-                    cursor?.track === id && (
-                      <Img
-                        key={index}
-                        data-testid="cursor-preview"
-                        src={cursor.imageDataUrl}
-                        alt=""
-                        draggable={false}
-                        style={{
-                          position: 'absolute',
-                          left: cursor.x,
-                          top: cursor.y,
-                          width: cursor.width,
-                          height: cursor.height,
-                          transform: `rotate(${cursor.rotation}deg)`,
-                          transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
-                          pointerEvents: 'none',
-                          ...(cursors.length > 1 && { opacity: 1 / cursors.length }),
-                        }}
-                      />
-                    ),
-                )}
+                <CursorGhosts cursors={cursors} track={id} />
               </div>
             </div>
           );
@@ -539,15 +603,20 @@ export function Composition({
             </TrackBus>
           ))}
       </AbsoluteFill>
-      <PreviewCanvas
-        clips={clips}
-        captions={captions}
-        assets={assets}
-        layout={layout}
-        tracks={tracks}
-        camera={camera}
-        offsets={offsets}
-      />
+      {failed ? (
+        <CaptionCanvas captions={captions} layout={layout} />
+      ) : (
+        <PreviewCanvas
+          clips={clips}
+          captions={captions}
+          assets={assets}
+          layout={layout}
+          tracks={tracks}
+          camera={camera}
+          offsets={offsets}
+          onFail={fail}
+        />
+      )}
     </>
   );
 }

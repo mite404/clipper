@@ -128,8 +128,15 @@ function takePicture(clip: string, picture: Picture) {
 const takeCursors = (list: [string, ImageBitmap][]) =>
   list.forEach(([url, bitmap]) => cursors.set(url, bitmap));
 
+// Thrown, a missing context reaches the page as the worker's error event, which hands the picture
+// back to the DOM stage.
+function takeCanvas(canvas: OffscreenCanvas) {
+  context = canvas.getContext('2d');
+  if (!context) throw new Error('The preview canvas has no 2D context.');
+}
+
 function apply(data: Exclude<PreviewMessage, { stats: true } | { state: PreviewState }>) {
-  if ('canvas' in data) context = data.canvas.getContext('2d');
+  if ('canvas' in data) takeCanvas(data.canvas);
   if ('picture' in data) takePicture(data.clip, data.picture);
   if ('cursors' in data) takeCursors(data.cursors);
 }

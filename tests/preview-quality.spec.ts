@@ -366,3 +366,31 @@ test('a reopened project with the same clip and asset IDs shows its own picture'
     await expect.poll(async () => near(await maskColour(page), [...rgb])).toBe(true);
   }
 });
+
+// A worker that cannot start leaves the DOM stage painting the picture, through seeks and a
+// quality switch.
+for (const [failure, setup] of [
+  ['its script fails to load', (page: Page) => page.route('**/preview-worker*', (r) => r.abort())],
+  [
+    'the canvas cannot be transferred',
+    (page: Page) =>
+      page.addInitScript(() => {
+        HTMLCanvasElement.prototype.transferControlToOffscreen = () => {
+          throw new Error('no OffscreenCanvas');
+        };
+      }),
+  ],
+] as const)
+  test(`the preview still shows the picture when the worker fails because ${failure}`, async ({
+    page,
+  }) => {
+    await setup(page);
+    await openEditor(page);
+    await openProject(page, await stillProject(page, '#00ff00'));
+    const green = async () => near(await maskColour(page), [0, 255, 0]);
+    await page.getByRole('slider', { name: 'Timeline playhead' }).fill('42');
+    await expect.poll(green).toBe(true);
+    await choose(quality(page), 'half');
+    await page.getByRole('slider', { name: 'Timeline playhead' }).fill('12');
+    await expect.poll(green).toBe(true);
+  });
