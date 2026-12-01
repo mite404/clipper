@@ -55,6 +55,7 @@ test('CI and isolated projects send UI journeys to production and source fixture
       'framing',
       'auto-zoom',
       'cursor-render',
+      'cursor-blur',
       'cursor-shapes',
       'cursor-rotation',
       'cursor-speeds',
@@ -313,8 +314,8 @@ test('interruption retains a failed verdict and releases test server ports', asy
     const summary = JSON.parse(await readFile(path.join(evidence, directory, 'summary.json')));
     assert.equal(summary.status, 'failed');
     assert.ok(summary.error);
-    assert.equal(summary.ports.length, 3);
-    assert.equal(new Set(summary.ports).size, 3);
+    assert.equal(summary.ports.length, 4);
+    assert.equal(new Set(summary.ports).size, 4);
     assert.ok((await readFile(path.join(evidence, directory, 'run.log'))).length);
     for (const port of summary.ports) {
       await assert.rejects(

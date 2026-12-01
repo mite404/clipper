@@ -28,6 +28,7 @@ const journeys = {
   delivery: { specs: ['refinements.spec.ts'], grep: 'reopens|malformed', production: true },
   export: { specs: ['export.spec.ts'], tools: true },
   storybook: { specs: ['storybook.spec.ts'], storybook: true },
+  publish: { specs: ['publish.spec.ts'], production: true, storybook: true },
   performance: { specs: ['performance.spec.ts'], production: true, repeat: 5 },
   all: { specs: [], tools: true, production: true, storybook: true },
 };
@@ -101,7 +102,7 @@ async function run(journey, name) {
     VERIFY_PRODUCTION: journey.production ? '1' : '0',
   };
   const ports = new Set();
-  for (const key of ['BASE_URL', 'PERF_URL', 'STORYBOOK_URL']) {
+  for (const key of ['BASE_URL', 'PERF_URL', 'STORYBOOK_URL', 'SHARE_URL']) {
     let port;
     do {
       port = await freePort();

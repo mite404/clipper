@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import base from '../../../../playwright.config.ts';
+import base, { shareServer } from '../../../../playwright.config.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const journey = process.env.VERIFY_JOURNEY;
@@ -15,7 +15,7 @@ if (journey === 'export' || journey === 'all')
   });
 for (const [enabled, url, directory] of [
   [process.env.VERIFY_PRODUCTION === '1', process.env.PERF_URL, 'editor'],
-  [journey === 'storybook' || journey === 'all', process.env.STORYBOOK_URL, 'storybook'],
+  [['storybook', 'publish', 'all'].includes(journey), process.env.STORYBOOK_URL, 'storybook'],
 ]) {
   if (enabled)
     servers.push({
@@ -25,6 +25,10 @@ for (const [enabled, url, directory] of [
       reuseExistingServer: false,
     });
 }
+// ponytail: build:share writes the repo's dist-share, so two runs that share it must not overlap;
+// build into the run's scratch directory if parallel publish runs are ever needed.
+if (journey === 'publish' || journey === 'all')
+  servers.push({ ...shareServer, cwd: root, reuseExistingServer: false });
 
 export default {
   ...base,

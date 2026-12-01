@@ -80,10 +80,12 @@ journeys cannot accidentally target a stale shared preview.
   and hidden-tab transport lifecycle, mixed and stalled imports, still-image and MP4/MOV import,
   unsaved-edit guards, save recovery and UI-driven HD/4K export in MP4, MOV and WebM.
 - `storybook` builds and tests the shared library and its stress states (`storybook.spec.ts` only).
+- `publish` runs `publish.spec.ts`: the Publish dialog in Storybook and the editor, and the post
+  page its preview link opens, served from a fresh `npm run build:share`.
 - `performance` builds production code and repeats the responsiveness assertions five times.
-- `all` builds both previews and discovers the entire existing suite, including new spec files. It
-  is the only command that runs these specs: `controls.spec.ts`, `cursor.spec.ts`,
-  `cursor-render.spec.ts`, `cursor-shapes.spec.ts`, `cursor-rotation.spec.ts`,
+- `all` builds every preview, including the post page, and discovers the entire existing suite,
+  including new spec files. It is the only command that runs these specs: `controls.spec.ts`,
+  `cursor.spec.ts`, `cursor-render.spec.ts`, `cursor-shapes.spec.ts`, `cursor-rotation.spec.ts`,
   `cursor-speeds.spec.ts`, `auto-zoom.spec.ts`, `framing.spec.ts`, `frame-image.spec.ts`,
   `icon-button.spec.ts`, `workspace-layout.spec.ts`, `cursor-inspector.spec.ts`,
   `focused-controls.spec.ts`, `zoom-creation.spec.ts`, `source-scrub.spec.ts`, `backdrop.spec.ts`,

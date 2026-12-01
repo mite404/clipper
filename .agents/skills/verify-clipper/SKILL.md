@@ -35,8 +35,10 @@ another worker's server. No Amp session, portal authentication, or existing serv
 
 The production and Storybook builds are created only for journeys that need them, in temporary
 directories. Vite development serves export fixtures; a separate production preview serves the
-responsiveness test. `BASE_URL`, `PERF_URL`, and `STORYBOOK_URL` from the caller are deliberately
-replaced with isolated URLs. Use the existing `npm run test:ui` for an explicitly external target.
+responsiveness test. `publish` and `all` also build and serve the post page (`npm run build:share`,
+the same server CI starts). `BASE_URL`, `PERF_URL`, `STORYBOOK_URL` and `SHARE_URL` from the caller
+are deliberately replaced with isolated URLs. Use the existing `npm run test:ui` for an explicitly
+external target.
 
 ## Doctor
 
