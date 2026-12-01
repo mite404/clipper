@@ -253,6 +253,9 @@ it('carries the follow across a continuous split whose halves differ in speed, b
   // The same footage in another view (a different scale) is not one stretch, so it starts again.
   const resized = { ...slow, scale: 1.5 };
   expect(at([fast, resized], 30)).toBeCloseTo(at([fast, { ...resized, offset: 20 }], 30));
+  // The clips array may list the later half first: the camera is the same either way.
+  for (const frame of [29, 30, 31])
+    expect(at([slow, fast], frame)).toBeCloseTo(at([fast, slow], frame));
   // A true cut, a source that does not continue, still starts again.
   expect(at([fast, { ...slow, offset: 20 }], 30)).toBe(0);
 });

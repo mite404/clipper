@@ -139,7 +139,8 @@ export function prepareFraming(
   layout: Layout,
   tracks: TrackDef[],
 ): Path[] {
-  const spans = cursorSpans(clips, assets, tracks); // → owned frame runs
+  // In timeline order, so a path can hand over to the one built before it whatever the array order.
+  const spans = cursorSpans(clips, assets, tracks).sort((a, b) => a.start - b.start); // → owned frame runs
   return zooms.flatMap((zoom) => {
     const built: { path: Path; clip: Clip }[] = [];
     for (const span of spans) {

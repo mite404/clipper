@@ -99,6 +99,26 @@ describe('timelineLines at the end of a retimed clip', () => {
   });
 });
 
+describe('timelineLines rounding', () => {
+  it('drops a line that rounds to an empty range: 2.79 to 3 s on 85 frames at 4x', () => {
+    const clip = {
+      id: 'a',
+      assetId: 's',
+      track: 'camera',
+      start: 0,
+      duration: 21,
+      offset: 0,
+      speed: 4,
+      sourceEnd: 85,
+    };
+    const asset = {
+      id: 's',
+      transcript: { model: 'w', segments: [{ start: 2.79, end: 3, text: 'x' }] },
+    };
+    expect(timelineLines([clip as Clip], [asset as unknown as Asset], () => 'A')).toEqual([]);
+  });
+});
+
 describe('session', () => {
   afterEach(() => disconnectSession());
 

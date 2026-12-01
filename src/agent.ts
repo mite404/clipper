@@ -93,8 +93,8 @@ export function timelineLines(clips: Clip[], assets: Asset[], label: (c: Clip) =
         end: Math.min(timeline(Math.min(s.end, to)), bounds.end),
         text: s.text.trim(),
       }))
-      .filter((line) => line.end > line.start)
-      .map((line) => ({ ...line, start: round(line.start), end: round(line.end) }));
+      .map((line) => ({ ...line, start: round(line.start), end: round(line.end) }))
+      .filter((line) => line.end > line.start); // after rounding: a sliver can round to nothing
   });
 }
 
