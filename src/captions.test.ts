@@ -1061,4 +1061,47 @@ describe('followClips on a retimed clip', () => {
     }
     expect(wrong).toEqual([]);
   });
+
+  it('keeps a caption whose interior end falls on a half frame: offset 1/600, 7/6x to 7/3x', () => {
+    // (701 - 1) / 1400 is exactly 0.5, which rounds up to 1; 701 / 600 * 600 must not fall short of 701.
+    const before: Clip = clip('v', 0, 50, { offset: 1 / 600, speed: 7 / 6 });
+    const after = retimeClips([before], 'v', 7 / 3)[0];
+    expect(spans(followClips([linked('a', 0, 1)], [before], [after]))).toEqual([
+      ['a', 0, 1, 'a b c d'],
+    ]);
+  });
+
+  // An edge `e` frames in plays source offset + e * rate1 (in 1/600ths), which the new clip plays at
+  // (e * rate1) / rate2 frames: a whole number, or a half that rounds up.
+  const ahead = (e: number, from: number, to: number) => Math.floor((2 * e * from + to) / (2 * to));
+  const interior = (offset: number, rate1: number, rate2: number, length: number): string[] => {
+    const before: Clip = clip('v', 0, length, { offset: offset / 600, speed: rate1 / 600 });
+    const after = retimeClips([before], 'v', rate2 / 600)[0];
+    const edges = [
+      [1, 2],
+      [1, 3],
+      [2, 5],
+      [length / 2 - 1, length / 2],
+    ];
+    return edges.flatMap(([a, b]) => {
+      const [start, end] = [ahead(a, rate1, rate2), ahead(b, rate1, rate2)];
+      const got = followClips([linked('a', a, b - a)], [before], [after])[0];
+      const here =
+        end <= start ? got === undefined : got?.start === start && got.duration === end - start;
+      return here ? [] : [`${offset}/600 ${rate1}->${rate2} len ${length} [${a},${b})`];
+    });
+  };
+
+  it('puts every interior caption edge where exact integer arithmetic puts it, ties included', () => {
+    const rates = [0.25, 0.7, 7 / 6, 1.12, 1.5, 2, 7 / 3, 2.4, 3.3, 4].map((v) =>
+      Math.round(v * 600),
+    );
+    const pairs = rates.flatMap((a) =>
+      rates.filter((b) => b !== a && a !== 600).map((b) => [a, b]),
+    );
+    const wrong = Array.from({ length: 600 }, (_, offset) => offset).flatMap((offset) =>
+      pairs.flatMap(([a, b]) => [6, 50].flatMap((length) => interior(offset, a, b, length))),
+    );
+    expect(wrong.slice(0, 5)).toEqual([]);
+  });
 });

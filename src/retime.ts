@@ -88,7 +88,13 @@ export function sourceAt(clip: Retimed, frame: number): number {
 export function timelineAt(clip: Retimed, sourceFrame: number): number {
   const speed = clipSpeed(clip);
   if (speed === 1) return clip.start + (sourceFrame - clip.offset);
-  return clip.start + (sourceFrame * SOURCE_GRID - units(clip.offset)) / units(speed);
+  // A position on the grid is whole 1/600ths: `701 / 600 * 600` can come out just under 701, so it is
+  // rounded; an off-grid one (a cursor or transcript time) keeps its exact value.
+  const scaled = sourceFrame * SOURCE_GRID;
+  return (
+    clip.start +
+    ((onSourceGrid(sourceFrame) ? Math.round(scaled) : scaled) - units(clip.offset)) / units(speed)
+  );
 }
 
 /** How many source frames the clip uses: from its offset to its out point. */

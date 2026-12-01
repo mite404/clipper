@@ -41,6 +41,13 @@ describe('sourceAt', () => {
 });
 
 describe('timelineAt', () => {
+  it('rounds a grid position to whole 1/600ths but keeps an off-grid one exact', () => {
+    const fast = clip({ start: 0, offset: 1 / 600, speed: 7 / 3 });
+    expect(timelineAt(fast, 701 / 600)).toBe(0.5); // → 701 / 600 * 600 is just under 701
+    expect(timelineAt(fast, 1.00005)).toBeCloseTo(599.03 / 1400, 9); // → a transcript time, not snapped
+    expect(timelineAt(fast, 1.00005)).not.toBe(timelineAt(fast, 601 / 600));
+  });
+
   it('is exact on half frames: 14 source frames at 1.12x play at exactly 12.5', () => {
     const slow = clip({ start: 0, offset: 0, speed: 1.12 });
     for (let m = 1; m <= 20; m++) expect(timelineAt(slow, 14 * m)).toBe(12.5 * m);
