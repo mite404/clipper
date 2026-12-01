@@ -230,6 +230,28 @@ Moved to [history](master-tickets-history.md#all-new-opus-cutoff-audit).
 
 ## Order of work
 
+### Owner priority order, 2026-12-01
+
+Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where they disagree.
+
+- Only active work: the X social media preview, [PUB-1](#pub-1) then [PUB-2](#pub-2), with a
+  still-frame poster in the link (owner choice A). Mite's request lifts PUB-1's contract hold for
+  this scope. Everything else is paused until it lands; CLIP-52 (LAND) and CLIP-24 unit 2 (local fix
+  `8ef25fa`, unreviewed) are parked. Owner answers 2026-12-01 for PUB-2: the page is the marketing
+  team's sign-off view (see, approve, then copy into X as a draft); Approve and Request changes open
+  a prefilled email to the sender (an optional sender address rides in the link); Netlify deploy
+  approved as project `clipper-share`, deployed from accepted main only. xeet's portrait box
+  (458×510 against X's 460×512) is accepted as negligible after a 4x proof, and text colour is out
+  of scope (the page checks look, media and character count; the post itself is drafted in X). After
+  PUB-1 and PUB-2 land, the high-priority list resumes.
+- High priority next, in this order: [CLIP-33](#clip-33) and [CLIP-34](#clip-34),
+  [CLIP-27](#clip-27) and [CLIP-28](#clip-28) (no longer deferred; unit 1 `sliceEdit` accepted
+  2026-12-01 as `a7580d1`, reviewer LAND on `b00172f`, tree `e65a3c4`; CLIP-28 scoping granted to
+  the light lane), [CLIP-26](#clip-26), [CLIP-49](#clip-49) (the autodetect hold stays until Mite
+  lifts it).
+- Deferred: [CLIP-37](#clip-37), [CLIP-35](#clip-35).
+- Lower priority: [CLIP-45](#clip-45).
+
 ### Owner priority order, 2026-11-30
 
 Mite set this order on 2026-11-30. It replaces any older ordering below where they disagree.
@@ -1500,9 +1522,10 @@ later multi-sequence project (scoped with CLIP-28) reuses. Unit 1, `sliceEdit` i
 CLIP-18, CLIP-21, CLIP-9b, CLIP-50 and REF-37 landing. Unit 1 is in review at `3333fee` (tree
 `e6e530b`, base `af02562`), ref `candidate/clip-27-slice-3333fee`. Reviewer CHANGES: P2, a retained
 clip piece can take an ID that collides with a zoom ID, so save fails; P3s on zero-length edge spans
-and a spread `Math.max`. Mite deferred CLIP-27 on 2026-11-25 before the fix; the candidate stays
-preserved and unqueued. CLIP-16 manual retiming scoping is granted to the light lane (research only;
-typing suggestions stay out).
+and a spread `Math.max`. Mite deferred CLIP-27 on 2026-11-25 before the fix, then un-deferred it on
+2026-12-01. Fix `b00172f` (ID collision, empty spans, spread `Math.max`) got reviewer LAND; accepted
+squashed as `a7580d1` on `bd994f1` with the reviewed tree `e65a3c4`. CLIP-16 manual retiming scoping
+is granted to the light lane (research only; typing suggestions stay out).
 
 CLIP-16 scoping (light lane, 2026-11-25): the only timeline-to-source map is `sourceFrame`, but
 about a dozen sites assume a 1:1 speed (scrub audio, export audio, cursor range, framing inverse,
