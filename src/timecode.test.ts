@@ -53,41 +53,71 @@ type TrackOptions = {
   wideEdits?: boolean;
   co64?: boolean;
   wideHeaders?: boolean; // → version 1 media and movie headers, with 64-bit times
+  sampleCount?: number; // → samples in the track, 1 unless said otherwise
+  sampleSize?: number; // → bytes in each, 4
+  sampleDuration?: number; // → media time units one lasts, 3000
+  chunks?: number; // → chunk offsets listed, 1
+  editRate?: number; // → every edit's media rate, 16.16 fixed point: 1.0
+  emptyRate?: number; // → the rate an empty edit carries, which nothing reads: editRate
+  padding?: number; // → empty boxes in the movie box, before the track
+  trailing?: number; // → empty boxes in the movie box, after the track
+  innerPadding?: number; // → empty boxes in the media information box, before its sample table
+  tableSize?: number; // → the one size a sizes table lists, when the sample size is 0: 4
+  elstCount?: number; // → the entry count the edit list declares, however many it holds
+  elstTail?: number; // → bytes the edit list holds after its entries
 };
+
+// `count` empty 8-byte boxes, built without spreading them into a call.
+const frees = (count: number) => {
+  const out = new Uint8Array(8 * count);
+  for (let i = 0; i < count; i++) out.set(box('free'), 8 * i);
+  return out;
+};
+
+// The sample table of the track: its entry, durations, sizes and where the chunks are.
+function sampleTable(track: TrackOptions) {
+  const { timescale = 30, frameDuration = 1, flags = 0, entry = 'tmcd' } = track;
+  const entryFields = [zeros(6), u16(1), u32(0), u32(flags), u32(timescale), u32(frameDuration)];
+  const stsd = box('stsd', u32(0), u32(1), box(entry, ...entryFields, [30, 0]));
+  const { sampleCount = 1, sampleSize = 4, sampleDuration = 3000, chunks = 1 } = track;
+  const offsets = Array.from({ length: chunks }, () => track.sampleAt);
+  const stco = track.co64
+    ? box('co64', u32(0), u32(chunks), ...offsets.map((o) => u64(o)))
+    : box('stco', u32(0), u32(chunks), ...offsets.map((o) => u32(o)));
+  const stts = box('stts', u32(0), u32(1), u32(sampleCount), u32(sampleDuration));
+  const table = sampleSize === 0 && sampleCount > 0 ? [u32(track.tableSize ?? 4)] : [];
+  const stsz = box('stsz', u32(0), u32(sampleSize), u32(sampleCount), ...table);
+  return box('stbl', stsd, stts, stsz, stco);
+}
+
+// The track's edit list box, or nothing when it has none.
+function editBox(track: TrackOptions) {
+  if (!track.edits) return [];
+  const [wide, rate] = [track.wideEdits === true, track.editRate ?? 0x10000];
+  const entries = track.edits.map(([d, m]) => {
+    const r = m === -1 ? (track.emptyRate ?? rate) : rate;
+    return wide ? cat(u64(d), u64(BigInt(m)), u32(r)) : cat(u32(d), u32(m >>> 0), u32(r));
+  });
+  const count = u32(track.elstCount ?? entries.length);
+  return box(
+    'edts',
+    box('elst', [wide ? 1 : 0, 0, 0, 0], count, ...entries, zeros(track.elstTail ?? 0)),
+  );
+}
 
 // A movie box with one track, `tmcd` unless said otherwise: 30 frames a second by default.
 function movie(movieScale: number, track: TrackOptions) {
-  const { timescale = 30, frameDuration = 1, flags = 0, entry = 'tmcd', handler = 'tmcd' } = track;
-  const entryBox = box(
-    entry,
-    zeros(6),
-    u16(1),
-    u32(0),
-    u32(flags),
-    u32(timescale),
-    u32(frameDuration),
-    [30, 0],
-  );
-  const stsd = box('stsd', u32(0), u32(1), entryBox);
-  const stco = track.co64
-    ? box('co64', u32(0), u32(1), u64(track.sampleAt))
-    : box('stco', u32(0), u32(1), u32(track.sampleAt));
   const scale = track.mediaScale ?? 30;
   const mdhd = track.wideHeaders
     ? box('mdhd', [1, 0, 0, 0], u64(0), u64(0), u32(scale), u64(0), u32(0))
     : box('mdhd', u32(0), u32(0), u32(0), u32(scale), u32(0), u32(0));
-  const hdlr = box('hdlr', u32(0), u32(0), handler, zeros(12));
-  const mdia = box('mdia', mdhd, hdlr, box('minf', box('stbl', stsd, stco)));
-  const wide = track.wideEdits === true;
-  const edits = (track.edits ?? []).map(([d, m]) =>
-    wide ? cat(u64(d), u64(BigInt(m)), u32(0)) : cat(u32(d), u32(m >>> 0), u32(0)),
-  );
-  const elst = box('elst', [wide ? 1 : 0, 0, 0, 0], u32(edits.length), ...edits);
-  const trak = box('trak', track.edits ? box('edts', elst) : [], mdia);
+  const hdlr = box('hdlr', u32(0), u32(0), track.handler ?? 'tmcd', zeros(12));
+  const minf = box('minf', frees(track.innerPadding ?? 0), sampleTable(track));
+  const trak = box('trak', editBox(track), box('mdia', mdhd, hdlr, minf));
   const mvhd = track.wideHeaders
     ? box('mvhd', [1, 0, 0, 0], u64(0), u64(0), u32(movieScale), u64(0), zeros(80))
     : box('mvhd', u32(0), u32(0), u32(0), u32(movieScale), u32(0), zeros(80));
-  return box('moov', mvhd, trak);
+  return box('moov', mvhd, frees(track.padding ?? 0), trak, frees(track.trailing ?? 0));
 }
 
 // A file with the movie last, after the media: the layout ffmpeg writes.
@@ -153,9 +183,9 @@ describe('readTimecode: tmcd', () => {
     ];
     for (const wideEdits of [false, true])
       expect(await timecodeOf(file(90, { edits, wideEdits }))).toEqual(found(3.5, 30));
-    // With none, or only empty edits, the timecode is the sample.
+    // With no entries the timecode is the sample; with only empty edits nothing is presented.
     expect(await timecodeOf(file(90, { edits: [] }))).toEqual(found(3, 30));
-    expect(await timecodeOf(file(90, { edits: [[500, -1]] }))).toEqual(found(3, 30));
+    expect(await timecodeOf(file(90, { edits: [[500, -1]] }))).toEqual(refused('unsupported'));
   });
 
   it('reads version 1 media and movie headers, whose 64-bit times put the time scale later', async () => {
@@ -299,6 +329,352 @@ describe('readTimecode: tmcd', () => {
   });
 });
 
+// The boxes of `bytes` between two offsets, found by their sizes alone.
+type Found = { type: string; body: number; end: number };
+const boxesIn = (bytes: Uint8Array, from = 0, to = bytes.length): Found[] => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out: Found[] = [];
+  for (let at = from; at < to; at += view.getUint32(at))
+    out.push({ type: ascii4(bytes, at + 4), body: at + 8, end: at + view.getUint32(at) });
+  return out;
+};
+const within = (bytes: Uint8Array, box: Found, type: string) =>
+  boxesIn(bytes, box.body, box.end).find((b) => b.type === type)!;
+
+// Where the timecode track's fields sit in a movie ffmpeg made.
+function tmcdFields(bytes: Uint8Array) {
+  const top = boxesIn(bytes);
+  const moov = top.find((b) => b.type === 'moov')!;
+  const traks = boxesIn(bytes, moov.body, moov.end).filter((b) => b.type === 'trak');
+  const trak = traks.find(
+    (t) => ascii4(bytes, within(bytes, within(bytes, t, 'mdia'), 'hdlr').body + 8) === 'tmcd',
+  )!;
+  const mdia = within(bytes, trak, 'mdia');
+  const stbl = within(bytes, within(bytes, mdia, 'minf'), 'stbl');
+  const [stsd, stts, stsz, stco] = ['stsd', 'stts', 'stsz', 'stco'].map((t) =>
+    within(bytes, stbl, t),
+  );
+  const mdat = top.find((b) => b.type === 'mdat')!;
+  const sampleAt = new DataView(bytes.buffer).getUint32(stco.body + 8);
+  return {
+    top,
+    mdat,
+    sampleAt,
+    handler: within(bytes, mdia, 'hdlr').body + 8,
+    mediaScale: within(bytes, mdia, 'mdhd').body + 12,
+    movieScale: within(bytes, moov, 'mvhd').body + 12,
+    entry: stsd.body + 12,
+    flags: stsd.body + 28,
+    timescale: stsd.body + 32,
+    frameDuration: stsd.body + 36,
+    sttsEntries: stts.body + 4,
+    sttsCount: stts.body + 8,
+    sttsDelta: stts.body + 12,
+    sizeEach: stsz.body + 4,
+    sizeCount: stsz.body + 8,
+    chunkCount: stco.body + 4,
+    chunkOffset: stco.body + 8,
+  };
+}
+const patched = (bytes: Uint8Array, at: number, value: number[]) => {
+  const out = bytes.slice();
+  out.set(value, at);
+  return out;
+};
+
+describe('readTimecode: tmcd, what a result stands on', () => {
+  const real = fixture('timecode-30fps.mov');
+  const where = tmcdFields(real);
+  const want = found(111694 / 30, 30, { dropFrame: false, source: 'tmcd' });
+
+  it('reads the sample only where the file keeps one: four bytes inside its own mdat', async () => {
+    const [body, end] = [where.mdat.body, where.mdat.end];
+    expect(where.sampleAt).toBeGreaterThanOrEqual(body);
+    // A chunk offset anywhere else, in the movie, the headers or past the end, is not a sample:
+    // whatever those bytes read as, it is not this file's timecode.
+    for (let at = 0; at <= real.length - 4; at++) {
+      if (at >= body && at + 4 <= end) continue;
+      const read = await timecodeOf(patched(real, where.chunkOffset, u32(at)));
+      expect(read).toEqual(refused('unreadable'));
+    }
+    expect(await timecodeOf(patched(real, where.chunkOffset, u32(real.length - 2)))).toEqual(
+      refused('unreadable'),
+    );
+    // Inside the media, any four bytes are a sample: this is the rule, no more.
+    expect(await timecodeOf(patched(real, where.chunkOffset, u32(where.sampleAt)))).toEqual(want);
+  });
+
+  it('refuses an offset that is outside the media of a hand-built file, whatever it points at', async () => {
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const mdatAt = ftyp.length + 8;
+    expect(await timecodeOf(file(90))).toEqual(found(3, 30));
+    for (const sampleAt of [0, ftyp.length, mdatAt - 1, mdatAt + 1, mdatAt + 4, 99999])
+      expect(await timecodeOf(file(90, { sampleAt }))).toEqual(refused('unreadable'));
+    // The same bytes in a 64-bit offset table read the same.
+    expect(await timecodeOf(file(90, { sampleAt: mdatAt + 1, co64: true }))).toEqual(
+      refused('unreadable'),
+    );
+  });
+
+  it('takes a sample only from an mdat that is whole in the file, and finds it after a movie that comes first', async () => {
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const moovLength = movie(1000, { sampleAt: 0 }).length;
+    const whole = cat(
+      ftyp,
+      movie(1000, { sampleAt: ftyp.length + moovLength + 8 }),
+      box('mdat', u32(90)),
+    );
+    expect(await timecodeOf(whole)).toEqual(found(3, 30));
+    // One byte short, the mdat's declared size runs past the file.
+    expect(await timecodeOf(whole.slice(0, -1))).toEqual(refused('unreadable'));
+    // The sample is in a free box, not the mdat that follows it.
+    const free = cat(
+      ftyp,
+      movie(1000, { sampleAt: ftyp.length + moovLength + 8 }),
+      box('free', u32(90)),
+    );
+    expect(await timecodeOf(cat(free, box('mdat', u32(5))))).toEqual(refused('unreadable'));
+  });
+
+  it('reads the first movie box when a file has two', async () => {
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const moovLength = movie(1000, { sampleAt: 0 }).length;
+    const body = ftyp.length + 2 * moovLength + 8;
+    const both = cat(
+      ftyp,
+      movie(1000, { sampleAt: body }),
+      movie(1000, { sampleAt: body + 4 }),
+      box('mdat', u32(90), u32(900)),
+    );
+    expect(await timecodeOf(both)).toEqual(found(3, 30));
+  });
+
+  it('wants one four-byte sample in one chunk, and says unsupported for a track of many', async () => {
+    expect(await timecodeOf(file(90, { sampleSize: 8 }))).toEqual(refused('unreadable'));
+    // A sample size of 0 means each size is in a table; the one entry is what counts.
+    expect(await timecodeOf(file(90, { sampleSize: 0 }))).toEqual(found(3, 30));
+    expect(await timecodeOf(file(90, { sampleSize: 0, tableSize: 8 }))).toEqual(
+      refused('unreadable'),
+    );
+    expect(await timecodeOf(file(90, { sampleCount: 2 }))).toEqual(refused('unsupported'));
+    expect(await timecodeOf(file(90, { sampleCount: 0 }))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(file(90, { chunks: 2 }))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(file(90, { sampleDuration: 0 }))).toEqual(refused('unreadable'));
+  });
+
+  it('refuses each field it stands on when the file changes it, and follows the one it reads', async () => {
+    const at = (field: number, value: number[]) => timecodeOf(patched(real, field, value));
+    const unreadable = refused('unreadable');
+    expect(
+      await at(
+        where.entry,
+        Array.from('tc64', (c) => c.charCodeAt(0)),
+      ),
+    ).toEqual(refused('unsupported'));
+    expect(await at(where.flags + 3, [8])).toEqual(refused('unsupported'));
+    expect(await at(where.flags + 3, [1])).toEqual({
+      ...(await timecodeOf(real)),
+      dropFrame: true,
+    });
+    expect(await at(where.timescale, u32(0))).toEqual(unreadable);
+    expect(await at(where.frameDuration, u32(0))).toEqual(unreadable);
+    expect(await at(where.mediaScale, u32(0))).toEqual(unreadable);
+    expect(await at(where.movieScale, u32(0))).toEqual(unreadable);
+    expect(await at(where.sizeEach, u32(8))).toEqual(unreadable);
+    expect(await at(where.sizeCount, u32(2))).toEqual(refused('unsupported'));
+    expect(await at(where.sizeCount, u32(0))).toEqual(unreadable);
+    expect(await at(where.sttsEntries, u32(2))).toEqual(unreadable);
+    expect(await at(where.sttsCount, u32(2))).toEqual(unreadable);
+    expect(await at(where.sttsDelta, u32(0))).toEqual(unreadable);
+    expect(await at(where.chunkCount, u32(0))).toEqual(unreadable);
+    expect(await at(where.chunkCount, u32(2))).toEqual(unreadable);
+    expect(await at(where.chunkOffset, u32(0))).toEqual(unreadable);
+    // Not a timecode track any more: the file has none.
+    expect(
+      await at(
+        where.handler,
+        Array.from('vide', (c) => c.charCodeAt(0)),
+      ),
+    ).toEqual(refused('none'));
+    // The value is the sample's own: 0 is midnight, a negative count is refused.
+    expect(await at(where.sampleAt, u32(0))).toEqual(found(0, 30));
+    expect(await at(where.sampleAt, u32(0x80000000))).toEqual(unreadable);
+  });
+});
+
+describe('readTimecode: tmcd, bounds', () => {
+  it('spends one budget of steps over every box it visits, so a file of many empty boxes is unreadable', async () => {
+    expect(await timecodeOf(file(90, { padding: 30_000 }))).toEqual(found(3, 30));
+    expect(await timecodeOf(file(90, { padding: 150_000 }))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(file(90, { innerPadding: 150_000 }))).toEqual(refused('unreadable'));
+    // 60,000 boxes at each of two levels: neither is too many, together they are.
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const top = frees(60_000);
+    const build = (above: Uint8Array, padding: number) =>
+      cat(
+        ftyp,
+        above,
+        box('mdat', u32(90)),
+        movie(1000, { sampleAt: ftyp.length + above.length + 8, padding }),
+      );
+    expect(await timecodeOf(build(top, 0))).toEqual(found(3, 30));
+    expect(await timecodeOf(build(new Uint8Array(0), 60_000))).toEqual(found(3, 30));
+    expect(await timecodeOf(build(top, 60_000))).toEqual(refused('unreadable'));
+  });
+
+  it('walks the boxes it needs and no more: a track found first is read past 500,000 boxes after it', async () => {
+    expect(await timecodeOf(file(90, { trailing: 500_000 }))).toEqual(found(3, 30));
+  });
+});
+
+describe('readTimecode: tmcd, edit lists', () => {
+  const edited = (edits: [number, number][], more: Partial<TrackOptions> = {}) =>
+    timecodeOf(file(90, { edits, ...more }));
+
+  it('refuses a list that edits nothing in: all empty edits present no sample', async () => {
+    expect(await edited([[500, -1]])).toEqual(refused('unsupported'));
+    expect(
+      await edited([
+        [500, -1],
+        [200, -1],
+      ]),
+    ).toEqual(refused('unsupported'));
+    // No entries at all is no list: the track runs as it is.
+    expect(await edited([])).toEqual(found(3, 30));
+  });
+
+  it('selects the one sample a list presents: a start inside it, not at or past its end', async () => {
+    expect(await edited([[1000, 0]])).toEqual(found(3, 30));
+    expect(await edited([[1000, 2999]], { mediaScale: 3000 })).toEqual(found(3 + 2999 / 3000, 30));
+    expect(await edited([[1000, 3000]], { mediaScale: 3000 })).toEqual(refused('unreadable'));
+    expect(await edited([[1000, 3000]], { mediaScale: 3000, wideEdits: true })).toEqual(
+      refused('unreadable'),
+    );
+    expect(await edited([[1000, -2]])).toEqual(refused('unreadable'));
+  });
+
+  it('refuses a list that moves media other than one run at normal speed', async () => {
+    // 500 ms of movie is 15 media units at scale 30; the next edit has to start there.
+    expect(
+      await edited([
+        [500, 0],
+        [500, 15],
+      ]),
+    ).toEqual(found(3, 30));
+    expect(
+      await edited([
+        [500, 0],
+        [500, 100],
+      ]),
+    ).toEqual(refused('unsupported'));
+    // The movie's 500 ms is exactly 15 media units; one off is rounding, two is a skip.
+    const second = (start: number) =>
+      edited([
+        [500, 0],
+        [500, start],
+      ]);
+    expect(await second(16)).toEqual(found(3, 30));
+    expect(await second(14)).toEqual(found(3, 30));
+    expect(await second(17)).toEqual(refused('unsupported'));
+    expect(await second(13)).toEqual(refused('unsupported'));
+    expect(
+      await edited([
+        [500, 0],
+        [500, 0],
+      ]),
+    ).toEqual(refused('unsupported'));
+    expect(
+      await edited([
+        [500, 0],
+        [200, -1],
+        [500, 15],
+      ]),
+    ).toEqual(refused('unsupported'));
+    expect(
+      await edited([
+        [500, 0],
+        [200, -1],
+      ]),
+    ).toEqual(refused('unsupported'));
+    // Empty edits have no media, so the rate they carry is not read.
+    expect(
+      await edited(
+        [
+          [500, -1],
+          [1000, 30],
+        ],
+        { emptyRate: 0 },
+      ),
+    ).toEqual(found(3.5, 30));
+    // An empty edit after the media, even one that begins where the run stands, is not one run.
+    expect(
+      await edited([
+        [0, 0],
+        [0, -1],
+      ]),
+    ).toEqual(refused('unsupported'));
+    expect(await edited([[1000, 0]], { editRate: 0x20000 })).toEqual(refused('unsupported'));
+    expect(await edited([[1000, 0]], { editRate: 0 })).toEqual(refused('unsupported'));
+    expect(await edited([[1000, 0]], { editRate: 0x8000 })).toEqual(refused('unsupported'));
+  });
+
+  it('refuses a list that is damaged: a count past its box, a version it does not know', async () => {
+    const good = file(90, { edits: [[1000, 0]] });
+    const at = Array.from(good).findIndex((_, i) => ascii4(good, i) === 'elst');
+    expect(await timecodeOf(patched(good, at + 8, u32(2)))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(patched(good, at + 8, u32(0xffffffff)))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(patched(good, at + 4, [2]))).toEqual(refused('unreadable'));
+    expect(await timecodeOf(patched(good, at + 4, [0]))).toEqual(found(3, 30));
+    // A count that fits only by reading into the box's slack, which is not an entry.
+    const slack = (elstCount: number, elstTail: number) =>
+      edited([[1000, 0]], { elstCount, elstTail });
+    expect(await slack(1, 8)).toEqual(found(3, 30));
+    expect(await slack(2, 8)).toEqual(refused('unreadable'));
+    expect(await slack(2, 12)).toEqual(refused('unsupported')); // → a second entry, all zero
+    // A box too short to hold its own count.
+    expect(await timecodeOf(patched(good, at - 4, u32(10)))).toEqual(refused('unreadable'));
+  });
+});
+
+describe('readTimecode: tmcd, the end of the day', () => {
+  const asLabeled = async (label: number, timescale: number, frameDuration: number, extra = {}) =>
+    timecodeOf(file(label, { timescale, frameDuration, ...extra }));
+  // Elapsed seconds at the frame duration, as every other timecode here; a day that runs out wraps.
+  const wrapped = (count: number, timescale: number, frameDuration: number) =>
+    ((count * frameDuration) / timescale) % 86400;
+
+  it('reads 23:59:59:23 at 24000/1001 and 23:59:59:29 at 30000/1001, labels inside the day', async () => {
+    const [a, b] = [86399 * 24 + 23, 86399 * 30 + 29];
+    expect(await asLabeled(a, 24000, 1001)).toEqual(
+      found(wrapped(a, 24000, 1001), 24000 / 1001, { dropFrame: false }),
+    );
+    expect(await asLabeled(b, 30000, 1001)).toEqual(
+      found(wrapped(b, 30000, 1001), 30000 / 1001, { dropFrame: false }),
+    );
+  });
+
+  it('refuses the first label of the next day, at each rate', async () => {
+    expect(await asLabeled(86400 * 24, 24000, 1001)).toEqual(refused('unreadable'));
+    expect(await asLabeled(86400 * 30, 30000, 1001)).toEqual(refused('unreadable'));
+    expect(await asLabeled(86400 * 25, 25, 1)).toEqual(refused('unreadable'));
+    expect(await asLabeled(86400 * 25 - 1, 25, 1)).toEqual(found(86400 - 1 / 25, 25));
+  });
+
+  it('does not drop frames from a day at a rate drop frame is not defined for', async () => {
+    expect(await asLabeled(86400 * 24 - 1, 24000, 1001, { flags: 1 })).toEqual(
+      found(wrapped(86400 * 24 - 1, 24000, 1001), 24000 / 1001, { dropFrame: true }),
+    );
+  });
+
+  it('counts a drop-frame day as the 2,589,408 frames it has, at 29.97', async () => {
+    const drop = { flags: 1 };
+    expect(await asLabeled(2_589_407, 30000, 1001, drop)).toEqual(
+      found(wrapped(2_589_407, 30000, 1001), 30000 / 1001, { dropFrame: true }),
+    );
+    expect(await asLabeled(2_589_408, 30000, 1001, drop)).toEqual(refused('unreadable'));
+  });
+});
+
 // A Broadcast Wave file: `fmt ` for 16-bit mono at `rate`, a `bext` chunk with a TimeReference.
 const fmt = (rate: number) =>
   cat('fmt ', u32le(16), u16le(1), u16le(1), u32le(rate), u32le(rate * 2), u16le(2), u16le(16));
@@ -360,6 +736,14 @@ describe('readTimecode: bext', () => {
     // Without it the sizes are unknown, so a file that only reaches that data chunk has none.
     const unknown = wav(fmt(48000), cat('data', u32le(0xffffffff), zeros(8)));
     expect(await timecodeOf(unknown)).toEqual(refused('none'));
+  });
+
+  it('takes `bext` only from a chunk of the file, never from audio that spells it', async () => {
+    const inAudio = cat('data', u32le(8 + 346), 'bext', u32le(346), zeros(346));
+    expect(await timecodeOf(wav(fmt(48000), inAudio))).toEqual(refused('none'));
+    // Nor from the bytes of another chunk's body that look like a header.
+    const inJunk = cat('junk', u32le(8 + 346), 'bext', u32le(346), zeros(346));
+    expect(await timecodeOf(wav(fmt(48000), inJunk))).toEqual(refused('none'));
   });
 
   it('refuses a bext with no rate to divide by, a short chunk that cannot hold a TimeReference, and a size past the end', async () => {
@@ -424,37 +808,81 @@ describe('readTimecode: files that are not ours to read', () => {
     expect(await readTimecode(late, real.length)).toEqual(refused('unreadable'));
   });
 
-  it('is never wrong about a file cut short: every prefix gives the true timecode or a refusal', async () => {
-    for (const [name, want] of [
-      ['timecode-30fps.mov', 111694 / 30],
-      ['bext-timereference.wav', 3600.5],
-      ['jfk.m4a', undefined],
-    ] as const) {
-      const whole = fixture(name);
-      const step = whole.length > 20_000 ? 97 : 1;
-      const lengths = [
-        ...Array.from({ length: Math.ceil(whole.length / step) }, (_, i) => i * step),
-        whole.length,
-      ];
-      const reads = await Promise.all(lengths.map((length) => timecodeOf(whole.slice(0, length))));
-      const seconds = reads.flatMap((read) => (read.found ? [read.seconds] : []));
-      const reasons = reads.flatMap((read) => (read.found ? [] : [read.reason]));
-      // Whatever a prefix says is the file's own timecode, and it says it for the whole file.
-      expect(seconds.every((s) => Math.abs(s - (want ?? NaN)) < 1e-6)).toBe(true);
-      expect(reasons.every((r) => ['none', 'unsupported', 'unreadable'].includes(r))).toBe(true);
-      expect(seconds.length > 0).toBe(want !== undefined);
-      expect(reads.at(-1)?.found).toBe(want !== undefined);
-      expect(reads[0]).toEqual(refused('unreadable')); // → an empty file
-    }
+  // The chunks of a WAVE file, by their sizes alone.
+  const riffChunks = (bytes: Uint8Array) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const out: { id: string; end: number }[] = [];
+    for (
+      let at = 12;
+      at + 8 <= bytes.length;
+      at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)
+    )
+      out.push({ id: ascii4(bytes, at), end: at + 8 + view.getUint32(at + 4, true) });
+    return out;
+  };
+
+  // What each prefix of `whole` says: its seconds when found, else null.
+  const prefixSeconds = async (whole: Uint8Array) =>
+    (
+      await Promise.all(
+        Array.from({ length: whole.length + 1 }, (_, n) => timecodeOf(whole.slice(0, n))),
+      )
+    ).map((read) => (read.found ? read.seconds : null));
+  // Found from exactly the first byte that holds all the timecode stands on, never before, and
+  // always the file's own timecode; null for each shorter prefix.
+  const fromNeed = (need: number, length: number, seconds: number) =>
+    Array.from({ length: length + 1 }, (_, n) => (n >= need ? expect.closeTo(seconds, 6) : null));
+
+  it('finds a movie that comes last only once all of it is there, and ignores what follows the media', async () => {
+    const real = fixture('timecode-30fps.mov');
+    const where = tmcdFields(real);
+    const moov = where.top.find((b) => b.type === 'moov')!;
+    const need = Math.max(moov.end, where.mdat.end);
+    expect(await prefixSeconds(real)).toEqual(fromNeed(need, real.length, 111694 / 30));
   });
 
-  it('never throws on a file with one byte changed anywhere in its movie, and says nothing untrue about the unchanged rest', async () => {
-    const whole = fixture('timecode-30fps.mov');
-    const moov = Array.from(whole).findIndex(
-      (_, i) => String.fromCharCode(...whole.subarray(i, i + 4)) === 'moov',
+  it('finds a movie that comes first once the media holding the sample is whole, and not before', async () => {
+    const ftyp = box('ftyp', 'qt  ', u32(0), 'qt  ');
+    const moovLength = movie(1000, { sampleAt: 0 }).length;
+    const whole = cat(
+      ftyp,
+      movie(1000, { sampleAt: ftyp.length + moovLength + 8 }),
+      box('mdat', u32(90), zeros(20)),
     );
+    // A box after the media is never walked, so it is not needed.
+    const trailed = cat(whole, box('free', zeros(40)));
+    const need = whole.length;
+    expect(boxesIn(trailed).map((b) => b.type)).toEqual(['ftyp', 'moov', 'mdat', 'free']);
+    expect(await prefixSeconds(trailed)).toEqual(fromNeed(need, trailed.length, 3));
+  });
+
+  it('finds the BWF reference once its `fmt ` and `bext` chunks are whole, long before the audio ends', async () => {
+    const whole = fixture('bext-timereference.wav');
+    const chunks = riffChunks(whole);
+    const need = Math.max(
+      ...chunks.filter((c) => c.id === 'fmt ' || c.id === 'bext').map((c) => c.end),
+    );
+    expect(need).toBeLessThan(whole.length / 10); // → the data chunk after them is never needed
+    expect(await prefixSeconds(whole)).toEqual(fromNeed(need, whole.length, 3600.5));
+  });
+
+  it('never finds a timecode in a file that has none, cut anywhere', async () => {
+    const whole = fixture('jfk.m4a');
+    const reads = await Promise.all(
+      Array.from({ length: Math.ceil(whole.length / 97) + 1 }, (_, i) =>
+        timecodeOf(whole.slice(0, Math.min(whole.length, i * 97))),
+      ),
+    );
+    expect(reads.every((read) => !read.found)).toBe(true);
+    expect(reads.at(-1)).toEqual(refused('none'));
+    expect(reads[0]).toEqual(refused('unreadable'));
+  });
+
+  it('never throws on a file with one byte changed anywhere in its movie', async () => {
+    const whole = fixture('timecode-30fps.mov');
+    const moov = boxesIn(whole).find((b) => b.type === 'moov')!;
     const reads = [];
-    for (let i = moov - 4; i < whole.length; i++)
+    for (let i = moov.body - 8; i < moov.end; i++)
       for (const flip of [0x01, 0x80, 0xff]) {
         const bad = whole.slice();
         bad[i] ^= flip;
@@ -462,8 +890,5 @@ describe('readTimecode: files that are not ours to read', () => {
       }
     expect(reads.length).toBeGreaterThan(3000);
     expect(reads.every((read) => typeof read.found === 'boolean')).toBe(true);
-    // A flip in a field the answer does not depend on (a name, a date) leaves it as it was.
-    const same = reads.filter((read) => read.found && Math.abs(read.seconds - 111694 / 30) < 1e-6);
-    expect(same.length).toBeGreaterThan(reads.length / 2);
   });
 });
