@@ -1,4 +1,11 @@
-import { retimeClip, sourceAt, splitOffset, timelineAt, validateSpeed } from './retime';
+import {
+  retimeClip,
+  sourceAt,
+  sourceWindow,
+  splitOffset,
+  timelineAt,
+  validateSpeed,
+} from './retime';
 
 /** A track's stable ID. Its kind, role and gain come from the edit's track registry. */
 export type Track = string;
@@ -280,7 +287,6 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
     (c) => (c.speed ?? 1) !== speed,
   );
   if (!group.length) return clips;
-  const wanted = (member: Clip) => retimeClip(member, speed).duration;
   // Room to the next clip on the member's own track, a sibling of the same link included.
   const room = (member: Clip) =>
     Math.min(
@@ -289,15 +295,19 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
         .filter((c) => c !== member && c.track === member.track && c.start > member.start)
         .map((c) => c.start - member.start),
     );
-  // The group keeps one share of what it wanted, the tightest member's, so members that were
-  // level stay level and none overlaps what follows it: room / wanted, exact in integers.
-  const tight = group.reduce((a, b) => (room(b) * wanted(a) < room(a) * wanted(b) ? b : a));
-  const [roomTight, wantedTight] = [room(tight), wanted(tight)];
-  const cap = (member: Clip) =>
-    roomTight >= wantedTight
-      ? Infinity
-      : Math.max(1, Math.floor((wanted(member) * roomTight) / wantedTight));
-  return clips.map((c) => (group.includes(c) ? retimeClip(c, speed, cap(c)) : c));
+  // Where each member would end on its own, held to its room. Members that ended together keep
+  // ending together: they take the earliest of those ends, one boundary for the lot, not a
+  // rounding apiece. Starts never move, so no member runs into what follows it.
+  const own = new Map(group.map((m) => [m, m.start + retimeClip(m, speed, room(m)).duration]));
+  const shared = (m: Clip) =>
+    Math.min(
+      ...group.filter((o) => o.start + o.duration === m.start + m.duration).map((o) => own.get(o)!),
+    );
+  // A shared end that falls before a member even starts is out of reach for it: it keeps its own.
+  const endOf = (m: Clip) => (shared(m) > m.start ? shared(m) : own.get(m)!);
+  return clips.map((c) =>
+    group.includes(c) ? retimeClip(c, speed, Math.min(room(c), endOf(c) - c.start)) : c,
+  );
 }
 
 /** Source frame a clip shows at a timeline frame, fractional at a speed; unchanged by splits and
@@ -664,14 +674,10 @@ export type TrimBounds = { start: number; end: number };
  */
 export function trimBounds(clip: Clip, sourceFrames?: number): TrimBounds {
   // A still has no source time to run out of, so only a clip with a source length has a head.
-  const head = sourceFrames === undefined ? 0 : timelineAt(clip, 0); // → frame the source begins
-  const speed = clip.speed ?? 1;
-  // The source can begin or end between frames at a speed; an edge sits on a whole frame inside
-  // it, so the head rounds up and the tail down (the epsilon keeps an exact edge exact).
-  return {
-    start: Math.ceil(Math.max(0, head) - 1e-9) + 0, // + 0: ceil of a hair under 0 is -0
-    end: Math.floor(Math.min(MAX_FRAMES, head + (sourceFrames ?? Infinity) / speed) + 1e-9),
-  };
+  if (sourceFrames === undefined) return { start: 0, end: MAX_FRAMES };
+  // The source can begin or end between frames at a speed; an edge sits on a whole frame inside it.
+  const { head, tail } = sourceWindow(clip, sourceFrames);
+  return { start: Math.max(0, head), end: Math.min(MAX_FRAMES, tail) };
 }
 
 /** What the Background image control sees on the lowest Background track. */
@@ -805,14 +811,18 @@ export function trimClip(
 ): Clip {
   const end = clip.start + clip.duration;
   if (edge === 'right') {
-    const duration =
-      Math.max(clip.start + 1, Math.min(bounds.end, Math.round(end + delta))) - clip.start;
-    if (duration === clip.duration) return clip; // nothing moved: its out point stays
+    // A clip already past its bound (its length rounded up) is never pulled back by an outward trim.
+    const to = Math.max(
+      clip.start + 1,
+      Math.min(Math.max(bounds.end, end), Math.round(end + delta)),
+    );
+    if (to === end) return clip; // nothing moved: its out point stays
     // The new length is the new out point, so a cut-back one no longer applies.
     const { sourceEnd: _end, ...rest } = clip;
-    return { ...rest, duration };
+    return { ...rest, duration: to - clip.start };
   }
   const start = Math.min(end - 1, Math.max(bounds.start, Math.round(clip.start + delta)));
+  if (start === clip.start) return clip;
   return {
     ...clip,
     start,

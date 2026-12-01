@@ -6,9 +6,9 @@
  * `sourceEnd` is the source frame just past the last one the clip may show, kept apart from the
  * rounded `duration` so retiming never loses the true out point. It is absent while it equals
  * `offset + duration * speed`, which is every clip that was never rounded or cut back. Anything
- * that trims a clip must set or drop it. A split's left half takes `splitOffset(...)` as its
- * `sourceEnd`; the right half keeps the whole's. Split offsets and `sourceEnd` can be fractional,
- * so persistence must keep them fractional.
+ * that trims a clip must set or drop it. A split's left half drops it, its own cut being its end;
+ * the right half keeps the whole's. Offsets, `sourceEnd` and `speed` are multiples of 1/600 and
+ * can be fractional, so persistence must keep them fractional.
  */
 export type Retimed = {
   start: number;
@@ -31,12 +31,30 @@ export const SPEED_LIMITS = { min: 0.25, max: 4 };
 /** The speeds the editor offers, in menu order; any speed inside `SPEED_LIMITS` is valid. */
 export const SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4] as const;
 
+/**
+ * Speeds and source positions (`offset`, `sourceEnd`) are whole multiples of 1/600 of a source
+ * frame. Every sum, cut and trim below is then integer arithmetic on that grid, so a clip cut in
+ * pieces one frame at a time has exactly the offsets one direct cut gives, and no tolerance is
+ * needed anywhere. 600 holds every speed written with up to two decimals, and thirds, sixths and
+ * twelfths such as 7/6; it does not hold sevenths or ninths.
+ */
+const SOURCE_GRID = 600;
+
+/** Whether a number is the double nearest a whole number of 1/600ths, so it is exact on the grid. */
+const onSourceGrid = (value: number): boolean =>
+  Number.isFinite(value) && Math.round(value * SOURCE_GRID) / SOURCE_GRID === value;
+
+// A grid position as a whole number of 1/600ths.
+const units = (value: number): number => Math.round(value * SOURCE_GRID);
+
 /** A clip's speed: 1 when it has none. */
 const clipSpeed = (clip: Pick<Retimed, 'speed'>): number => clip.speed ?? 1;
 
-/** The source frame just past the clip's range: its `sourceEnd`, else length times speed on. */
-const sourceEndOf = (clip: Retimed): number =>
-  clip.sourceEnd ?? clip.offset + clip.duration * clipSpeed(clip);
+// The clip's out point in 1/600ths: its `sourceEnd`, else its length times its speed on.
+const endUnits = (clip: Retimed): number =>
+  clip.sourceEnd === undefined
+    ? units(clip.offset) + clip.duration * units(clipSpeed(clip))
+    : units(clip.sourceEnd);
 
 /**
  * The source position a clip plays at a timeline frame, fractional when the speed is. It is
@@ -50,11 +68,12 @@ const sourceEndOf = (clip: Retimed): number =>
  * at 2x must decode 240, 241, 241, 241 on 60 fps footage) become that unit's regressions.
  */
 export function sourceAt(clip: Retimed, frame: number): number {
-  const speed = clipSpeed(clip);
   // At 1x this is the legacy expression in its legacy order, so every query, whole or
   // fractional, is the same number it was before retiming existed.
   const at =
-    speed === 1 ? clip.offset + frame - clip.start : clip.offset + (frame - clip.start) * speed;
+    clipSpeed(clip) === 1
+      ? clip.offset + frame - clip.start
+      : splitOffset(clip, frame - clip.start);
   return clip.sourceEnd === undefined ? at : Math.min(at, clip.sourceEnd);
 }
 
@@ -65,27 +84,39 @@ export function timelineAt(clip: Retimed, sourceFrame: number): number {
 
 /** How many source frames the clip uses: from its offset to its out point. */
 export function sourceSpan(clip: Retimed): number {
-  return sourceEndOf(clip) - clip.offset;
+  return (endUnits(clip) - units(clip.offset)) / SOURCE_GRID;
 }
 
 /**
  * The source offset of the right half when a clip is split `elapsed` timeline frames in, so both
- * halves still show the frames the whole did.
+ * halves still show the frames the whole did. One integer sum and one division, from the clip's
+ * own grid offset, so it never depends on how the clip came to be.
  */
 export function splitOffset(clip: Retimed, elapsed: number): number {
-  // On a millionth-frame grid, so splitting one frame at a time lands on exactly the number one
-  // direct split does, instead of drifting by an ulp a step. Whole frames are unchanged.
-  return Math.round((clip.offset + elapsed * clipSpeed(clip)) * 1e6) / 1e6;
+  return (units(clip.offset) + elapsed * units(clipSpeed(clip))) / SOURCE_GRID;
+}
+
+/**
+ * The timeline frames inside which an edge of the clip can sit with all of its source in
+ * `[0, sourceFrames]`: `head` is the first, where the source begins or just after, and `tail` the
+ * last, where the source ends or just before. Exact: no frame whose source would pass either end.
+ */
+export function sourceWindow(clip: Retimed, sourceFrames: number): { head: number; tail: number } {
+  const [from, rate] = [units(clip.offset), units(clipSpeed(clip))];
+  return {
+    head: clip.start - Math.floor(from / rate),
+    tail: clip.start + Math.floor((sourceFrames * SOURCE_GRID - from) / rate),
+  };
 }
 
 /**
  * Checks a speed is one a clip can play and returns it.
- * @throws {RangeError} When it is not a number inside `SPEED_LIMITS`.
+ * @throws {RangeError} When it is not a number inside `SPEED_LIMITS`, or not a multiple of 1/600.
  */
 export function validateSpeed(speed: number): number {
-  if (!Number.isFinite(speed) || speed < SPEED_LIMITS.min || speed > SPEED_LIMITS.max)
+  if (!onSourceGrid(speed) || speed < SPEED_LIMITS.min || speed > SPEED_LIMITS.max)
     throw new RangeError(
-      `A clip speed must be a number from ${SPEED_LIMITS.min} to ${SPEED_LIMITS.max}, got ${speed}.`,
+      `A clip speed must be a number from ${SPEED_LIMITS.min} to ${SPEED_LIMITS.max} in steps of 1/${SOURCE_GRID}, got ${speed}.`,
     );
   return speed;
 }
@@ -102,7 +133,7 @@ export function validateSpeed(speed: number): number {
  * kept, and the out point is cut back, so the source used is the length times the speed. A
  * speed-up shortens the clip, and nothing else moves.
  * @param maxFrames a whole number of at least 1, or `Infinity`
- * @throws {RangeError} When the speed is outside `SPEED_LIMITS`, or `maxFrames` is not a whole
+ * @throws {RangeError} When the speed is not a valid one, or `maxFrames` is not a whole
  * number of at least 1.
  */
 export function retimeClip<T extends Retimed>(
@@ -116,14 +147,15 @@ export function retimeClip<T extends Retimed>(
       `The room for a retimed clip must be a whole number of frames, got ${maxFrames}.`,
     );
   const { speed: _speed, sourceEnd: _end, duration: _length, ...rest } = clip;
-  const wanted = Math.max(1, Math.round(sourceSpan(clip) / speed));
+  const [from, rate] = [units(clip.offset), units(speed)];
+  const wanted = Math.max(1, Math.floor((2 * (endUnits(clip) - from) + rate) / (2 * rate))); // rounds half up
   const duration = Math.min(maxFrames, wanted);
-  const end = duration < wanted ? clip.offset + duration * speed : sourceEndOf(clip);
-  const keepEnd = end !== clip.offset + duration * speed; // exact: one float step is a real end
+  const natural = from + duration * rate;
+  const end = duration < wanted ? natural : endUnits(clip);
   return {
     ...rest,
     duration,
     ...(speed !== 1 && { speed }),
-    ...(keepEnd && { sourceEnd: end }),
+    ...(end !== natural && { sourceEnd: end / SOURCE_GRID }),
   };
 }
