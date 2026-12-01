@@ -54,6 +54,9 @@ async function openLinked(
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(file)),
   });
+  // Open replaces the whole edit once it has read the embedded media, and c1 is already at 0 in
+  // the demo, so only the status says it is done: a drag made before it is overwritten by it.
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
   await expect.poll(() => start(page, 'c1')).toBe(0);
 }
 
@@ -66,12 +69,31 @@ const start = (page: Page, id: string) =>
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
 const linkToggle = (page: Page) => page.getByRole('button', { name: 'Link clips', exact: true });
 
-// Drags a clip body by `frames` along its lane, and optionally onto another lane's row.
+// Where a press on clip `id` lands: a point on the clip, once the clip is drawn and that point
+// hits it and not something covering it. The box is read again until that holds.
+async function pressPoint(page: Page, id: string) {
+  const clip = page.locator(`[data-clip="${id}"]`);
+  await expect(clip).toBeVisible();
+  let point = { x: 0, y: 0 };
+  await expect
+    .poll(async () => {
+      const box = (await clip.boundingBox())!;
+      point = { x: box.x + 20, y: box.y + box.height / 2 };
+      return page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest('[data-clip]')?.getAttribute('data-clip'),
+        point,
+      );
+    })
+    .toBe(id);
+  return point;
+}
+
+// Drags a clip body by `frames` along its lane, and optionally onto another lane's row. It
+// presses where the clip really is and does not retry: a drag the app ignores fails the caller.
 async function dragClip(page: Page, id: string, frames: number, onto?: string) {
   const lane = (await page.getByTestId('track-camera').boundingBox())!;
-  const box = (await page.locator(`[data-clip="${id}"]`).boundingBox())!;
-  const x = box.x + 20;
-  const y = box.y + box.height / 2;
+  const { x, y } = await pressPoint(page, id);
   const target = onto ? (await page.getByTestId(`track-${onto}`).boundingBox())! : undefined;
   await page.mouse.move(x, y);
   await page.mouse.down();
