@@ -296,8 +296,17 @@ Mite set this order on 2026-11-30. It replaces any older ordering below where th
     removal. Teardown flake (`Tearing down "context"` 30 s timeouts in full sweeps) investigated by
     the light lane and closed 2026-12-01 as an environmental Playwright/Chromium context-close hang
     under load and memory pressure: no repro in about 630 loop runs, kit in the light lane's
-    `.amp/in/orb-backup/flake/`
-11. [CLIP-16](#clip-16) clip retiming, remaining units
+    `.amp/in/orb-backup/flake/`. Delivered at `fd0b836`, CI46640031002 green, promoted 2026-12-01
+    (rollback `56287ec`).
+11. [CLIP-16](#clip-16) clip retiming, remaining units. Speed, offset and source end sit on a grid
+    of 1/600 frame within 0.25 to 4 (coordinator default, Mite may change it). Unit 2 (exact
+    source-time model in `retime.ts` and `timeline-model.ts`) reviewer LAND at `d995944`; accepted
+    2026-12-01 on `fd0b836`, all static gates pass, sweep 424/426. Both misses are known on main:
+    the performance cursor-follow cadence miss, and `clip-link.spec.ts:195`, a load-sensitive drag
+    race that fails 5/15 on `fd0b836` too and passed 3/3 alone on the candidate (fix with the light
+    lane). Units 3, 4a and 4b (`b6a3deb`, `cdd421e`, `dba3ff5`) reviewer LAND, queued. Ruling: at
+    0.5x a stretched caption overwrites the neighbour it covers (the existing rule; a ripple is a
+    separate ticket)
 12. [CLIP-24](#clip-24) blur, redaction and highlight masks, remaining units
 13. [CLIP-21](#clip-21) remaining output aspect ratios
 14. [CLIP-18](#clip-18) command menu integration and custom shortcuts
