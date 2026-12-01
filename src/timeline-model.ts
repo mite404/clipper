@@ -318,16 +318,42 @@ export function linkDelta(clips: Clip[], moved: Clip): number {
 export function moveLinked(clips: Clip[], moved: Clip): Clip[] {
   const delta = linkDelta(clips, moved);
   const from = clips.find((c) => c.id === moved.id) ?? moved;
-  // ponytail: members are placed one after another, so two members sharing a lane can cut each
-  // other; a simultaneous insertion puts each member on its own lane.
-  return members(clips, from).reduce((next, c) => {
+  const group = members(clips, from);
+  const moving = new Set(group.map((c) => c.id));
+  // Members never cut each other: only what lies at the destination is overwritten.
+  return group.reduce((next, c) => {
     const placed =
       c.id === moved.id
         ? { ...moved, start: from.start + delta }
         : { ...c, start: c.start + delta };
-    return overwrite(next, placed, (o) => o.track === placed.track, 1, clipPiece);
+    return overwrite(
+      next,
+      placed,
+      (o) => o.track === placed.track && !moving.has(o.id),
+      1,
+      clipPiece,
+    );
   }, clips);
 }
+
+/**
+ * The locked lane of any member a linked move would take along, which refuses the whole move
+ * before anything is placed, even when the frame does not change.
+ */
+export function lockedMember(
+  clips: Clip[],
+  clip: Clip,
+  linking: boolean,
+  locked: Track[],
+): Track | undefined {
+  const now = clips.find((c) => c.id === clip.id);
+  if (!linking || !now?.linkId || !isMove(now, clip)) return undefined;
+  return members(clips, now).find((c) => locked.includes(c.track))?.track;
+}
+
+// A release that keeps the clip's length and source offset moves it; anything else trims it.
+const isMove = (now: Clip | undefined, clip: Clip) =>
+  now?.duration === clip.duration && now.offset === clip.offset;
 
 /**
  * Put a released clip back into the list, overwriting what it lands on in its lane. A move, which
@@ -335,9 +361,11 @@ export function moveLinked(clips: Clip[], moved: Clip): Clip[] {
  * trim never does.
  */
 export function placeClip(clips: Clip[], clip: Clip, linking: boolean): Clip[] {
-  const now = clips.find((c) => c.id === clip.id);
-  const moved = now?.duration === clip.duration && now.offset === clip.offset;
-  return linking && moved
+  return linking &&
+    isMove(
+      clips.find((c) => c.id === clip.id),
+      clip,
+    )
     ? moveLinked(clips, clip)
     : overwrite(clips, clip, (c) => c.track === clip.track, 1, clipPiece);
 }

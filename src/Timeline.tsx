@@ -449,12 +449,15 @@ function dragClip(
   });
 }
 
+// A released or nudged clip; `discrete` keeps a pointer release out of the last undo step.
+type OnTrim = (clip: Clip, discrete?: boolean) => void;
+
 // What a press on a clip body tracks: where the pointer went down, since a Razor drag is not a
 // click and never cuts; where a drag would land the clip, which draws there over what it
 // overwrites; and a commit through the latest `onTrim` with the clip as it is at release, so a
 // split, undo or delete made while the clip is held is never overwritten by a copy taken at the
 // press.
-function useClipPress(clips: Clip[], onTrim?: (clip: Clip) => void) {
+function useClipPress(clips: Clip[], onTrim?: OnTrim) {
   const pressX = useRef(0);
   const [move, preview] = useState<Clip>();
   const latest = useRef({ clips, onTrim });
@@ -463,7 +466,7 @@ function useClipPress(clips: Clip[], onTrim?: (clip: Clip) => void) {
   });
   const commit = ({ id, start, track }: Clip) => {
     const now = latest.current.clips.find((c) => c.id === id); // → Clip | undefined
-    if (now) latest.current.onTrim?.({ ...now, start, track });
+    if (now) latest.current.onTrim?.({ ...now, start, track }, true);
   };
   return { pressX, move, preview, commit };
 }
@@ -522,7 +525,7 @@ function laneAt(registry: TrackDef[], locked: Track[], x: number, y: number, kin
 // Report a trim only when it moved the edge: a plain click on a grip, or an arrow key into a limit,
 // leaves the clip as it was and adds no undo step.
 function commitTrim(
-  onTrim: ((clip: Clip) => void) | undefined,
+  onTrim: OnTrim | undefined,
   clip: Clip,
   edge: 'left' | 'right',
   delta: number,
@@ -735,11 +738,7 @@ function ZoomGrip({
 
 // Trims the clip with this id, if it still exists, within its current bounds.
 function trimById(
-  {
-    onTrim,
-    clips,
-    assets,
-  }: { onTrim: ((clip: Clip) => void) | undefined; clips: Clip[]; assets: Asset[] },
+  { onTrim, clips, assets }: { onTrim: OnTrim | undefined; clips: Clip[]; assets: Asset[] },
   clipId: string,
   edge: 'left' | 'right',
   delta: number,
@@ -812,7 +811,7 @@ function TrimGrip({
   disabled: boolean;
   clips: Clip[];
   assets: Asset[];
-  onTrim?: (clip: Clip) => void;
+  onTrim?: OnTrim;
   onSelect: (id: string) => void;
   onPreview: (drag: { clipId: string; edge: 'left' | 'right'; delta: number } | undefined) => void;
 }) {
@@ -844,7 +843,13 @@ function TrimGrip({
           start: () => onSelect(clip.id),
           preview: (delta) => onPreview({ clipId: clip.id, edge, delta }),
           clear: () => onPreview(undefined),
-          commit: (delta) => trimById(latest.current, clip.id, edge, delta),
+          commit: (delta) =>
+            trimById(
+              { ...latest.current, onTrim: (c) => latest.current.onTrim?.(c, true) },
+              clip.id,
+              edge,
+              delta,
+            ),
         })
       }
     />
@@ -1182,7 +1187,7 @@ export function Timeline({
   onSelect: (id: string) => void;
   onSeek: (frame: number) => void;
   headers: TrackHeaders;
-  onTrim?: (clip: Clip) => void;
+  onTrim?: OnTrim;
   /** Set while the Razor tool is active: clicks cut a clip at the clicked frame instead of
    * selecting it. */
   razor?: Razor;

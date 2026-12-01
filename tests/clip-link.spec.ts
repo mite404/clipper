@@ -20,13 +20,21 @@ type SavedClip = { id: string; track: string; start: number; duration: number; l
 
 // Reopens the demo as a version 5 file whose camera clip c1 (0 to 120) and voice clip a1 are one
 // link, as a simultaneous insertion would leave them. a1 starts and runs as asked.
-async function openLinked(page: Page, voice: { start?: number; duration?: number } = {}) {
+// `tail` splits c1 into a linked pair on its lane: c1 (0 to 20) and cTail (30 to 120).
+async function openLinked(
+  page: Page,
+  voice: { start?: number; duration?: number } = {},
+  tail = false,
+) {
   await openEditor(page);
   const file = await savedProject(page);
   file.version = 5;
   file.tracks = DEFAULT_TRACKS;
   for (const clip of file.clips as SavedClip[]) {
-    if (clip.id === 'c1') Object.assign(clip, { duration: 120, linkId: 'link-1' });
+    if (clip.id === 'c1') {
+      Object.assign(clip, { duration: tail ? 20 : 120, linkId: 'link-1' });
+      if (tail) file.clips.push({ ...clip, id: 'cTail', start: 30, duration: 90, offset: 30 });
+    }
     if (clip.id === 'a1')
       Object.assign(clip, {
         start: voice.start ?? 0,
@@ -86,6 +94,47 @@ test('a linked clip moves its members by the same frames as one undo step', asyn
   expect(file.version).toBe(5);
   const linkOf = (id: string) => (file.clips as SavedClip[]).find((c) => c.id === id)?.linkId;
   expect([linkOf('c1'), linkOf('a1'), linkOf('a2')]).toEqual(['link-1', 'link-1', undefined]);
+});
+
+test('two linked members on one lane move without leaving a piece of either behind', async ({
+  page,
+}) => {
+  await openLinked(page, {}, true);
+  await dragClip(page, 'c1', 50);
+  await expect.poll(() => start(page, 'c1')).toBeGreaterThan(30);
+  const camera = ((await savedProject(page)).clips as SavedClip[]).filter(
+    (c) => c.track === 'camera',
+  );
+  // Only the two members, still 30 frames apart: no remnant of cTail where c1 passed.
+  expect(camera.map((c) => c.id).sort()).toEqual(['c1', 'cTail']);
+  const at = (id: string) => camera.find((c) => c.id === id)!;
+  expect(at('cTail').start - at('c1').start).toBe(30);
+  expect([at('c1').duration, at('cTail').duration]).toEqual([20, 90]);
+});
+
+test('a linked member on a locked lane refuses a move that only changes lane', async ({ page }) => {
+  await openLinked(page);
+  await page.getByRole('button', { name: 'Lock Voiceover' }).click();
+  const screen = await page.getByTestId('track-screen').locator('[data-clip]').count();
+  await dragClip(page, 'c1', 0, 'screen');
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Voiceover is locked.');
+  await expect(page.getByTestId('track-camera').locator('[data-clip="c1"]')).toHaveCount(1);
+  await expect(page.getByTestId('track-screen').locator('[data-clip]')).toHaveCount(screen);
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('each released drag is its own undo step, however soon it follows the last', async ({
+  page,
+}) => {
+  await openLinked(page);
+  await dragClip(page, 'c1', 10);
+  await expect.poll(() => start(page, 'c1')).toBeGreaterThan(0);
+  const first = await start(page, 'c1');
+  await dragClip(page, 'c1', 10);
+  await expect.poll(() => start(page, 'c1')).toBeGreaterThan(first);
+  await undo(page).click();
+  await expect.poll(() => start(page, 'c1')).toBe(first);
+  expect(await start(page, 'a1')).toBe(first);
 });
 
 test('with linking off a member moves alone, and the choice survives a reload', async ({

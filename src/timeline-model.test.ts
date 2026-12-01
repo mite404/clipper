@@ -4,6 +4,7 @@ import {
   driftText,
   linkDrifts,
   moveLinked,
+  lockedMember,
   placeClip,
   splitLinked,
   backgroundImage,
@@ -1220,6 +1221,26 @@ describe('clip links', () => {
     const held = moveLinked([video, late], { ...video, start: 0 });
     // The voice member at 5 can move only 5 back, so the video stops at 25.
     expect(held.map((c) => c.start)).toEqual([25, 0]);
+  });
+
+  it('moves members sharing a lane without one cutting the other', () => {
+    const head = { ...video, duration: 20, start: 0 };
+    const tail = { ...video, id: 't', start: 30, duration: 90, offset: 30 };
+    const next = moveLinked([head, tail], { ...head, start: 50 });
+    expect(next.map((c) => [c.id, c.start, c.duration])).toEqual([
+      ['v', 50, 20],
+      ['t', 80, 90],
+    ]);
+  });
+
+  it('names a locked member a linked move would take, frame change or not', () => {
+    const lane = { ...video, track: 'screen' };
+    expect(lockedMember([video, sound], lane, true, ['voice'])).toBe('voice');
+    expect(lockedMember([video, sound], lane, false, ['voice'])).toBeUndefined();
+    // A trim takes no member along, so only its own lane matters.
+    expect(lockedMember([video, sound], { ...video, duration: 10 }, true, ['voice'])).toBe(
+      undefined,
+    );
   });
 
   it('takes members along on a move with linking on, never on a trim or with it off', () => {

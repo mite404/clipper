@@ -88,6 +88,7 @@ import {
   overwrite,
   placeMedia,
   placeClip,
+  lockedMember,
   splitClip,
   splitLinked,
   addChapter,
@@ -2206,14 +2207,17 @@ export function App() {
     [assets, edit, change],
   );
   // A trimmed or moved clip, released: it overwrites what it lands on as one undo step, and a move
-  // with linking on takes its link's members along. A key command passes `discrete`, so it never
-  // folds into an edit made within the same 800 ms.
+  // with linking on takes its link's members along, refused whole when any member's lane is
+  // locked. A pointer release or a key command passes `discrete`, so it never folds into an edit
+  // made within the same 800 ms.
   const putClip = useCallback(
     (clip: Clip, discrete = false) => {
       setSpeed(0);
+      const held = lockedMember(edit.clips, clip, linking, locked);
+      if (held) return setMessage(`${labelOf(edit.tracks, held)} is locked.`);
       change({ ...edit, clips: placeClip(edit.clips, clip, linking) }, discrete);
     },
-    [edit, change, linking],
+    [edit, change, linking, locked],
   );
   // Hide or show one whole clip as one undo step; change() refuses it on a locked lane.
   const toggleHidden = useCallback(
