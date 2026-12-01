@@ -2,7 +2,7 @@ import type { Asset } from './media';
 import type { CursorTrack } from './cursor';
 import { clipRect, cropPosition, maskRect, type Layout, type Rect } from './stage';
 import { cursorSpans } from './cursor-render';
-import { timelineAt } from './retime';
+import { outPoint, timelineAt } from './retime';
 import {
   covers,
   FPS,
@@ -44,11 +44,18 @@ function followPoints(
   frames: { start: number; end: number; halfLife: number },
   view: { mask: Rect; cover: Rect; bounds: Bounds },
   cursor: CursorTrack,
+  carry?: Point,
 ): Point[] {
   const { start, end, halfLife } = frames;
   const { mask, cover, bounds } = view;
   const points: Point[] = [
-    { timeMs: (start * 1000) / FPS, x: zoom.x, y: zoom.y, targetX: zoom.x, targetY: zoom.y },
+    carry ?? {
+      timeMs: (start * 1000) / FPS,
+      x: zoom.x,
+      y: zoom.y,
+      targetX: zoom.x,
+      targetY: zoom.y,
+    },
   ];
   const fromMs = (sourceFrame(clip, start) * 1000) / FPS - cursor.offsetMs;
   const toMs = (sourceFrame(clip, end) * 1000) / FPS - cursor.offsetMs;
@@ -94,6 +101,7 @@ function pathFor(
   asset: Asset,
   layout: Layout,
   cursor: CursorTrack | undefined,
+  carry?: (frame: number) => Point | undefined,
 ): Path {
   const start = Math.max(zoom.start, span.start);
   const end = Math.min(zoom.start + zoom.duration, span.start + span.duration);
@@ -108,7 +116,14 @@ function pathFor(
     bottom: ((cover.y + cover.height) / mask.height) * 100,
   };
   const points = cursor
-    ? followPoints(zoom, clip, { start, end, halfLife }, { mask, cover, bounds }, cursor)
+    ? followPoints(
+        zoom,
+        clip,
+        { start, end, halfLife },
+        { mask, cover, bounds },
+        cursor,
+        carry?.(start),
+      )
     : [];
   return { start, duration: end - start, scale: zoom.scale, halfLife, bounds, points };
 }
@@ -125,15 +140,49 @@ export function prepareFraming(
   tracks: TrackDef[],
 ): Path[] {
   const spans = cursorSpans(clips, assets, tracks); // → owned frame runs
-  return zooms.flatMap((zoom) =>
-    spans.flatMap((span) => {
+  return zooms.flatMap((zoom) => {
+    const built: { path: Path; clip: Clip }[] = [];
+    for (const span of spans) {
       if (span.start >= zoom.start + zoom.duration || span.start + span.duration <= zoom.start)
-        return [];
+        continue;
       const asset = assets.find((item) => item.id === span.clip.assetId);
-      const cursor = zoom.follow ? asset?.cursor : undefined; // → telemetry to follow, if any
-      return asset ? [pathFor(zoom, span.clip, span, asset, layout, cursor)] : [];
-    }),
-  );
+      if (!asset) continue;
+      const cursor = zoom.follow ? asset.cursor : undefined; // → telemetry to follow, if any
+      // A path that ends where this one starts on the same view of the same footage, such as the
+      // other half of a split, hands over its position and target; a true cut starts again.
+      const first = Math.max(zoom.start, span.start);
+      const before = built.find(
+        ({ path, clip }) => path.start + path.duration === first && continues(clip, span.clip),
+      );
+      const carry = before && ((frame: number) => carried(before.path, frame));
+      const path = pathFor(zoom, span.clip, span, asset, layout, cursor, carry);
+      built.push({ path, clip: span.clip });
+    }
+    return built.map(({ path }) => path);
+  });
+}
+
+// Whether `next` plays on from where `before` stops: the same source on one lane, in the same
+// view, with no jump in the footage. A speed change at the join is still a continuation.
+const continues = (before: Clip, next: Clip): boolean =>
+  before.assetId === next.assetId &&
+  before.track === next.track &&
+  before.fit === next.fit &&
+  before.scale === next.scale &&
+  before.start + before.duration === next.start &&
+  outPoint(before) === next.offset;
+
+// Where a path's follow stands at a frame: its decayed position and the target it is heading for.
+function carried(path: Path, frame: number): Point | undefined {
+  const last = path.points.at(-1);
+  if (!last) return undefined;
+  const timeMs = (frame * 1000) / FPS;
+  return {
+    timeMs,
+    ...position(last, timeMs, path.halfLife),
+    targetX: last.targetX,
+    targetY: last.targetY,
+  };
 }
 
 // The followed focus, in percent of the mask, at a frame inside a path with follow points.

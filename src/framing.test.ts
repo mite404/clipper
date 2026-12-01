@@ -235,3 +235,24 @@ it('follows a retimed clip at the timeline time of each cursor sample', () => {
   expect(framingAt([quick], paths, 21).x).toBeCloseTo(framingAt([still], slow, 36).x);
   expect(framingAt([quick], paths, 21).x).toBeLessThan(-30);
 });
+
+it('carries the follow across a continuous split whose halves differ in speed, but not a cut', () => {
+  const still = { ...zoom, duration: 150 };
+  const fast: Clip = { ...clip, duration: 30, speed: 2 }; // → source frames 30 to 90
+  const slow: Clip = { ...clip, id: 'b', start: 30, offset: 90, duration: 120, speed: 0.5 };
+  const at = (list: Clip[], frame: number) => {
+    const paths = prepareFraming([still], list, [asset], layout, DEFAULT_TRACKS);
+    return framingAt([still], paths, frame).x;
+  };
+  // The cursor jumps near timeline frame 15 and the camera has followed it by frame 29.
+  expect(at([fast, slow], 29)).toBeLessThan(-30);
+  // Across the split at 30 and after it, with no new sample, it stays where it was.
+  const held = at([fast, slow], 29);
+  expect(Math.abs(at([fast, slow], 30) - held)).toBeLessThan(2);
+  expect(Math.abs(at([fast, slow], 31) - held)).toBeLessThan(2);
+  // The same footage in another view (a different scale) is not one stretch, so it starts again.
+  const resized = { ...slow, scale: 1.5 };
+  expect(at([fast, resized], 30)).toBeCloseTo(at([fast, { ...resized, offset: 20 }], 30));
+  // A true cut, a source that does not continue, still starts again.
+  expect(at([fast, { ...slow, offset: 20 }], 30)).toBe(0);
+});

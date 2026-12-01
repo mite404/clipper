@@ -70,6 +70,35 @@ describe('timelineLines at a speed', () => {
   });
 });
 
+describe('timelineLines at the end of a retimed clip', () => {
+  it('stops at the clip: 85 source frames at 4x are 21 frames, 0.7 s, never 0.71', () => {
+    const clip = {
+      id: 'a',
+      assetId: 's',
+      track: 'camera',
+      start: 0,
+      duration: 21,
+      offset: 0,
+      speed: 4,
+      sourceEnd: 85,
+    };
+    const asset = {
+      id: 's',
+      transcript: {
+        model: 'w',
+        segments: [
+          { start: 80 / 30, end: 3, text: 'tail' },
+          { start: 2.8, end: 2.9, text: 'sliver' },
+        ],
+      },
+    };
+    // The sliver starts a frame short of the end and shrinks to nothing, so it is dropped.
+    expect(timelineLines([clip as Clip], [asset as unknown as Asset], () => 'A')).toEqual([
+      { clip: 'A', start: 0.67, end: 0.7, text: 'tail' },
+    ]);
+  });
+});
+
 describe('session', () => {
   afterEach(() => disconnectSession());
 

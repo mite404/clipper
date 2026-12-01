@@ -83,14 +83,18 @@ export function timelineLines(clips: Clip[], assets: Asset[], label: (c: Clip) =
     const from = clip.offset / FPS; // → source seconds where the clip begins
     const to = outPoint(clip) / FPS; // → where it ends, a cut-back or rounded out point included
     const timeline = (seconds: number) => timelineAt(clip, seconds * FPS) / FPS; // → timeline seconds
+    const bounds = { start: clip.start / FPS, end: (clip.start + clip.duration) / FPS };
     return segments
       .filter((s) => s.end > from && s.start < to)
       .map((s) => ({
         clip: label(clip),
-        start: round(timeline(Math.max(s.start, from))),
-        end: round(timeline(Math.min(s.end, to))),
+        // Cut to where the clip really sits before rounding: a rounded out point can run past it.
+        start: Math.max(timeline(Math.max(s.start, from)), bounds.start),
+        end: Math.min(timeline(Math.min(s.end, to)), bounds.end),
         text: s.text.trim(),
-      }));
+      }))
+      .filter((line) => line.end > line.start)
+      .map((line) => ({ ...line, start: round(line.start), end: round(line.end) }));
   });
 }
 

@@ -225,3 +225,35 @@ it('places source shots where a retimed clip plays them, and applies the minimum
   const cut: Clip[] = [{ ...clips[0], duration: 18, speed: 2, sourceEnd: 50 }];
   expect(at(cut)).toEqual([[63, 15]]);
 });
+
+it('keeps adjacent source shots touching on a retimed clip, and inside it', () => {
+  // 2x over source frames 0 to 40 at timeline 0 to 20; shots [1,14) and [14,28) meet at source 14.
+  const fast: Clip[] = [{ ...clips[0], start: 0, offset: 0, duration: 20, speed: 2 }];
+  const shot = (id: string, start: number, duration: number): AnchoredZoom => ({
+    ...anchored[0],
+    id,
+    start,
+    duration,
+    source: { ...anchored[0].source, start },
+  });
+  const [first, second] = resolveZooms(
+    [shot('a', 1, 13), shot('b', 14, 14)],
+    fast,
+    [asset],
+    layout,
+    DEFAULT_TRACKS,
+  );
+  expect(first.start + first.duration).toBe(second.start); // → the shared edge is rounded once
+  // On a seven-frame clip the same shot is cut where the clip ends, not past it.
+  const short: Clip[] = [{ ...clips[0], start: 0, offset: 0, duration: 7, speed: 2 }];
+  const [only] = resolveZooms([shot('c', 1, 13)], short, [asset], layout, DEFAULT_TRACKS);
+  expect(only.start + only.duration).toBeLessThanOrEqual(7);
+  // An out point that rounds up past the clip's last frame (7.5 frames of 4x footage) is cut at it.
+  const rounded: Clip[] = [
+    { ...clips[0], start: 0, offset: 0, duration: 7, speed: 4, sourceEnd: 30 },
+  ];
+  const [edge] = resolveZooms([shot('e', 1, 29)], rounded, [asset], layout, DEFAULT_TRACKS);
+  expect(edge.start + edge.duration).toBe(7);
+  // The minimum counts the clamped length: three frames left of a shot is too short.
+  expect(resolveZooms([shot('d', 8, 20)], short, [asset], layout, DEFAULT_TRACKS)).toEqual([]);
+});

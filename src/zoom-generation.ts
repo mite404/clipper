@@ -37,12 +37,19 @@ function sourcePieces(
     // plays them faster or slower. At 1x both conversions are the identity.
     const start = Math.max(source.start, clip.offset);
     const end = Math.min(source.start + zoom.duration, outPoint(clip));
-    const duration = Math.round((end - start) / (clip.speed ?? 1));
+    // Each edge is rounded once, so shots that meet in source meet on the timeline; the piece is
+    // then cut to the clip, and only the length that is left counts toward the minimum.
+    const first = Math.round(timelineAt(clip, start));
+    const last = Math.max(
+      first,
+      Math.min(Math.round(timelineAt(clip, end)), clip.start + clip.duration),
+    );
+    const duration = last - first;
     if (duration < ZOOM_LIMITS.minFrames) continue;
     pieces.push({
       ...zoom,
       id: pieces.length ? `${zoom.id}/${clip.id}` : zoom.id,
-      start: Math.round(timelineAt(clip, start)),
+      start: first,
       duration,
       ...focus(source, asset, layout, clip),
     });
