@@ -218,3 +218,23 @@ test('the export draws the caption where Copy frame does, and none in a gap', as
   // The encoded frame holds the text where the copied one does, to the codec's blur.
   expect(placed(inCaption, copy, 0.012)).toBe(true);
 });
+
+test('a fresh page loads the Latin-ext glyphs a caption needs before it draws, so a copy never changes', async ({
+  page,
+}) => {
+  // The glyph file arrives late, so a copy that does not wait for it is drawn in the fallback face.
+  await page.route('**/public-sans-latin-ext.woff2', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.continue();
+  });
+  const items = [{ id: 'a', start: 10, duration: 20, text: 'ŁŘŽ caption', speaker: 'Žofie' }];
+  await openWith(page, { style: { ...STYLE, showSpeaker: true }, items });
+  await seek(page, 15);
+  const first = await copiedFrame(page);
+  await page.waitForFunction(() => document.fonts.check('700 32px "Public Sans"', 'ŁŘŽ'), null, {
+    timeout: 15000,
+  });
+  const second = await copiedFrame(page);
+  expect(first.equals(second)).toBe(true);
+  expect((await white(page, first)).count).toBeGreaterThan(TEXT);
+});

@@ -22,7 +22,6 @@ const FONT = (size: number) => `700 ${size}px "Public Sans", sans-serif`;
 const LINE = 1.25; // line height as a multiple of the size
 const MARGIN = 0.05; // of the stage height, between the box and the stage edge
 const WIDEST = 0.9; // of the stage width, the box's widest
-const MIN_SCALE = 0.5;
 
 /** The text a caption shows: with its speaker in front only when the style asks. */
 export const captionText = (caption: Caption, { showSpeaker }: SubtitleStyle): string =>
@@ -42,10 +41,13 @@ function wrapRow(row: string, size: number, limit: number, measure: Measure): st
 
 /**
  * Where a caption's text and backing go on a stage. Rows of the text stay, and any row wider than
- * the box's limit wraps at a word. The size shrinks (to half the style's at most) until the block
- * fits the stage, and each row's `maxWidth` is its measured width capped at the limit, so a word
- * no wrap can help is condensed by the painter, not cut off. Position is the style's: the box sits
- * 5% of the stage height from the top or bottom edge, or in the middle.
+ * the box's limit wraps at a word. The size shrinks, a tenth at a time, until the block fits the
+ * stage, so no word is lost to a limit; each row's `maxWidth` is its measured width capped at the
+ * limit, so a word no wrap can help is condensed by the painter, not cut off. Position is the
+ * style's: the box sits 5% of the stage height from the top or bottom edge, or in the middle, and
+ * is clamped into the stage when even a one pixel size cannot fit the block.
+ * ponytail: a block that needs a tiny size is unreadable but whole; the parser's 4000 character
+ * limit is the only bound, so cap the lines in the Inspector if that proves too much.
  */
 export function captionLayout(
   text: string,
@@ -62,16 +64,16 @@ export function captionLayout(
     return { size, padX, padY, rows, wide, height };
   };
   let at = place(style.size);
-  const floor = style.size * MIN_SCALE;
-  while (at.height > stage.height * (1 - 2 * MARGIN) && at.size > floor)
-    at = place(Math.max(floor, Math.floor(at.size * 0.9)));
+  while (at.height > stage.height * (1 - 2 * MARGIN) && at.size > 1)
+    at = place(Math.max(1, Math.floor(at.size * 0.9)));
   const { size, padX, padY, rows, wide, height } = at;
   const boxWidth = Math.max(...wide) + 2 * padX;
-  const top = {
+  const wanted = {
     top: stage.height * MARGIN,
     middle: (stage.height - height) / 2,
     bottom: stage.height * (1 - MARGIN) - height,
   }[style.position];
+  const top = Math.max(0, Math.min(wanted, stage.height - height));
   return {
     size,
     color: style.color,
@@ -98,9 +100,22 @@ export function captionLayout(
 export const showsCaptions = (captions: Captions | undefined): captions is Captions =>
   captions !== undefined && !captions.hidden && captions.items.length > 0;
 
-/** Wait for the bundled font the captions use, so the first frame is not set in a fallback. */
+/**
+ * Every character the captions can draw, once: the text of each caption and each speaker's name.
+ * The bundled font is split by unicode range, so a face loads only for the characters asked of it.
+ */
+export function captionGlyphs({ items }: Captions): string {
+  const text = items.flatMap((item) => [item.text, item.speaker ?? '']).join(': ');
+  return Array.from(new Set(text.replace(/\n/g, ''))).join('');
+}
+
+/**
+ * Wait for the bundled font, with the glyphs the captions need, so no frame is set in a fallback.
+ * Without text the browser loads only the Latin subset, never the extended one.
+ */
 export async function loadCaptionFont(captions: Captions | undefined): Promise<void> {
-  if (showsCaptions(captions)) await document.fonts.load(FONT(captions.style.size));
+  if (showsCaptions(captions))
+    await document.fonts.load(FONT(captions.style.size), captionGlyphs(captions));
 }
 
 /**

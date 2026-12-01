@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { captionLayout, captionText, paintCaptions, showsCaptions } from './subtitle-paint';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  captionGlyphs,
+  captionLayout,
+  captionText,
+  loadCaptionFont,
+  paintCaptions,
+  showsCaptions,
+} from './subtitle-paint';
 import { DEFAULT_SUBTITLE_STYLE, type Captions, type SubtitleStyle } from './subtitle-style';
 
 const STAGE = { width: 1280, height: 720 };
@@ -90,10 +97,7 @@ describe('captionLayout', () => {
     expect(ops.rows[0].maxWidth).toBe(32);
   });
 
-  it('shrinks the size until the block fits the stage, to half the style size at the least', () => {
-    const tall = Array.from({ length: 60 }, (_, i) => `row${i}`).join('\n');
-    const ops = layout(tall, { size: 96 });
-    expect(ops.size).toBe(48); // → the floor
+  it('shrinks the size until the block fits the stage', () => {
     const small = layout(Array.from({ length: 14 }, (_, i) => `r${i}`).join('\n'), { size: 48 });
     expect(small.size).toBe(34); // → 48, 43, 38, 34: each step a tenth off, the first that fits
     const last = small.rows.at(-1)!;
@@ -101,10 +105,52 @@ describe('captionLayout', () => {
     expect(small.rows[0].y - small.size * 0.625).toBeGreaterThanOrEqual(36 - 1e-6);
   });
 
-  it('does not shrink a block that fits the stage exactly', () => {
-    // Four rows at size 120 are 4 * 150 + 2 * 24 = 648, exactly the 90% of 720 that may be used.
-    expect(layout('r0\nr1\nr2\nr3', { size: 120 }).size).toBe(120);
-    expect(layout('r0\nr1\nr2\nr3\nr4', { size: 120 }).size).toBeLessThan(120);
+  describe('a block too tall at half the size', () => {
+    const inside = (ops: ReturnType<typeof layout>, lines: number) => {
+      const half = ops.size * 0.625;
+      expect(ops.rows).toHaveLength(lines);
+      expect(ops.rows[0].y - half).toBeGreaterThanOrEqual(0);
+      expect(ops.rows.at(-1)!.y + half).toBeLessThanOrEqual(720 + 1e-6);
+      expect(ops.box!.y).toBeGreaterThanOrEqual(0);
+      expect(ops.box!.y + ops.box!.height).toBeLessThanOrEqual(720 + 1e-6);
+    };
+    const sixteen = Array.from({ length: 16 }, (_, i) => `line${i}`).join('\n');
+
+    it('keeps shrinking past half until every line fits, whatever the position', () => {
+      for (const position of ['bottom', 'middle', 'top'] as const) {
+        const ops = layout(sixteen, { size: 96, position });
+        expect(ops.size).toBeLessThan(48);
+        inside(ops, 16);
+        expect(ops.rows.map((r) => r.text)).toEqual(sixteen.split('\n'));
+      }
+    });
+
+    it('keeps every word of a long wrapped text, however small it must be', () => {
+      const long = Array.from({ length: 900 }, (_, i) => `w${i}`).join(' ');
+      const ops = layout(long, { size: 96 });
+      expect(ops.size).toBeGreaterThanOrEqual(1);
+      expect(ops.rows.map((r) => r.text).join(' ')).toBe(long);
+      expect(ops.rows[0].y - ops.size * 0.625).toBeGreaterThanOrEqual(0);
+      expect(ops.rows.at(-1)!.y + ops.size * 0.625).toBeLessThanOrEqual(720 + 1e-6);
+    });
+
+    it('keeps a top block that is just under the stage height inside the stage', () => {
+      // 560 rows at size 1 are 700.4 tall: the top margin of 36 would push the box past the bottom.
+      const ops = layout(Array.from({ length: 560 }, (_, i) => `l${i}`).join('\n'), {
+        size: 96,
+        position: 'top',
+      });
+      expect(ops.size).toBe(1);
+      expect(ops.box!.y + ops.box!.height).toBeLessThanOrEqual(720 + 1e-6);
+    });
+
+    it('clamps the block into the frame when even size 1 cannot fit it', () => {
+      const ops = layout(Array.from({ length: 2000 }, (_, i) => `l${i}`).join('\n'), {
+        size: 96,
+      });
+      expect(ops.size).toBe(1);
+      expect(ops.box!.y).toBeGreaterThanOrEqual(0);
+    });
   });
 
   it('keeps the colour, and rounds the corners with the size', () => {
@@ -186,5 +232,40 @@ describe('paintCaptions', () => {
     expect(plain.some(([name]) => name === 'fill')).toBe(false);
     const spoken = paint(captions({ style: style({ showSpeaker: true }) }), 12);
     expect(draws(spoken)[0][1]).toBe('Ann: hello');
+  });
+});
+
+describe('the glyphs captions need', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists the text of every caption and every speaker once', () => {
+    const glyphs = captionGlyphs(
+      captions({
+        items: [
+          { id: 'a', start: 0, duration: 5, text: 'ŁŘ', speaker: 'Žofie' },
+          { id: 'b', start: 5, duration: 5, text: 'Ł\nx' },
+        ],
+      }),
+    );
+    for (const char of ['Ł', 'Ř', 'Ž', 'o', 'f', 'i', 'e', 'x']) expect(glyphs).toContain(char);
+    expect(glyphs.split('Ł').length - 1).toBe(1);
+    expect(glyphs).not.toContain('\n');
+  });
+
+  it('asks for those glyphs in the caption font, and for nothing when none show', async () => {
+    const load = vi.fn<(font: string, text: string) => Promise<FontFace[]>>(() =>
+      Promise.resolve([]),
+    );
+    vi.stubGlobal('document', { fonts: { load } });
+    await loadCaptionFont(undefined);
+    await loadCaptionFont(captions({ hidden: true }));
+    expect(load).not.toHaveBeenCalled();
+    await loadCaptionFont(
+      captions({ items: [{ id: 'a', start: 0, duration: 5, text: 'ŁŘ', speaker: 'Žofie' }] }),
+    );
+    expect(load).toHaveBeenCalledTimes(1);
+    const [font, text] = load.mock.calls[0];
+    expect(font).toBe('700 32px "Public Sans", sans-serif');
+    for (const char of ['Ł', 'Ř', 'Ž']) expect(text).toContain(char);
   });
 });
