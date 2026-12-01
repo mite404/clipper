@@ -12,6 +12,7 @@
     "dev": "vite --host 0.0.0.0 --strictPort",
     "fetch:whisper": "node scripts/fetch-whisper.mjs",
     "build": "npm run typecheck && vite build",
+    "build:share": "vite build --mode share",
     "test": "vitest run src",
     "test:ui": "playwright test",
     "typecheck": "npm run lint:typed -- --type-check",

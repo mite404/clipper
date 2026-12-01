@@ -36,6 +36,22 @@ it, and to send that preview to someone who approves it (PUB-2).
   post with a link 0.200, alt text 0.005 USD). Opening X's composer costs nothing; media upload
   calls are not priced by X. Re-read the rates before release.
 
+- **Post page (PUB-2).** `npm run build:share` (`vite build --mode share`) builds `share/index.html`
+  into `dist-share/`: one HTML file, `_headers` and hashed assets (the xeet wasm and font packs),
+  all on relative paths, with nothing from the editor bundle. That folder is what Netlify serves as
+  `clipper-share`, deployed by the owner from accepted main. `src/post-page.ts` decodes the fragment
+  and draws the card with the dialog's renderer, so the PNGs are byte-identical. Light or dark
+  follows the reader's system. A skeleton in the poster's shape holds the place while the wasm
+  loads, and its shimmer stops under `prefers-reduced-motion`. A broken link shows why instead of a
+  card. Below the card: **Approve** and **Request changes** open a prefilled email (`replyUrl`, the
+  one place to swap the channel) to the optional approval address the dialog puts in the link, or
+  with an empty To:; **Copy and open X** copies the text and opens X's composer, where the reviewer
+  posts or saves a draft. Every reply carries the full text and a media line (kind, length, size),
+  so the sender can match it to the draft; a mail client may drop a long `mailto:`, so a link with a
+  poster leaves itself out of the body. `_headers` sends a CSP of `'self'` only (plus
+  `wasm-unsafe-eval` for xeet and `blob:` images for the drawn card) and
+  `Referrer-Policy: no-referrer`.
+
 ## Open
 
 - **Fonts before any public deploy.** xeet's code is Apache-2.0, but its README keeps the vendored
@@ -77,5 +93,9 @@ and tokens would then live in the page, and a confidential-client flow still nee
 - `tests/publish.spec.ts` against the `Dialogs/Publish` stories: live redraw on edit and theme,
   over-limit state, intent URL, link round trip with its JPEG poster, and a poster too detailed for
   the link that shrinks to fit.
+- `tests/publish.spec.ts` against `dist-share` (`SHARE_URL`, port 4319): the page draws the dialog's
+  PNG in light and dark, requests only its own origin, copies the exact text and opens the intent
+  URL, builds both reply emails, holds a reduced-motion-safe skeleton, and explains four broken
+  links.
 - Full gates pass, including the shrink-only Fallow baseline.
 - Source media stays in the browser; nothing is sent to X except by the user in X's composer.

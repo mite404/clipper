@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The same policy _headers sends on Netlify, for the dev server and vite preview. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Post for review</title>
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <main class="pp">
+      <header class="pp-head">
+        <h1>Post for review</h1>
+        <p id="from">The whole post is inside this link. Nothing is stored or uploaded.</p>
+      </header>
+      <div id="problem" class="pp-problem" role="alert" hidden>
+        <h2>This preview link can't be shown</h2>
+        <p id="problem-why"></p>
+        <p>Ask the sender to copy the link again from Clipper.</p>
+      </div>
+      <figure id="card" class="pp-card" aria-busy="true" aria-label="Drawing the post">
+        <div class="pp-skeleton" aria-hidden="true">
+          <span class="pp-bone pp-avatar"></span>
+          <span class="pp-bone pp-line pp-short"></span>
+          <span class="pp-bone pp-line"></span>
+          <span class="pp-bone pp-line pp-mid"></span>
+          <span id="skeleton-media" class="pp-bone pp-media"></span>
+        </div>
+      </figure>
+      <div id="actions" class="pp-actions">
+        <a id="approve" class="pp-primary" href="#">Approve</a>
+        <a id="changes" class="pp-button" href="#">Request changes</a>
+        <button id="compose" type="button" class="pp-button">Copy and open X</button>
+      </div>
+      <p id="status" class="pp-status" role="status"></p>
+    </main>
+    <script type="module" src="../src/post-page.ts"></script>
+  </body>
+</html>

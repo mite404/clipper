@@ -137,3 +137,105 @@ for (const [id, attachment] of [
     await expect.poll(() => previewPng(page)).not.toBe(light);
     expect(await imageBytes(page, 'Drawn from the copied link, dark')).toBe(await previewPng(page));
   });
+
+// PUB-2: the post page the link opens, built on its own with `vite build --mode share`.
+const shareURL = process.env.SHARE_URL || 'http://127.0.0.1:4319';
+
+// The dialog's link and its light and dark PNGs, with `replyTo` as the approval email.
+async function dialogLink(page: Page, replyTo = '', attachment = 'Video') {
+  await page.goto(story('round-trip'));
+  await page.getByRole('radio', { name: attachment }).click();
+  const light = await previewPng(page);
+  await page.getByRole('textbox', { name: 'Approvals go to' }).fill(replyTo);
+  const link = await copiedLink(page);
+  await page.getByRole('radio', { name: 'Dark' }).click();
+  await expect.poll(() => previewPng(page)).not.toBe(light);
+  return { hash: new URL(link).hash, light, dark: await previewPng(page) };
+}
+
+const card = (page: Page) =>
+  expect(page.getByRole('img', { name: 'The post as X will draw it' })).toBeVisible({
+    timeout: 30_000,
+  });
+
+test('the post page draws the dialog PNG and asks nothing of other origins', async ({
+  page: dialog,
+  browser,
+}) => {
+  const { hash, light, dark } = await dialogLink(dialog);
+  // The page's CSP keeps even blob: out of fetch, so only this reader bypasses it.
+  const page = await (await browser.newContext({ bypassCSP: true })).newPage();
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.goto(`${shareURL}/${hash}`);
+  expect(await previewPng(page)).toBe(light);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(() => previewPng(page)).toBe(dark);
+  expect(requests.length).toBeGreaterThan(3);
+  const foreign = requests.filter((url) => !url.startsWith(`${shareURL}/`) && !/^blob:/.test(url));
+  expect(foreign).toEqual([]);
+});
+
+test('the reviewer approves by email, or copies the text and opens X', async ({
+  page,
+  context,
+}) => {
+  const { hash } = await dialogLink(page, 'mite@clipper.dev', 'None');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: shareURL });
+  await page.addInitScript(() => {
+    window.open = (url) => ((document.body.dataset.opened = String(url)), null);
+  });
+  await page.goto(`${shareURL}/${hash}`);
+  await card(page);
+  const text = decodeLink(hash).text;
+  const approve = new URL(
+    (await page.getByRole('link', { name: 'Approve' }).getAttribute('href'))!,
+  );
+  expect(approve.protocol + approve.pathname).toBe('mailto:mite@clipper.dev');
+  expect(approve.searchParams.get('subject')).toBe(`Approved: ${text.split('\n')[0]}`);
+  expect(approve.searchParams.get('body')).toContain(
+    `---\n${text}\n---\nMedia: none\nPreview: ${shareURL}/`,
+  );
+  const changes = await page.getByRole('link', { name: 'Request changes' }).getAttribute('href');
+  expect(changes).toMatch(/^mailto:mite@clipper\.dev\?subject=Changes%20requested/);
+  await page.getByRole('button', { name: 'Copy and open X' }).click();
+  await expect(page.getByRole('status')).toContainText('Post text copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  const opened = new URL((await page.locator('body').getAttribute('data-opened'))!);
+  expect(opened.origin + opened.pathname).toBe('https://x.com/intent/post');
+  expect(opened.searchParams.get('text')).toBe(text);
+});
+
+test('the post page holds a skeleton in the poster shape that rests under reduced motion', async ({
+  page,
+}) => {
+  const { hash } = await dialogLink(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/*.wasm', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`${shareURL}/${hash}`);
+  const bone = page.locator('#skeleton-media');
+  await expect(bone).toHaveCSS('aspect-ratio', '1920 / 1080');
+  await expect(bone).toHaveCSS('animation-name', 'pp-shimmer');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(bone).toHaveCSS('animation-name', 'none');
+  release();
+  await card(page);
+  await expect(bone).toHaveCount(0);
+});
+
+for (const [hash, why] of [
+  ['', 'This link has no post in it.'],
+  ['#2.e30', 'This link is from a newer version of Clipper.'],
+  ['#1.not*base64', 'The link is damaged.'],
+  [`#1.${'A'.repeat(LINK_CAP)}`, 'This link is too long to be a post preview.'],
+])
+  test(`a broken link says why instead of drawing a card: ${why}`, async ({ page }) => {
+    await page.goto(`${shareURL}/${hash}`);
+    await expect(page.getByRole('alert')).toContainText(why);
+    await expect(page.locator('#card')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Copy and open X' })).toBeHidden();
+  });

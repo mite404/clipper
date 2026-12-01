@@ -18,12 +18,21 @@ export const LINK_CAP = 60_000;
 
 /** Field caps of a preview link. The encoder and the decoder both check them, so every link the
  * dialog copies decodes. Lengths are UTF-16 units, as `String.length` counts. */
-export const LIMITS = { text: 4_000, name: 50, alt: 1_000, side: 8_192, seconds: 86_400 } as const;
+export const LIMITS = {
+  text: 4_000,
+  name: 50,
+  alt: 1_000,
+  side: 8_192,
+  seconds: 86_400,
+  email: 254,
+} as const;
 
 /** What the dialog shows and the link carries: the post and a still poster of its video. */
 export type SharedPost = {
   text: string;
   author: { name: string; handle: string };
+  /** Where the reviewer's Approve and Request changes replies go. */
+  replyTo?: string;
   media?: {
     kind: 'video' | 'image';
     width: number;
@@ -97,6 +106,7 @@ type Head = {
   t: string;
   n: string;
   h: string;
+  e?: string;
   m?: { k: 'v' | 'i'; w: number; h: number; d?: number; a?: string };
 };
 
@@ -106,6 +116,8 @@ const text =
   (max: number, min = 0) =>
   (value: unknown) =>
     typeof value === 'string' && value.length >= min && value.length <= max;
+// ponytail: plain ASCII addresses only; widen if someone needs an internationalised one.
+const EMAIL = /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/;
 const whole = (value: unknown) =>
   Number.isInteger(value) && (value as number) >= 1 && (value as number) <= LIMITS.side;
 const n = (value: number) => value.toLocaleString('en');
@@ -115,6 +127,11 @@ const HEAD: Record<string, Rule> = {
   h: {
     ok: (value) => typeof value === 'string' && /^\w{1,15}$/.test(value),
     why: 'The handle must be 1 to 15 letters, digits or underscores.',
+  },
+  e: {
+    ok: (value) =>
+      value === undefined || (text(LIMITS.email)(value) && EMAIL.test(value as string)),
+    why: 'The approval email must be an address like name@example.com.',
   },
 };
 const MEDIA: Record<string, Rule> = {
@@ -150,8 +167,9 @@ function headProblem(head: Head, poster: Uint8Array | undefined): string | undef
   return broken(MEDIA, head.m) ?? (isJpeg(poster) ? undefined : 'The poster must be a JPEG.');
 }
 
-function toHead({ text, author, media }: SharedPost): Head {
+function toHead({ text, author, replyTo, media }: SharedPost): Head {
   const head: Head = { t: text, n: author.name, h: author.handle };
+  if (replyTo?.trim()) head.e = replyTo.trim();
   if (media)
     head.m = {
       k: media.kind === 'video' ? 'v' : 'i',
@@ -221,6 +239,7 @@ export function decodeLink(hash: string): SharedPost {
   const bytes = poster === undefined ? undefined : fromBase64Url(poster);
   if (headProblem(head, bytes)) throw new Error('The link is damaged.');
   const post: SharedPost = { text: head.t, author: { name: head.n, handle: head.h } };
+  if (head.e) post.replyTo = head.e;
   if (head.m && bytes)
     post.media = {
       kind: head.m.k === 'v' ? 'video' : 'image',
@@ -236,6 +255,36 @@ export function decodeLink(hash: string): SharedPost {
 /** The X composer, opened in a new tab with `text` prefilled. It carries text only. */
 export const intentUrl = (text: string) =>
   `https://x.com/intent/post?text=${encodeURIComponent(text)}`;
+
+// The longest reply link handed to a mail client; longer ones leave the preview link out.
+const MAILTO_CAP = 2_000;
+
+// What the post attaches, so a reply names the draft even without its link.
+function mediaLine({ media }: SharedPost) {
+  if (!media) return 'Media: none';
+  const size = `${media.width}×${media.height}`;
+  if (media.kind === 'image') return `Media: still frame, ${size}`;
+  const s = Math.round(media.duration ?? 0);
+  return `Media: video, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${size}`;
+}
+
+/**
+ * The reviewer's reply to the sender of a preview link: a prefilled email to `replyTo`, or with an
+ * empty To: when the link names no one. Another channel replaces only this function.
+ */
+export function replyUrl(verdict: 'approve' | 'changes', post: SharedPost, link: string): string {
+  const line = post.text.trim().split('\n')[0];
+  const topic = line.length > 60 ? `${line.slice(0, 59)}…` : line;
+  const subject = `${verdict === 'approve' ? 'Approved' : 'Changes requested'}: ${topic}`;
+  const lead = verdict === 'approve' ? 'Approved as written.' : 'Changes requested:\n\n\n';
+  const mail = (preview: string) =>
+    `mailto:${post.replyTo ?? ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
+      `${lead}\n\n---\n${post.text}\n---\n${mediaLine(post)}\n${preview}`,
+    )}`;
+  const full = mail(`Preview: ${link}`);
+  // ponytail: mail clients drop long mailto links, so a poster-sized link stays out of the body.
+  return full.length <= MAILTO_CAP ? full : mail('The preview link is too long for email.');
+}
 
 export type CostLine = { label: string; usd: number };
 

@@ -203,10 +203,12 @@
   font-family: 'IBM Plex Mono', monospace;
   font-size: 9px;
 }
-.pd-alt-input {
+.pd-input {
   width: 100%;
   padding: 7px 8px;
   font-size: 10px;
+}
+.pd-alt-input {
   margin-top: 7px;
 }
 .pd-note {

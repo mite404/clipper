@@ -5,6 +5,8 @@ const baseURL =
 const productionURL =
   process.env.PERF_URL || (process.env.CI ? 'http://127.0.0.1:5173' : 'http://127.0.0.1:4173');
 const storybookURL = process.env.STORYBOOK_URL || 'http://127.0.0.1:6006';
+// The PUB-2 post page, built on its own into dist-share.
+const shareURL = process.env.SHARE_URL || 'http://127.0.0.1:4319';
 // These specs import browser modules that are intentionally absent from a production bundle.
 const fixtures = [
   '**/export.spec.ts',
@@ -59,6 +61,10 @@ export default defineConfig({
         {
           command: `npx vite preview --host 127.0.0.1 --port ${new URL(storybookURL).port} --strictPort --outDir storybook-static`,
           url: `${storybookURL}/iframe.html`,
+        },
+        {
+          command: `npm run build:share && npx vite preview --mode share --host 127.0.0.1 --port ${new URL(shareURL).port} --strictPort`,
+          url: shareURL,
         },
       ]
     : undefined,

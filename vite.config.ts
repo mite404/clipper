@@ -43,9 +43,23 @@ ${glue}`;
   };
 }
 
-export default defineConfig({
-  plugins: [react(), xeetBrowser()],
-  // Transcription runs on the CPU (ADR-31), so the WebGPU build and its 28 MB WASM never ship.
-  resolve: { alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' } },
-  server: { allowedHosts: ['.onamp.dev'] },
-});
+// `--mode share` builds only the PUB-2 post page into dist-share: share/index.html, its own
+// script and the xeet assets, with relative paths, so the folder deploys to Netlify as it is.
+const share = {
+  root: 'share',
+  base: './',
+  plugins: [xeetBrowser()],
+  build: { outDir: '../dist-share', emptyOutDir: true },
+  preview: { headers: { 'Referrer-Policy': 'no-referrer' } },
+};
+
+export default defineConfig(({ mode }) =>
+  mode === 'share'
+    ? share
+    : {
+        plugins: [react(), xeetBrowser()],
+        // Transcription runs on the CPU (ADR-31), so the WebGPU build and its 28 MB WASM never ship.
+        resolve: { alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' } },
+        server: { allowedHosts: ['.onamp.dev'] },
+      },
+);

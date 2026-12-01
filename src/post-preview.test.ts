@@ -8,6 +8,7 @@ import {
   estimateCost,
   formatUsd,
   intentUrl,
+  replyUrl,
   toBase64Url,
   toXeetPost,
   type SharedPost,
@@ -185,6 +186,47 @@ describe('buildLink', () => {
     expect(buildLink(PAGE, { text, author, media: video({ ...big, poster: over }) })).toEqual({
       problem: expect.stringContaining('over 60,000'),
     });
+  });
+});
+
+describe('approval email', () => {
+  const post: SharedPost = { text: 'Auto zoom is live\nmore', author, replyTo: 'mite@clipper.dev' };
+
+  it('rides in the link, and only a plain address of at most 254 characters does', () => {
+    expect(decodeLink(new URL(encodeLink(PAGE, post)).hash).replyTo).toBe('mite@clipper.dev');
+    for (const replyTo of ['mite', 'a b@c.dev', 'a@b', 'x@y.dev?cc=evil@z.dev'])
+      expect(buildLink(PAGE, { ...post, replyTo })).toEqual({
+        problem: 'The approval email must be an address like name@example.com.',
+      });
+    const longest = `${'a'.repeat(LIMITS.email - 9)}@clip.dev`;
+    expect('link' in buildLink(PAGE, { ...post, replyTo: longest })).toBe(true);
+    expect('problem' in buildLink(PAGE, { ...post, replyTo: `a${longest}` })).toBe(true);
+    expect(() => decodeLink(forged({ t: 'hi', n: 'A', h: 'a', e: 'not-mail' }))).toThrow('damaged');
+  });
+
+  it('replies to the sender with the verdict, the exact text and the link', () => {
+    const link = encodeLink(PAGE, post);
+    const mail = new URL(replyUrl('approve', post, link));
+    expect(mail.protocol + mail.pathname).toBe('mailto:mite@clipper.dev');
+    expect(mail.searchParams.get('subject')).toBe('Approved: Auto zoom is live');
+    expect(mail.searchParams.get('body')).toBe(
+      `Approved as written.\n\n---\nAuto zoom is live\nmore\n---\nMedia: none\nPreview: ${link}`,
+    );
+    const changes = new URL(replyUrl('changes', { text: 'hi & bye', author }, link));
+    expect(changes.pathname).toBe(''); // → empty To: when the link names no sender
+    expect(changes.searchParams.get('subject')).toBe('Changes requested: hi & bye');
+  });
+
+  it('leaves a link too long for a mail client out, and still names the post and its media', () => {
+    const long = `${PAGE}#${'A'.repeat(5_000)}`;
+    const mail = new URL(replyUrl('approve', { ...post, media: video({ duration: 75.4 }) }, long));
+    expect(mail.searchParams.get('body')).toBe(
+      'Approved as written.\n\n---\nAuto zoom is live\nmore\n---\n' +
+        'Media: video, 1:15, 1920×1080\nThe preview link is too long for email.',
+    );
+    const still = new URL(replyUrl('changes', { ...post, media: video({ kind: 'image' }) }, long));
+    expect(still.searchParams.get('body')).toContain('---\nMedia: still frame, 1920×1080\n');
+    expect(mail.href.length).toBeLessThan(2_000);
   });
 });
 

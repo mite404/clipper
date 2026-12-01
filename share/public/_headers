@@ -1,0 +1,6 @@
+# Netlify headers for the PUB-2 post page. The post rides in the URL fragment, which browsers never
+# send; no-referrer also keeps the page's address out of requests X or a mail client might make.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff

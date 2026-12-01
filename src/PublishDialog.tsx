@@ -249,7 +249,7 @@ function PosterField({
       <Field>
         <FieldLabel className="pd-visually-hidden">Alt text</FieldLabel>
         <Input
-          className="pd-alt-input"
+          className="pd-input pd-alt-input"
           value={alt}
           onValueChange={onAltChange}
           placeholder="Alt text for screen readers (optional)"
@@ -361,14 +361,13 @@ function posterMedia(video: boolean, { bytes, width, height }: Poster, extra: Ex
 
 // The post the dialog shows and the link carries, from the form's state.
 function sharedPost(
-  text: string,
-  author: SharedPost['author'],
+  head: Omit<SharedPost, 'media'>,
   attachment: Attachment,
   poster: Poster | undefined,
   extra: Extra,
 ): SharedPost {
-  if (attachment === 'none' || !poster) return { text, author };
-  return { text, author, media: posterMedia(attachment === 'video', poster, extra) };
+  if (attachment === 'none' || !poster) return head;
+  return { ...head, media: posterMedia(attachment === 'video', poster, extra) };
 }
 
 const blockedBy = (measure: Measure | null, text: string) =>
@@ -419,25 +418,39 @@ function useDraft({
   const [attachment, setAttachment] = useState<Attachment>('video');
   const [frame, setFrame] = useState(playhead);
   const [alt, setAlt] = useState('');
+  const [replyTo, setReplyTo] = useState('');
   const measure = useMeasure(text);
   const { name, handle } = author;
-  const step = budgetStep(posterBudget(pageUrl, { text, author: { name, handle }, alt }));
+  const head = useMemo(
+    () => ({ text, author: { name, handle }, replyTo: replyTo.trim() || undefined }),
+    [text, name, handle, replyTo],
+  );
+  const step = budgetStep(posterBudget(pageUrl, { ...head, alt }));
   const { pending: poster, shown } = usePoster(frame, renderFrame, step);
   const seconds = frames / fps;
   const attached = attachment !== 'none';
   const media = attached ? poster.value : undefined;
   const post = useMemo(
-    () => sharedPost(text, { name, handle }, attachment, media, { alt, seconds }),
-    [text, name, handle, attachment, media, alt, seconds],
+    () => sharedPost(head, attachment, media, { alt, seconds }),
+    [head, attachment, media, alt, seconds],
   );
   // The preview keeps the last poster while the next renders; the link waits for the current one.
   const preview = useMemo(
-    () => sharedPost(text, { name, handle }, attachment, shown, { alt, seconds }),
-    [text, name, handle, attachment, shown, alt, seconds],
+    () => sharedPost(head, attachment, shown, { alt, seconds }),
+    [head, attachment, shown, alt, seconds],
   );
   const link = linkFor(pageUrl, post, attached);
   const form = { text, setText, attachment, setAttachment, frame, setFrame, alt, setAlt };
-  return { ...form, measure, poster, preview, link, drawing: attached && !shown };
+  return {
+    ...form,
+    replyTo,
+    setReplyTo,
+    measure,
+    poster,
+    preview,
+    link,
+    drawing: attached && !shown,
+  };
 }
 
 function PreviewPanel({ drawing, post }: { drawing: boolean; post: SharedPost }) {
@@ -518,6 +531,16 @@ export function PublishDialog({
               poster={draft.poster}
             />
           )}
+          <Field className="pd-field">
+            <FieldLabel className="pd-label">Approvals go to</FieldLabel>
+            <Input
+              className="pd-input"
+              type="email"
+              value={draft.replyTo}
+              onValueChange={draft.setReplyTo}
+              placeholder="you@example.com (optional)"
+            />
+          </Field>
           <CostSummary
             measure={measure}
             altText={attachment !== 'none' && draft.alt.trim() !== ''}
