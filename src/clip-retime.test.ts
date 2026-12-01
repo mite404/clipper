@@ -363,6 +363,23 @@ describe('exact arithmetic', () => {
     expect([at(fast, 'a').duration, at(fast, 'v-30').duration]).toEqual([10, 3]);
   });
 
+  it('keeps a member already at the speed as a constraint on the shared end, without rewriting it', () => {
+    const video = clip({ id: 'v', linkId: 'L', start: 0, duration: 10, offset: 0 });
+    const voice = clip({ id: 'a', track: 'voice', linkId: 'L', start: 0, duration: 10, offset: 0 });
+    const next = clip({ id: 'n', track: 'voice', start: 10, duration: 5, offset: 0 });
+    const timeline = [video, voice, next];
+    // Step one: the voice alone is held to 10 frames by the clip after it.
+    const half = retimeClips(timeline, 'a', 0.5, false);
+    expect([at(half, 'a').duration, at(half, 'a').speed]).toEqual([10, 0.5]);
+    // Step two: the pair at 0.5x. The voice is already there, so it stays, and the video ends with it.
+    const both = retimeClips(half, 'v', 0.5);
+    expect(at(both, 'a')).toBe(at(half, 'a'));
+    expect([at(both, 'v').duration, at(both, 'v').speed]).toEqual([10, 0.5]);
+    // The same as slowing the linked pair in one step.
+    const direct = retimeClips(timeline, 'v', 0.5);
+    expect([at(direct, 'v').duration, at(direct, 'a').duration]).toEqual([10, 10]);
+  });
+
   it('keeps a trim that moves nothing as it is, at the edge of a source that ends between frames', () => {
     // Source frames 1 to 10 at 2x: 5 frames, the out point cut back to 10, the source 10 long.
     const cut = clip({ start: 10, offset: 1, duration: 9 });
@@ -470,6 +487,36 @@ describe('exact arithmetic', () => {
       // Slowing down, that is. A speed-up can end the voice before the second piece even starts.
       const together = endOf(at(retimed, 'a')) === endOf(at(retimed, `v-${cut}`));
       expect(speed < 1 ? together : true).toBe(true);
+    }
+  });
+
+  it('keeps linked members on shared ends when they start at different speeds', () => {
+    const next = random(5);
+    for (let run = 0; run < 150; run++) {
+      const length = between(next, 8, 60);
+      const cut = between(next, 1, length - 1);
+      const video = clip({ id: 'v', linkId: 'L', start: 0, duration: length, offset: 0 });
+      const voice = clip({
+        id: 'a',
+        track: 'voice',
+        linkId: 'L',
+        start: 0,
+        duration: length,
+        offset: 0,
+      });
+      const after = clip({ id: 'n', track: 'voice', start: length, duration: 5, offset: 0 });
+      const timeline = [...splitClip([video], 'v', cut), voice, after];
+      // The voice alone slows first, held to its length by the clip after it; then the whole link.
+      const slow = between(next, 150, 590) / 600;
+      const first = retimeClips(timeline, 'a', slow, false);
+      // Half the runs ask the link for the speed the voice already has.
+      const last = retimeClips(first, 'v', next() < 0.5 ? slow : between(next, 150, 590) / 600);
+      const endOf = (c: Clip) => c.start + c.duration;
+      const voiceEnd = endOf(at(last, 'a'));
+      const together = voiceEnd === endOf(at(last, `v-${cut}`));
+      // They ended together, so they still do, unless the voice now ends before the piece starts.
+      expect(voiceEnd > cut ? together : true).toBe(true);
+      expect(endOf(at(last, 'v'))).toBeLessThanOrEqual(at(last, `v-${cut}`).start);
     }
   });
 });

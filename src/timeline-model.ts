@@ -282,11 +282,11 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
   validateSpeed(speed);
   const target = clips.find((c) => c.id === id);
   if (!target) return clips;
-  // Only members not already at the speed change; the rest stay as they are.
-  const group = (linking ? members(clips, target) : [target]).filter(
-    (c) => (c.speed ?? 1) !== speed,
-  );
-  if (!group.length) return clips;
+  const group = linking ? members(clips, target) : [target];
+  // Only members not already at the speed change; the rest stay as they are, but still count
+  // toward the ends the others share.
+  const changing = group.filter((c) => (c.speed ?? 1) !== speed);
+  if (!changing.length) return clips;
   // Room to the next clip on the member's own track, a sibling of the same link included.
   const room = (member: Clip) =>
     Math.min(
@@ -298,7 +298,14 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
   // Where each member would end on its own, held to its room. Members that ended together keep
   // ending together: they take the earliest of those ends, one boundary for the lot, not a
   // rounding apiece. Starts never move, so no member runs into what follows it.
-  const own = new Map(group.map((m) => [m, m.start + retimeClip(m, speed, room(m)).duration]));
+  const own = new Map(
+    group.map((m) => [
+      m,
+      changing.includes(m)
+        ? m.start + retimeClip(m, speed, room(m)).duration
+        : m.start + m.duration,
+    ]),
+  );
   const shared = (m: Clip) =>
     Math.min(
       ...group.filter((o) => o.start + o.duration === m.start + m.duration).map((o) => own.get(o)!),
@@ -306,7 +313,7 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
   // A shared end that falls before a member even starts is out of reach for it: it keeps its own.
   const endOf = (m: Clip) => (shared(m) > m.start ? shared(m) : own.get(m)!);
   return clips.map((c) =>
-    group.includes(c) ? retimeClip(c, speed, Math.min(room(c), endOf(c) - c.start)) : c,
+    changing.includes(c) ? retimeClip(c, speed, Math.min(room(c), endOf(c) - c.start)) : c,
   );
 }
 
