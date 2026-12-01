@@ -1,4 +1,5 @@
 import { MAX_TEXT, cleanLines } from './subtitle-style';
+import { outPoint, timelineAt } from './retime';
 import {
   FPS,
   MAX_FRAMES,
@@ -17,12 +18,12 @@ type Segment = { start: number; end: number; text: string };
 export type Cue = { start: number; end: number; text: string };
 
 /** The part of a clip a cue needs: where it sits on the timeline and where its source starts. */
-type Use = Pick<Clip, 'start' | 'duration' | 'offset'>;
+type Use = Pick<Clip, 'start' | 'duration' | 'offset' | 'speed'>;
 
-// The timeline frame a source time plays at, fractional between frames.
-// ponytail: speed 1 only. When clips carry a speed, replace this with `timelineAt(use, seconds * FPS)`
-// from retime.ts, which is the one place a clip's speed enters.
-const timelineFrame = (use: Use, seconds: number): number => use.start + seconds * FPS - use.offset;
+// The timeline frame a source time plays at, fractional between frames. At 1x it is the legacy
+// expression in its legacy order; otherwise `timelineAt`, the one place a clip's speed enters.
+const timelineFrame = (use: Use, seconds: number): number =>
+  use.speed === undefined ? use.start + seconds * FPS - use.offset : timelineAt(use, seconds * FPS);
 
 // A cue under half a frame drops; the tolerance keeps a cue of exactly half a frame despite float
 // error in `seconds * FPS`.
@@ -62,7 +63,7 @@ export function sliceText(text: string, from: number, to: number): string {
 export function cuesForUse(use: Use, segments: Segment[]): Cue[] {
   const [from, to] = [use.start, use.start + use.duration];
   return segments.flatMap(({ start, end, text }) => {
-    if ((end - start) * FPS < HALF_FRAME) return [];
+    if (((end - start) * FPS) / (use.speed ?? 1) < HALF_FRAME) return [];
     const [whole, wholeEnd] = [
       Math.round(timelineFrame(use, start)),
       Math.round(timelineFrame(use, end)),
@@ -232,7 +233,8 @@ function runsOf(uses: VoiceUse[]): Run[] {
         r.rank === rank &&
         r.assetId === clip.assetId &&
         r.start + r.duration === clip.start &&
-        r.start - r.offset === clip.start - clip.offset,
+        (r.speed ?? 1) === (clip.speed ?? 1) &&
+        outPoint(r.clips[r.clips.length - 1]) === clip.offset,
     );
     if (run) {
       run.duration += clip.duration;
@@ -242,6 +244,7 @@ function runsOf(uses: VoiceUse[]): Run[] {
         start: clip.start,
         duration: clip.duration,
         offset: clip.offset,
+        ...(clip.speed !== undefined && { speed: clip.speed }),
         rank,
         assetId: clip.assetId,
         clips: [clip],

@@ -1,6 +1,7 @@
 import { moveSpan, resizeSpan } from './span-edit';
 import { MAX_SPEAKER, MAX_TEXT, cleanLines, isCaptionId, type Caption } from './subtitle-style';
 import { sliceText, wordsOf, type Cue, type Draft } from './subtitles';
+import { outPoint, sourceAt, timelineAt } from './retime';
 import { MAX_FRAMES, covers, type Clip } from './timeline-model';
 
 /** The shortest a caption may be made by a resize, and the shortest remnant a move leaves. */
@@ -274,9 +275,37 @@ const minus = (span: Span, cuts: Span[]): Span[] =>
     [span],
   );
 
-// Where a clip puts source frame 0 on the timeline. A trim moves `start` and `offset` together, so
-// this is what stays put under a trim and changes under a move.
-const originOf = (clip: Clip) => clip.start - clip.offset;
+// The part of a caption between two frames of `before`, moved to where `to` plays the same
+// footage. At one speed that is a whole-frame shift, the origin of source frame 0 moving; at
+// another, the cut caption is stretched with its footage and its ends rounded to whole frames.
+// ponytail: a stretched caption's text is not re-cut at the 0 and 24 hour edges, only its span.
+function carry(
+  caption: Caption,
+  id: string,
+  frames: Span,
+  before: Clip,
+  to: Clip,
+): Caption | undefined {
+  if ((before.speed ?? 1) === (to.speed ?? 1))
+    return part(
+      caption,
+      id,
+      frames.start,
+      frames.end,
+      Math.round(timelineAt(to, 0) - timelineAt(before, 0)),
+    );
+  const cut = part(caption, id, frames.start, frames.end);
+  if (!cut) return undefined;
+  const place = (frame: number) => Math.round(timelineAt(to, sourceAt(before, frame)));
+  const [start, end] = [Math.max(0, place(cut.start)), Math.min(MAX_FRAMES, place(endOf(cut)))];
+  return end > start ? { ...cut, start, duration: end - start } : undefined;
+}
+
+// Where a clip shows the source range [from, to), in `before` timeline frames, rounded.
+const footage = (before: Clip, clip: Clip): Span => ({
+  start: Math.round(timelineAt(before, clip.offset)),
+  end: Math.round(timelineAt(before, outPoint(clip))),
+});
 
 // The captions that follow one changed clip, from `before` to `after`.
 function follow(
@@ -286,30 +315,19 @@ function follow(
   added: Clip[],
   fresh: NewId,
 ): Caption[] {
-  const base = originOf(before);
-  const shift = originOf(after) - base;
   const own = { start: before.start, end: endOf(before) };
   // What `after` still shows, placed where `before` had it.
-  const kept = { start: after.offset + base, end: after.offset + after.duration + base };
+  const kept = footage(before, after);
   const whole = { start: caption.start, end: endOf(caption) };
   const overOwn = overlap(whole, own);
   const lost = overOwn ? minus(overOwn, [kept]) : [];
   const piece = minus(whole, lost).sort((a, b) => b.end - b.start - (a.end - a.start))[0];
-  const stays = piece && part(caption, caption.id, piece.start, piece.end, shift);
+  const stays = piece && carry(caption, caption.id, piece, before, after);
   // Footage cut from this clip may live on in a clip a split or an overwrite made from it.
   const moved = lost.flatMap((gone) =>
     added.flatMap((clip) => {
-      const shown = { start: clip.offset + base, end: clip.offset + clip.duration + base };
-      const over = overlap(gone, shown);
-      const made =
-        over &&
-        part(
-          caption,
-          fresh(caption.id, `-${over.start}`),
-          over.start,
-          over.end,
-          originOf(clip) - base,
-        );
+      const over = overlap(gone, footage(before, clip));
+      const made = over && carry(caption, fresh(caption.id, `-${over.start}`), over, before, clip);
       return made ? [{ ...made, clipId: clip.id }] : [];
     }),
   );
@@ -323,7 +341,8 @@ function follow(
  * The captions after the clips under them change, so they follow: each caption is linked to the
  * clip it was built from and keeps its place on that clip's footage.
  * - A clip that moved, or rippled, carries its captions by the change in where its source frame 0
- *   sits (`start - offset`), so a trim does not move them. A hand-moved caption follows from where
+ *   plays (`timelineAt(clip, 0)`), so a trim does not move them. A clip retimed to another speed
+ *   stretches them with its footage. A hand-moved caption follows from where
  *   it now is.
  * - A trim cuts a caption to the footage the clip still shows, its text in proportion, and drops
  *   it when nothing is left. A caption beyond the clip's span is not touched by a trim.
@@ -334,8 +353,7 @@ function follow(
  * - A caption that moved over a neighbour trims it, its text cut in proportion, so captions never
  *   overlap and none is out of time order.
  *
- * ponytail: a speed change (CLIP-16) is not followed until `start - offset` becomes `timelineAt`
- * from retime.ts. A hand-moved caption that crosses a split is relinked from where it was, so it
+ * ponytail: a hand-moved caption that crosses a split is relinked from where it was, so it
  * is approximate. Trimmed words are gone for good, not restored by dragging the edge back out.
  */
 export function followClips(captions: Caption[], before: Clip[], after: Clip[]): Caption[] {
@@ -365,7 +383,9 @@ export function followClips(captions: Caption[], before: Clip[], after: Clip[]):
     else if (
       next.start === clip.start &&
       next.offset === clip.offset &&
-      next.duration === clip.duration
+      next.duration === clip.duration &&
+      (next.speed ?? 1) === (clip.speed ?? 1) &&
+      outPoint(next) === outPoint(clip)
     )
       staying.push(caption);
     else {

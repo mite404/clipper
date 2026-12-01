@@ -919,3 +919,64 @@ describe('every output passes parseCaptions', () => {
     expect(failures).toEqual([]);
   });
 });
+
+describe('followClips on a retimed clip', () => {
+  const fast = clip('v', 100, 90, { speed: 2 }); // → timeline 100 to 190, source 0 to 180
+  const linked = (id: string, start: number, duration: number, text = 'a b c d') =>
+    cap(id, start, duration, text, { clipId: 'v' });
+
+  it('does not move a caption on a left trim, which moves start and offset by the speed', () => {
+    const trimmed = { ...fast, start: 130, offset: 60, duration: 60 };
+    const items = [linked('a', 140, 30)];
+    expect(followClips(items, [fast], [trimmed])).toEqual(items);
+  });
+
+  it('cuts a caption to what a left trim keeps, as at 1x', () => {
+    const trimmed = { ...fast, start: 130, offset: 60, duration: 60 };
+    expect(spans(followClips([linked('a', 110, 50)], [fast], [trimmed]))).toEqual([
+      ['a', 130, 160, 'c d'],
+    ]);
+  });
+
+  it('stretches a caption with its footage when the clip is retimed: 2x to 1x doubles it', () => {
+    const plain = { id: 'v', assetId: 'a', track: 'voice', start: 100, offset: 0, duration: 180 };
+    // Source 20 to 80 at 2x plays 110 to 140; at 1x it plays 120 to 180.
+    expect(spans(followClips([linked('a', 110, 30)], [fast], [plain]))).toEqual([
+      ['a', 120, 180, 'a b c d'],
+    ]);
+  });
+
+  it('gives the footage cut into a split half at another speed its own place', () => {
+    const left = { ...fast, duration: 20 }; // → source 0 to 40 at 2x
+    const right = { ...fast, id: 'v-120', originId: 'v', start: 120, offset: 40, duration: 50 };
+    delete right.speed; // → source 40 to 90 at 1x
+    const split = [{ ...left, originId: 'v' }, right];
+    // The caption plays source 20 to 60: 20 to 40 stay at 110 to 120, 40 to 60 land at 120 to 140.
+    expect(spans(followClips([linked('a', 110, 20)], [fast], split))).toEqual([
+      ['a', 110, 120, 'a b'],
+      ['a-120', 120, 140, 'c d'],
+    ]);
+  });
+
+  it('follows a clip whose out point was cut back with no change of length', () => {
+    const plain = clip('v', 100, 90);
+    const cut: Clip = { ...plain, sourceEnd: 80 };
+    // Footage 80 to 90 is no longer shown: the caption at 160 to 190 keeps its first 20 frames.
+    expect(spans(followClips([linked('a', 160, 30)], [plain], [cut]))).toEqual([
+      ['a', 160, 180, 'a b c'],
+    ]);
+  });
+
+  it('places footage moved to a clip with a cut-back out point where it ends', () => {
+    const whole = clip('v', 100, 90);
+    const left: Clip = { ...whole, originId: 'v', duration: 60 };
+    const right: Clip = {
+      ...clip('v-160', 160, 30, { offset: 60 }),
+      originId: 'v',
+      sourceEnd: 75,
+    };
+    expect(spans(followClips([linked('a', 160, 20)], [whole], [left, right]))).toEqual([
+      ['a', 160, 175, 'a b c'],
+    ]);
+  });
+});

@@ -697,3 +697,46 @@ describe('buildCaptions', () => {
       expect(() => run(bad)).toThrow(RangeError);
   });
 });
+
+describe('cues on a retimed clip', () => {
+  it('maps source seconds through the speed: 2x halves the timeline, 0.5x doubles it', () => {
+    // Source frames 30 to 120 kept; 2 s to 3 s is source 60 to 90.
+    const at2 = cuesForUse(clip({ duration: 45, speed: 2 }), [seg(2, 3, 'hello')]);
+    expect(frames(at2)).toEqual([[115, 130]]);
+    const slow = cuesForUse(clip({ duration: 180, speed: 0.5 }), [seg(2, 3, 'hello')]);
+    expect(frames(slow)).toEqual([[160, 220]]);
+  });
+
+  it('judges the half frame minimum on the timeline: 0.8 source frames last 0.4 at 2x', () => {
+    const brief = [seg(2, 2 + 0.8 / 30, 'x')];
+    expect(cuesForUse(clip({ duration: 45, speed: 2 }), brief)).toEqual([]);
+    expect(cuesForUse(clip(), brief)).toHaveLength(1);
+    // Straddling a frame edge (115.3 to 115.7) it would round to a whole frame, so only the
+    // half frame minimum, judged on the timeline, drops it.
+    const straddle = [seg(60.6 / 30, 60.6 / 30 + 0.8 / 30, 'x')];
+    expect(cuesForUse(clip({ duration: 45, speed: 2 }), straddle)).toEqual([]);
+    expect(cuesForUse(clip({ duration: 180, speed: 0.5 }), brief)).toHaveLength(1);
+  });
+
+  it('cuts a segment past the out point at the clip end, keeping the words before it', () => {
+    // 3.5 s to 5 s is source 105 to 150: timeline 138 to 160, cut at the clip end, 145.
+    const cut = cuesForUse(clip({ duration: 45, speed: 2 }), [seg(3.5, 5, 'a b c d')]);
+    expect(cut).toEqual([{ start: 138, end: 145, text: 'a' }]);
+  });
+
+  it('shows each word once across a split whose halves differ in speed', () => {
+    const left = spoken('v', 0, 30, { assetId: 'multi' }); // → source 0 to 30 at 1x
+    const right = spoken('w', 30, 15, { assetId: 'multi', offset: 30, speed: 2 }); // → 30 to 60
+    expect(rows(build([left, right], OFF))).toEqual([
+      [0, 30, 'a b'],
+      [30, 45, 'c d'],
+    ]);
+  });
+
+  it('joins the halves of a split at one speed into one caption, as at 1x', () => {
+    const whole = spoken('v', 0, 30, { assetId: 'multi', speed: 2 }); // → source 0 to 60
+    const halves = splitClip([whole], 'v', 12);
+    expect(rows(build(halves, OFF))).toEqual(rows(build([whole], OFF)));
+    expect(rows(build([whole], OFF))).toEqual([[0, 30, 'a b c d']]);
+  });
+});
