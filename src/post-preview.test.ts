@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LIMITS,
   LINK_CAP,
+  buildLink,
   decodeLink,
-  encodeLink,
+  posterBudget,
   estimateCost,
   formatUsd,
   intentUrl,
@@ -22,6 +24,12 @@ const video = (extra: Partial<NonNullable<SharedPost['media']>> = {}) => ({
   ...extra,
 });
 const PAGE = 'https://clipper.example/post.html';
+// The link for `post`, failing the test when there is none.
+const encodeLink = (page: string, post: SharedPost) => {
+  const built = buildLink(page, post);
+  if (!('link' in built)) throw new Error(built.problem);
+  return built.link;
+};
 // A link with its JSON head swapped for `head`, as a forged or damaged link would carry it.
 const forged = (head: unknown, poster = '') =>
   `#1.${toBase64Url(new TextEncoder().encode(JSON.stringify(head)))}${poster}`;
@@ -89,6 +97,94 @@ describe('preview link', () => {
       'damaged',
     );
     expect(() => decodeLink(forged({ t: 'hi', n: 'A', h: 'a' }, '.AAAA'))).toThrow('damaged');
+  });
+});
+
+describe('buildLink', () => {
+  // Code points a textarea can hold: ASCII, JSON escapes, emoji sequences, CJK and controls.
+  const POOL = [
+    'a',
+    'Z',
+    '0',
+    ' ',
+    '_',
+    '#',
+    '@',
+    '&',
+    '.',
+    '"',
+    '\\',
+    '\n',
+    '\t',
+    '\u0001',
+    '🎬',
+    '👩🏽‍💻',
+    '🇯🇵',
+    '日本語',
+    'é',
+    '\u{1F600}',
+  ];
+  let seed = 11;
+  const random = (below: number) => (seed = (seed * 1_103_515_245 + 12_345) >>> 0) % below;
+  // A string of about `length` UTF-16 units drawn from the pool.
+  const words = (length: number) => {
+    let out = '';
+    while (out.length < length) out += POOL[random(POOL.length)];
+    return out;
+  };
+  const around = (limit: number) => [0, 1, limit - 2, limit, limit + 1][random(5)];
+
+  // A random draft near the limits, half of them with a poster and alt text.
+  const randomDraft = (i: number): SharedPost => {
+    const text = words(around(LIMITS.text));
+    const name = words(Math.max(1, around(LIMITS.name)));
+    const poster = Uint8Array.from([0xff, 0xd8, 0xff, i & 255]);
+    const media = random(2) ? video({ alt: words(around(LIMITS.alt)), poster }) : undefined;
+    return { text, author: { name, handle: 'mite404' }, media };
+  };
+  // Whether the draft breaks a limit, counted independently of the rules table.
+  const over = ({ text, author: { name }, media }: SharedPost) =>
+    text.length > LIMITS.text ||
+    name.length > LIMITS.name ||
+    (media?.alt ?? '').trim().length > LIMITS.alt;
+
+  it('copies only links that decode, and refuses exactly the over-limit fields', () => {
+    for (let i = 0; i < 300; i++) {
+      const post = randomDraft(i);
+      const built = buildLink(PAGE, post);
+      expect('problem' in built, `case ${i}`).toBe(over(post));
+      if (!('link' in built)) continue;
+      expect(built.link.length).toBeLessThanOrEqual(LINK_CAP);
+      const media = post.media && { ...post.media, alt: post.media.alt?.trim() || undefined };
+      expect(decodeLink(new URL(built.link).hash)).toEqual({ ...post, media });
+    }
+  });
+
+  it('names the field a draft breaks', () => {
+    const alt = 'a'.repeat(LIMITS.alt + 1);
+    expect(buildLink(PAGE, { text: 'hi', author, media: video({ alt }) })).toEqual({
+      problem: 'Alt text is over 1,000 characters.',
+    });
+    expect(buildLink(PAGE, { text: 'hi', author: { name: 'A', handle: 'no spaces' } })).toEqual({
+      problem: 'The handle must be 1 to 15 letters, digits or underscores.',
+    });
+  });
+
+  it('budgets the poster against the real head, so a poster of that size just fits', () => {
+    const text = '日本語 🎬 "quoted" '.repeat(150);
+    const budget = posterBudget(PAGE, { text, author, alt: 'alt' });
+    const bytes = new Uint8Array((budget / 4) * 3).fill(7);
+    bytes.set([0xff, 0xd8, 0xff]);
+    const big = { alt: 'alt', width: LIMITS.side, height: LIMITS.side, duration: LIMITS.seconds };
+    const fits = buildLink(PAGE, { text, author, media: video({ ...big, poster: bytes }) });
+    const length = 'link' in fits ? fits.link.length : 0;
+    expect(length).toBeLessThanOrEqual(LINK_CAP);
+    expect(length).toBeGreaterThan(LINK_CAP - 4); // → a whole base64 quantum short at most
+    const over = new Uint8Array(bytes.length + 3).fill(7);
+    over.set([0xff, 0xd8, 0xff]);
+    expect(buildLink(PAGE, { text, author, media: video({ ...big, poster: over }) })).toEqual({
+      problem: expect.stringContaining('over 60,000'),
+    });
   });
 });
 

@@ -8,9 +8,9 @@ const storybookURL = process.env.STORYBOOK_URL || 'http://127.0.0.1:6006';
 const story = (id: string) =>
   `${storybookURL}/iframe.html?id=dialogs-publish--${id}&viewMode=story`;
 
-// The preview's PNG as base64, once xeet has drawn it.
-async function previewPng(page: Page): Promise<string> {
-  const shot = page.getByRole('img', { name: 'The post as X will draw it' });
+// An image's bytes as base64, once it is drawn.
+async function imageBytes(page: Page, name: string): Promise<string> {
+  const shot = page.getByRole('img', { name, exact: true });
   await expect(shot).toBeVisible({ timeout: 30_000 });
   return shot.evaluate(async (img: HTMLImageElement) => {
     const bytes = new Uint8Array(await (await fetch(img.src)).arrayBuffer());
@@ -20,6 +20,17 @@ async function previewPng(page: Page): Promise<string> {
     return btoa(binary);
   });
 }
+
+const previewPng = (page: Page) => imageBytes(page, 'The post as X will draw it');
+
+// The red level at the top-left of a JPEG poster: the stories paint the frame number there.
+const posterRed = (page: Page, poster: Uint8Array) =>
+  page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const paint = new OffscreenCanvas(1, 1).getContext('2d')!;
+    paint.drawImage(bitmap, -20, -20);
+    return paint.getImageData(0, 0, 1, 1).data[0];
+  }, Array.from(poster));
 
 async function copiedLink(page: Page): Promise<string> {
   await page.getByRole('button', { name: 'Copy preview link' }).click();
@@ -79,3 +90,50 @@ test('a poster too detailed for the link shrinks to fit instead of failing', asy
   expect(media?.poster.length).toBeGreaterThan(1_000); // → a real JPEG, not dropped
   expect(media).toMatchObject({ width: 3840, height: 2160 });
 });
+
+test('a field over the link limits says why and cannot be copied', async ({ page }) => {
+  await page.goto(story('default'));
+  await previewPng(page);
+  await page.getByRole('textbox', { name: 'Alt text' }).fill('a'.repeat(1_001));
+  await expect(page.getByText('Alt text is 1 over the 1,000 characters')).toBeVisible();
+  await expect(page.getByText('No preview link: Alt text is over 1,000 characters.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy preview link' })).toBeDisabled();
+  await page.getByRole('textbox', { name: 'Alt text' }).fill('a'.repeat(1_000));
+  const link = await copiedLink(page);
+  expect(decodeLink(new URL(link).hash).media?.alt).toBe('a'.repeat(1_000));
+});
+
+test('Copy waits for the poster of the frame picked, not the last one drawn', async ({ page }) => {
+  await page.goto(story('slow-poster'));
+  await previewPng(page);
+  const before = decodeLink(new URL(await copiedLink(page)).hash).media!.poster;
+  expect(await posterRed(page, before)).toBeLessThan(45); // → frame 150 of 1259
+  await page.getByRole('slider').fill('1259');
+  await expect(page.getByRole('button', { name: 'Copy preview link' })).toBeDisabled();
+  // The modal covers the story's own controls, so the click goes to the button directly.
+  await page
+    .getByRole('button', { name: 'Release render', includeHidden: true })
+    .dispatchEvent('click');
+  await expect(page.getByRole('button', { name: 'Copy preview link' })).toBeEnabled();
+  const after = decodeLink(new URL(await copiedLink(page)).hash).media!.poster;
+  expect(await posterRed(page, after)).toBeGreaterThan(240); // → frame 1259
+});
+
+for (const [id, attachment] of [
+  ['round-trip', 'Video'],
+  ['round-trip', 'Still frame'],
+  ['round-trip', 'None'],
+  ['with-link', 'None'],
+] as const)
+  test(`the copied link draws the dialog's PNG byte for byte: ${id}, ${attachment}`, async ({
+    page,
+  }) => {
+    await page.goto(story(id));
+    await page.getByRole('radio', { name: attachment }).click();
+    const light = await previewPng(page);
+    await copiedLink(page);
+    expect(await imageBytes(page, 'Drawn from the copied link, light')).toBe(light);
+    await page.getByRole('radio', { name: 'Dark' }).click();
+    await expect.poll(() => previewPng(page)).not.toBe(light);
+    expect(await imageBytes(page, 'Drawn from the copied link, dark')).toBe(await previewPng(page));
+  });

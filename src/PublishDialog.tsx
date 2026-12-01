@@ -16,8 +16,9 @@ import {
 } from '@ui-sdk/react/segmented-control';
 import { Textarea } from '@ui-sdk/react/textarea';
 import {
-  POSTER_BUDGET,
-  encodeLink,
+  LIMITS,
+  buildLink,
+  posterBudget,
   estimateCost,
   formatUsd,
   intentUrl,
@@ -117,24 +118,30 @@ function Counter({ measure }: { measure: Measure | null }) {
   );
 }
 
-// Something that resolves later: its value, or its failure, or nothing yet.
-type Pending<T> = { value?: T; error?: string };
+// Something that resolves later: its value or failure, and whether it is for the current deps.
+// The last value stays while the next loads, so the preview never blanks; `current` says when
+// it may be acted on.
+type Pending<T> = { value?: T; error?: string; current: boolean };
 
 // `load()` re-run whenever one of `deps` changes; a stale result never lands.
 function useLater<T>(deps: unknown[], load: () => Promise<T>): Pending<T> {
-  const [state, setState] = useState<Pending<T>>({});
+  const [state, setState] = useState<{ deps: unknown[]; value?: T; error?: string }>({
+    deps: [],
+  });
   useEffect(() => {
     let live = true;
     load().then(
-      (value) => live && setState({ value }),
-      (error: unknown) => live && setState({ error: message(error) }),
+      (value) => live && setState({ deps, value }),
+      (error: unknown) => live && setState({ deps, error: message(error) }),
     );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `deps` name everything load reads
   }, deps);
-  return state;
+  const current =
+    state.deps.length === deps.length && state.deps.every((dep, i) => Object.is(dep, deps[i]));
+  return { value: state.value, error: state.error, current };
 }
 
 /** The post as xeet draws it, redrawn on every change; the last image stays until the next lands. */
@@ -220,6 +227,7 @@ function PosterField({
   onAltChange: (alt: string) => void;
   poster: Pending<Poster>;
 }) {
+  const altOver = alt.trim().length - LIMITS.alt;
   return (
     <>
       <Field className="pd-field">
@@ -247,9 +255,15 @@ function PosterField({
           placeholder="Alt text for screen readers (optional)"
         />
       </Field>
+      {altOver > 0 ? (
+        <p className="pd-note" data-tone="error" role="alert">
+          Alt text is {altOver.toLocaleString('en')} over the {LIMITS.alt.toLocaleString('en')}{' '}
+          characters a preview link carries.
+        </p>
+      ) : null}
       <p className="pd-note" data-tone="info">
-        X's composer and the preview link carry text and this still only. Export the video, then
-        attach it in X.
+        Open in X sends only the text. The preview link includes the still. Attach your exported
+        video in X.
       </p>
     </>
   );
@@ -269,6 +283,18 @@ function CostSummary({ measure, altText }: { measure: Measure | null; altText: b
   );
 }
 
+type Built = { link: string } | { problem: string } | null;
+const linkText = (link: Built) => (link && 'link' in link ? link.link : null);
+
+function LinkProblem({ link }: { link: Built }) {
+  if (!link || !('problem' in link)) return null;
+  return (
+    <p className="pd-note" data-tone="error" role="alert">
+      No preview link: {link.problem}
+    </p>
+  );
+}
+
 function Actions({
   text,
   blocked,
@@ -278,15 +304,16 @@ function Actions({
 }: {
   text: string;
   blocked: boolean;
-  link: string | null;
+  link: Built;
   onOpenComposer: (url: string) => void;
   onCopyLink: (link: string) => Promise<void>;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
+  const ready = linkText(link);
   const copy = () =>
-    link &&
-    onCopyLink(link).then(
-      () => setCopied(`Preview link copied (${link.length.toLocaleString('en')} characters).`),
+    ready &&
+    onCopyLink(ready).then(
+      () => setCopied(`Preview link copied (${ready.length.toLocaleString('en')} characters).`),
       (error: unknown) => setCopied(`Copy failed: ${message(error)}`),
     );
   return (
@@ -296,7 +323,7 @@ function Actions({
         <button
           type="button"
           className="pd-text-button"
-          disabled={blocked || !link}
+          disabled={blocked || !ready}
           onClick={() => void copy()}
         >
           Copy preview link
@@ -310,6 +337,7 @@ function Actions({
           Open in X
         </button>
       </div>
+      <LinkProblem link={link} />
       <p className="pd-foot" role="status">
         {copied}
       </p>
@@ -346,37 +374,73 @@ function sharedPost(
 const blockedBy = (measure: Measure | null, text: string) =>
   !measure || measure.weighted > measure.limit || text.trim() === '';
 
-// The form's state and what follows from it: X's count, the poster and the post.
+// Budget steps the poster re-encodes at, so typing does not re-encode on every key.
+const BUDGET_STEP = 2_000;
+
+// The poster for `frame` within `budget`, and whether it is for exactly those. A pending render
+// leaves `ready` false, so nothing acts on the previous frame's poster.
+function usePoster(frame: number, renderFrame: (frame: number) => Promise<Blob>, budget: number) {
+  const still = useLater([frame, renderFrame], () => renderFrame(frame));
+  const blob = still.current ? still.value : undefined;
+  const poster = useLater([blob, budget], async () =>
+    blob ? encodePoster(blob, budget) : undefined,
+  );
+  const error = still.error ?? poster.error;
+  const value = poster.current ? poster.value : undefined;
+  return {
+    pending: { value, error, current: Boolean(value) } as Pending<Poster>,
+    shown: poster.value,
+  };
+}
+
+// X's count of `text`, or null until xeet has counted it.
+const useMeasure = (text: string) => useLater([text], () => measurePost(text)).value ?? null;
+
+const budgetStep = (budget: number) => Math.max(0, Math.floor(budget / BUDGET_STEP) * BUDGET_STEP);
+
+// No link while an attached poster is still drawing; otherwise the link or why there is none.
+const linkFor = (page: string, post: SharedPost, attached: boolean): Built =>
+  attached && !post.media ? null : buildLink(page, post);
+
+// The form's state and what follows from it: X's count, the poster, the post and its link.
 function useDraft({
   author,
   frames,
   fps,
   playhead,
   renderFrame,
-  initialText = '',
+  pageUrl,
+  initialText,
 }: Pick<
   PublishDialogProps,
-  'author' | 'frames' | 'fps' | 'playhead' | 'renderFrame' | 'initialText'
+  'author' | 'frames' | 'fps' | 'playhead' | 'renderFrame' | 'pageUrl' | 'initialText'
 >) {
-  const [text, setText] = useState(initialText);
+  const [text, setText] = useState(initialText ?? '');
   const [attachment, setAttachment] = useState<Attachment>('video');
   const [frame, setFrame] = useState(playhead);
   const [alt, setAlt] = useState('');
-  const measure = useLater([text], () => measurePost(text)).value ?? null;
-  const poster = useLater([frame, renderFrame], async () =>
-    encodePoster(await renderFrame(frame), POSTER_BUDGET),
-  );
+  const measure = useMeasure(text);
   const { name, handle } = author;
+  const step = budgetStep(posterBudget(pageUrl, { text, author: { name, handle }, alt }));
+  const { pending: poster, shown } = usePoster(frame, renderFrame, step);
   const seconds = frames / fps;
+  const attached = attachment !== 'none';
+  const media = attached ? poster.value : undefined;
   const post = useMemo(
-    () => sharedPost(text, { name, handle }, attachment, poster.value, { alt, seconds }),
-    [text, name, handle, attachment, poster.value, alt, seconds],
+    () => sharedPost(text, { name, handle }, attachment, media, { alt, seconds }),
+    [text, name, handle, attachment, media, alt, seconds],
   );
+  // The preview keeps the last poster while the next renders; the link waits for the current one.
+  const preview = useMemo(
+    () => sharedPost(text, { name, handle }, attachment, shown, { alt, seconds }),
+    [text, name, handle, attachment, shown, alt, seconds],
+  );
+  const link = linkFor(pageUrl, post, attached);
   const form = { text, setText, attachment, setAttachment, frame, setFrame, alt, setAlt };
-  return { ...form, measure, poster, post, waiting: attachment !== 'none' && !poster.value };
+  return { ...form, measure, poster, preview, link, drawing: attached && !shown };
 }
 
-function PreviewPanel({ waiting, post }: { waiting: boolean; post: SharedPost }) {
+function PreviewPanel({ drawing, post }: { drawing: boolean; post: SharedPost }) {
   const [theme, setTheme] = useState<Theme>('light');
   return (
     <aside className="pd-surface pd-preview" aria-label="Preview tweet">
@@ -393,7 +457,7 @@ function PreviewPanel({ waiting, post }: { waiting: boolean; post: SharedPost })
         />
       </div>
       <div className="pd-stage">
-        {waiting ? (
+        {drawing ? (
           <p className="pd-rendering">Drawing the poster…</p>
         ) : (
           <PostPreview post={post} theme={theme} />
@@ -414,13 +478,12 @@ function PreviewPanel({ waiting, post }: { waiting: boolean; post: SharedPost })
 export function PublishDialog({
   open,
   onOpenChange,
-  pageUrl,
   onOpenComposer,
   onCopyLink,
   ...source
 }: PublishDialogProps) {
   const draft = useDraft(source);
-  const { text, attachment, measure, post, waiting } = draft;
+  const { text, attachment, measure, preview } = draft;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop className="pd-backdrop" />
@@ -455,16 +518,19 @@ export function PublishDialog({
               poster={draft.poster}
             />
           )}
-          <CostSummary measure={measure} altText={post.media?.alt !== undefined} />
+          <CostSummary
+            measure={measure}
+            altText={attachment !== 'none' && draft.alt.trim() !== ''}
+          />
           <Actions
             text={text}
             blocked={blockedBy(measure, text)}
-            link={waiting ? null : encodeLink(pageUrl, post)}
+            link={draft.link}
             onOpenComposer={onOpenComposer}
             onCopyLink={onCopyLink}
           />
         </section>
-        <PreviewPanel waiting={waiting} post={post} />
+        <PreviewPanel drawing={draft.drawing} post={preview} />
       </DialogContent>
     </Dialog>
   );

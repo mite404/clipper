@@ -15,8 +15,10 @@ const URL_PATTERN = /https?:\/\/[^\s]*[^\s.,;:!?)\]'"]/g;
  * link stays near 2,000; the poster takes the rest.
  */
 export const LINK_CAP = 60_000;
-/** Characters left for the poster: the cap less room for the longest post, author and origin. */
-export const POSTER_BUDGET = LINK_CAP - 4_000;
+
+/** Field caps of a preview link. The encoder and the decoder both check them, so every link the
+ * dialog copies decodes. Lengths are UTF-16 units, as `String.length` counts. */
+export const LIMITS = { text: 4_000, name: 50, alt: 1_000, side: 8_192, seconds: 86_400 } as const;
 
 /** What the dialog shows and the link carries: the post and a still poster of its video. */
 export type SharedPost = {
@@ -98,9 +100,57 @@ type Head = {
   m?: { k: 'v' | 'i'; w: number; h: number; d?: number; a?: string };
 };
 
-/** The preview link for `post` on the page at `page`. */
-export function encodeLink(page: string, post: SharedPost): string {
-  const { text, author, media } = post;
+// One rule per field, with the reason the dialog shows when a draft breaks it.
+type Rule = { ok: (value: unknown) => boolean; why: string };
+const text =
+  (max: number, min = 0) =>
+  (value: unknown) =>
+    typeof value === 'string' && value.length >= min && value.length <= max;
+const whole = (value: unknown) =>
+  Number.isInteger(value) && (value as number) >= 1 && (value as number) <= LIMITS.side;
+const n = (value: number) => value.toLocaleString('en');
+const HEAD: Record<string, Rule> = {
+  t: { ok: text(LIMITS.text), why: `The post is over ${n(LIMITS.text)} characters.` },
+  n: { ok: text(LIMITS.name, 1), why: `The name must be 1 to ${LIMITS.name} characters.` },
+  h: {
+    ok: (value) => typeof value === 'string' && /^\w{1,15}$/.test(value),
+    why: 'The handle must be 1 to 15 letters, digits or underscores.',
+  },
+};
+const MEDIA: Record<string, Rule> = {
+  k: { ok: (value) => value === 'v' || value === 'i', why: 'Unknown media kind.' },
+  w: { ok: whole, why: `The frame is wider than ${n(LIMITS.side)} pixels.` },
+  h: { ok: whole, why: `The frame is taller than ${n(LIMITS.side)} pixels.` },
+  d: {
+    ok: (value) =>
+      value === undefined || (typeof value === 'number' && value >= 0 && value <= LIMITS.seconds),
+    why: 'The video is longer than 24 hours.',
+  },
+  a: {
+    ok: (value) => value === undefined || text(LIMITS.alt)(value),
+    why: `Alt text is over ${n(LIMITS.alt)} characters.`,
+  },
+};
+
+// The first broken rule's reason, if any.
+const broken = (rules: Record<string, Rule>, value: unknown) =>
+  typeof value === 'object' && value !== null
+    ? Object.entries(rules).find(
+        ([key, rule]) => !rule.ok((value as Record<string, unknown>)[key]),
+      )?.[1].why
+    : 'The link is damaged.';
+
+// A JPEG starts FF D8 FF: nothing else is drawn from a link.
+const isJpeg = (bytes: Uint8Array | undefined) =>
+  bytes?.[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+function headProblem(head: Head, poster: Uint8Array | undefined): string | undefined {
+  const problem = broken(HEAD, head);
+  if (problem || !head.m) return problem ?? (poster ? 'A poster needs its media.' : undefined);
+  return broken(MEDIA, head.m) ?? (isJpeg(poster) ? undefined : 'The poster must be a JPEG.');
+}
+
+function toHead({ text, author, media }: SharedPost): Head {
   const head: Head = { t: text, n: author.name, h: author.handle };
   if (media)
     head.m = {
@@ -110,48 +160,44 @@ export function encodeLink(page: string, post: SharedPost): string {
       d: media.duration,
       a: media.alt?.trim() || undefined,
     };
-  const json = toBase64Url(new TextEncoder().encode(JSON.stringify(head)));
-  const poster = media ? `.${toBase64Url(media.poster)}` : '';
-  return `${page.split('#')[0]}#1.${json}${poster}`;
+  return head;
 }
 
-// Field rules for a decoded link, which is untrusted input. Extra fields are ignored.
-type Rule = (value: unknown) => boolean;
-const text =
-  (max: number, min = 0): Rule =>
-  (value) =>
-    typeof value === 'string' && value.length >= min && value.length <= max;
-const whole =
-  (high: number): Rule =>
-  (value) =>
-    Number.isInteger(value) && (value as number) >= 1 && (value as number) <= high;
-const optional =
-  (rule: Rule): Rule =>
-  (value) =>
-    value === undefined || rule(value);
-const HEAD: Record<string, Rule> = {
-  t: text(4_000),
-  n: text(50, 1),
-  h: (value) => typeof value === 'string' && /^\w{1,15}$/.test(value),
-};
-const MEDIA: Record<string, Rule> = {
-  k: (value) => value === 'v' || value === 'i',
-  w: whole(8192),
-  h: whole(8192),
-  d: optional((value) => typeof value === 'number' && value >= 0 && value <= 86_400),
-  a: optional(text(1_000)),
-};
-const fits = (rules: Record<string, Rule>, value: unknown) =>
-  typeof value === 'object' &&
-  value !== null &&
-  Object.entries(rules).every(([key, rule]) => rule((value as Record<string, unknown>)[key]));
-// A JPEG starts FF D8 FF: nothing else is drawn from a link.
-const isJpeg = (bytes: Uint8Array | undefined) =>
-  bytes?.[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+const fragmentHead = (head: Head) =>
+  `1.${toBase64Url(new TextEncoder().encode(JSON.stringify(head)))}`;
 
-function checkHead(head: Head, poster: Uint8Array | undefined): void {
-  const ok = fits(HEAD, head) && (head.m ? fits(MEDIA, head.m) && isJpeg(poster) : !poster);
-  if (!ok) throw new Error('The link is damaged.');
+/**
+ * Base64 characters left for the poster of `post` on the page at `page`: the cap less the link's
+ * real head, measured with the largest frame size the head can carry.
+ */
+export function posterBudget(page: string, post: Omit<SharedPost, 'media'> & { alt?: string }) {
+  const head = toHead({
+    ...post,
+    media: {
+      kind: 'video',
+      width: LIMITS.side,
+      height: LIMITS.side,
+      duration: LIMITS.seconds,
+      alt: post.alt,
+      poster: new Uint8Array(),
+    },
+  });
+  return LINK_CAP - `${page.split('#')[0]}#${fragmentHead(head)}.`.length;
+}
+
+/**
+ * The preview link for `post` on the page at `page`, or the reason there is none. It checks the
+ * same rules `decodeLink` does, and the whole link against `LINK_CAP`, so a link it returns decodes.
+ */
+export function buildLink(page: string, post: SharedPost): { link: string } | { problem: string } {
+  const head = toHead(post);
+  const problem = headProblem(head, post.media?.poster);
+  if (problem) return { problem };
+  const poster = post.media ? `.${toBase64Url(post.media.poster)}` : '';
+  const link = `${page.split('#')[0]}#${fragmentHead(head)}${poster}`;
+  if (link.length > LINK_CAP)
+    return { problem: `The link would be ${n(link.length)} characters, over ${n(LINK_CAP)}.` };
+  return { link };
 }
 
 /**
@@ -173,7 +219,7 @@ export function decodeLink(hash: string): SharedPost {
     throw new Error('The link is damaged.');
   }
   const bytes = poster === undefined ? undefined : fromBase64Url(poster);
-  checkHead(head, bytes);
+  if (headProblem(head, bytes)) throw new Error('The link is damaged.');
   const post: SharedPost = { text: head.t, author: { name: head.n, handle: head.h } };
   if (head.m && bytes)
     post.media = {

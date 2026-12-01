@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { PublishDialog } from './PublishDialog';
+import { decodeLink, toXeetPost } from './post-preview';
+import { renderPost } from './xeet';
 import './styles.css';
 
 const FPS = 30;
@@ -19,6 +21,9 @@ async function editorFrame(frame: number): Promise<Blob> {
   paint.fillRect(210, 300, 780, 21);
   paint.fillStyle = '#d8ec4b';
   paint.fillRect(1080 + (frame % 300), 225, 600, 450);
+  // The frame number as a red level, so a test can tell which frame a poster shows.
+  paint.fillStyle = `rgb(${Math.round((frame / (FRAMES - 1)) * 255)}, 0, 0)`;
+  paint.fillRect(0, 0, 480, 270);
   return canvas.convertToBlob({ type: 'image/png' });
 }
 
@@ -40,17 +45,64 @@ async function noiseFrame(): Promise<Blob> {
 const DRAFT =
   'Cut a 4-minute screen recording down to 42 seconds with @clipperapp - cursor follow, auto zoom, all local in the browser 🎬\n#buildinpublic';
 
-function PublishRecord({ text = DRAFT, noise = false }: { text?: string; noise?: boolean }) {
+// The copied link drawn back, light and dark, the way the post page draws it.
+function FromLink({ link }: { link: string }) {
+  const [shots, setShots] = useState<string[]>([]);
+  useEffect(() => {
+    const post = toXeetPost(decodeLink(new URL(link).hash));
+    void Promise.all(
+      (['light', 'dark'] as const).map(async (theme) => {
+        const { png } = await renderPost(post, theme);
+        return URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+      }),
+    ).then(setShots);
+  }, [link]);
+  return shots.map((url, i) => (
+    <img
+      key={url}
+      src={url}
+      width={175}
+      alt={`Drawn from the copied link, ${i ? 'dark' : 'light'}`}
+    />
+  ));
+}
+
+type RecordProps = { text?: string; noise?: boolean; hold?: boolean };
+
+function PublishRecord({ text = DRAFT, noise = false, hold = false }: RecordProps) {
   const [open, setOpen] = useState(true);
   const [done, setDone] = useState('Nothing opened.');
+  const [link, setLink] = useState<string | null>(null);
+  const held = useRef<(() => void)[]>([]);
+  const calls = useRef(0);
+  // With `hold`, every render after the first waits for Release render.
+  const renderFrame = useMemo(() => {
+    const source = noise ? noiseFrame : editorFrame;
+    return async (frame: number) => {
+      if (hold && calls.current++ > 0)
+        await new Promise<void>((resolve) => held.current.push(resolve));
+      return source(frame);
+    };
+  }, [noise, hold]);
   return (
     <main style={{ padding: 24 }}>
       <button className="secondary-button" onClick={() => setOpen(true)}>
         Publish
       </button>
+      {hold && (
+        <button
+          className="secondary-button"
+          onClick={() => {
+            held.current.splice(0).forEach((resolve) => resolve());
+          }}
+        >
+          Release render
+        </button>
+      )}
       <p role="status" data-testid="record" style={{ marginTop: 16, wordBreak: 'break-all' }}>
         {done}
       </p>
+      {link && <FromLink link={link} />}
       <PublishDialog
         open={open}
         onOpenChange={setOpen}
@@ -58,11 +110,14 @@ function PublishRecord({ text = DRAFT, noise = false }: { text?: string; noise?:
         frames={FRAMES}
         fps={FPS}
         playhead={150}
-        renderFrame={noise ? noiseFrame : editorFrame}
+        renderFrame={renderFrame}
         pageUrl="https://clipper.example/post.html"
         initialText={text}
         onOpenComposer={(url) => setDone(`Opened ${url}`)}
-        onCopyLink={async (link) => setDone(`Copied ${link}`)}
+        onCopyLink={async (copied) => {
+          setDone(`Copied ${copied}`);
+          setLink(copied);
+        }}
       />
     </main>
   );
@@ -87,3 +142,13 @@ export const WithLink: Story = { args: { text: 'Auto zoom is live: clipper.dev/d
 
 /** A poster too detailed for the link at full quality: it shrinks to fit. */
 export const NoisyPoster: Story = { args: { noise: true } };
+
+/** Every poster render after the first waits for Release render, as a slow Copy frame would. */
+export const SlowPoster: Story = { args: { hold: true } };
+
+/** Long text with emoji, CJK and a link, drawn in the dialog and from its copied link. */
+export const RoundTrip: Story = {
+  args: {
+    text: `日本語のテスト 👩🏽‍💻🇯🇵 "quotes" & \\backslash\nclipper.dev/a?b=1 #tag @mite404 ${'🎬'.repeat(10)}`,
+  },
+};
