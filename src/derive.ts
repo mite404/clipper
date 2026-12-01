@@ -1,5 +1,8 @@
+import { CAPTION_MIN_FRAMES } from './captions';
 import type { Edit } from './project';
-import { splitWhere, ZOOM_LIMITS, type Clip } from './timeline-model';
+import type { Caption, Captions } from './subtitle-style';
+import { sliceText } from './subtitles';
+import { splitClip, ZOOM_LIMITS, type Clip } from './timeline-model';
 
 /** A run of timeline frames: `start` is included, `end` excluded. */
 export type FrameRange = { start: number; end: number };
@@ -42,6 +45,81 @@ function clearZoomIds(clips: Clip[], original: Clip[], zooms: { id: string }[]):
   });
 }
 
+// Cut every clip that crosses each frame, as `splitWhere` does, and say which input clip each piece
+// came from: piece ID to input clip ID. A right half takes the
+// owner of the clip it was cut from, so a piece cut twice still belongs to one input clip.
+function cutClips(clips: Clip[], frames: number[]): { cut: Clip[]; owner: Map<string, string> } {
+  const owner = new Map(clips.map((clip) => [clip.id, clip.id]));
+  const cut = frames.reduce(
+    (list, frame) =>
+      list
+        .filter((c) => c.start < frame && frame < c.start + c.duration)
+        .reduce((next, c) => {
+          const had = new Set(next.map((clip) => clip.id));
+          const split = splitClip(next, c.id, frame);
+          const right = split.find((clip) => !had.has(clip.id));
+          if (right) owner.set(right.id, owner.get(c.id)!);
+          return split;
+        }, list),
+    clips,
+  );
+  return { cut, owner };
+}
+
+// The clip a caption stays linked to inside a range: of the retained pieces of its own input clip,
+// as `cutClips` recorded them, the one that overlaps `span` most. None when the caption has no
+// clip, or no piece of it is retained. Nothing is inferred from track or time, so another clip
+// over the same footage is never taken for it.
+function linkAfter(
+  caption: Caption,
+  span: { start: number; end: number },
+  pieces: Clip[],
+): string | undefined {
+  const reach = (piece: Clip) =>
+    Math.min(piece.start + piece.duration, span.end) - Math.max(piece.start, span.start);
+  return [...pieces].sort((p, q) => reach(q) - reach(p))[0]?.id;
+}
+
+// The captions inside a range: each is cut once, from the caption as it stands on the original
+// timeline, to the part inside the range, its text keeping the whole words whose middle is in that
+// part. The rest move so the range starts at frame 0. A caption keeps its ID, and its link goes to
+// the retained piece of its clip that overlaps it most.
+function sliceCaptions(
+  captions: Captions,
+  pieces: Map<string, Clip[]>,
+  range: FrameRange,
+): Captions {
+  const items = captions.items.flatMap(({ clipId: owner, ...item }) => {
+    const span = {
+      start: Math.max(item.start, range.start),
+      end: Math.min(item.start + item.duration, range.end),
+    };
+    // ponytail: a remnant under the editor's 6-frame minimum is dropped with its words, not kept
+    // as a flash; a caption that short before the cut goes too. Keep it if that ever matters.
+    if (span.end - span.start < CAPTION_MIN_FRAMES) return [];
+    const whole = span.start === item.start && span.end === item.start + item.duration;
+    const text = whole
+      ? item.text
+      : sliceText(
+          item.text,
+          (span.start - item.start) / item.duration,
+          (span.end - item.start) / item.duration,
+        );
+    if (!text) return [];
+    const clipId = linkAfter(item, span, (owner !== undefined && pieces.get(owner)) || []);
+    return [
+      {
+        ...item,
+        ...(clipId !== undefined && { clipId }),
+        start: span.start - range.start,
+        duration: span.end - span.start,
+        text,
+      },
+    ];
+  });
+  return { ...captions, items };
+}
+
 function validateRange({ start, end }: FrameRange, sequenceEnd: number): void {
   if (![start, end].every(Number.isInteger) || start < 0)
     fail('A range must be whole frames from 0.');
@@ -57,9 +135,10 @@ function validateRange({ start, end }: FrameRange, sequenceEnd: number): void {
  * its front, so every clip still shows the same source frame at the same moment. Zooms are clipped
  * and moved, and one left under `ZOOM_LIMITS.minFrames` is dropped. A zoom that crosses an edge
  * keeps its authored ramps, so its cut edge starts a fresh ramp. Chapters inside the range are
- * moved. The layout and track registry are copied; ids are kept, except that a clip piece made by
- * a cut takes a `.n` suffix when a kept zoom already owns its `<id>-<frame>`. Nothing is shared
- * with `edit`.
+ * moved. A caption crossing an edge is cut once, with its text in proportion, and stays linked to
+ * the retained piece of its own clip that it overlaps most. The layout and track registry are
+ * copied; ids are kept, except that a clip piece made by a cut takes a `.n` suffix when a kept zoom
+ * already owns its `<id>-<frame>`. Nothing is shared with `edit`.
  *
  * @returns The sliced edit and its length in frames.
  * @throws {RangeError} When the range is not whole frames from 0, is empty or reversed, ends past
@@ -71,18 +150,18 @@ export function sliceEdit(edit: Edit, range: FrameRange): { edit: Edit; frames: 
     range,
     copy.clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0),
   );
-  const cut = [range.start, range.end].reduce(
-    (clips, frame) => splitWhere(clips, frame, () => true),
-    copy.clips,
-  );
   const zooms = rebaseSpans(copy.zooms, range, ZOOM_LIMITS.minFrames);
-  const clips = clearZoomIds(
-    cut
-      .filter((clip) => clip.start >= range.start && clip.start + clip.duration <= range.end)
-      .map((clip) => ({ ...clip, start: clip.start - range.start })),
-    copy.clips,
-    zooms,
-  );
+  const { cut: raw, owner } = cutClips(copy.clips, [range.start, range.end]);
+  const cut = clearZoomIds(raw, copy.clips, zooms);
+  const inside = (clip: Clip) =>
+    clip.start >= range.start && clip.start + clip.duration <= range.end;
+  // Input clip ID to its retained pieces under their final IDs (a rename keeps its place in `cut`).
+  const pieces = new Map<string, Clip[]>();
+  cut.forEach((clip, i) => {
+    if (inside(clip))
+      pieces.set(owner.get(raw[i].id)!, [...(pieces.get(owner.get(raw[i].id)!) ?? []), clip]);
+  });
+  const clips = cut.filter(inside).map((clip) => ({ ...clip, start: clip.start - range.start }));
   if (!clips.length) fail('The range covers no clip.');
   const chapters = (copy.chapters ?? [])
     .filter((chapter) => chapter.frame >= range.start && chapter.frame < range.end)
@@ -93,6 +172,9 @@ export function sliceEdit(edit: Edit, range: FrameRange): { edit: Edit; frames: 
       ...rest,
       clips,
       zooms,
+      ...(copy.captions && {
+        captions: sliceCaptions(copy.captions, pieces, range),
+      }),
       ...(chapters.length && { chapters }),
     },
     frames: range.end - range.start,

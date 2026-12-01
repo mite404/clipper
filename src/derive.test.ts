@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rebaseSpans, sliceEdit } from './derive';
 import type { Edit } from './project';
+import { DEFAULT_SUBTITLE_STYLE, parseCaptions, type Caption } from './subtitle-style';
 import { DEFAULT_TRACKS, ZOOM_LIMITS, type Clip } from './timeline-model';
 
 const clip = (over: Partial<Clip> & Pick<Clip, 'id' | 'track'>): Clip => ({
@@ -225,6 +226,216 @@ describe('sliceEdit', () => {
     );
     const { frames } = sliceEdit(edit({ clips }), { start: 0, end: 200_000 });
     expect(frames).toBe(200_000);
+  });
+
+  describe('captions', () => {
+    const voice = clip({ id: 'v', track: 'voice', start: 0, duration: 600 });
+    const caption = (over: Partial<Caption> & Pick<Caption, 'id' | 'start'>): Caption => ({
+      duration: 60,
+      text: 'hello there',
+      clipId: 'v',
+      ...over,
+    });
+    const withCaptions = (items: Caption[], zooms: Edit['zooms'] = []) =>
+      edit({
+        clips: [voice],
+        zooms,
+        captions: { style: { ...DEFAULT_SUBTITLE_STYLE, size: 40 }, items, hidden: true },
+      });
+    const placed = (out: Edit) => out.captions?.items.map((c) => [c.id, c.start, c.duration]);
+
+    it('moves a caption inside the range with the footage it was built from', () => {
+      const { edit: out } = sliceEdit(withCaptions([caption({ id: 'c1', start: 300 })]), {
+        start: 200,
+        end: 400,
+      });
+      expect(placed(out)).toEqual([['c1', 100, 60]]);
+      // The result is a valid captions block: in order, no overlap, and it keeps its style.
+      expect(parseCaptions(out.captions)).toEqual(out.captions);
+      expect(out.captions).toMatchObject({ style: { size: 40 }, hidden: true });
+    });
+
+    it('drops captions outside the range and cuts one that crosses an edge, text in proportion', () => {
+      const source = withCaptions([
+        caption({ id: 'before', start: 100, duration: 60 }),
+        caption({ id: 'cross-in', start: 180, duration: 80, text: 'a b c d' }), // → 25% cut off
+        caption({ id: 'cross-out', start: 380, duration: 80, text: 'w x y z' }), // → 25% kept
+        caption({ id: 'after', start: 450, duration: 60 }),
+      ]);
+      const { edit: out } = sliceEdit(source, { start: 200, end: 400 });
+      expect(out.captions?.items.map((c) => [c.id, c.start, c.duration, c.text])).toEqual([
+        ['cross-in', 0, 60, 'b c d'],
+        ['cross-out', 180, 20, 'w'],
+      ]);
+    });
+
+    it('relinks every caption to a clip the slice kept', () => {
+      // The range cuts v at 200 and 400; the caption at 300 sits on the piece between.
+      const { edit: out } = sliceEdit(withCaptions([caption({ id: 'c1', start: 300 })]), {
+        start: 200,
+        end: 400,
+      });
+      const ids = out.clips.map((c) => c.id);
+      expect(out.captions?.items.every((c) => ids.includes(c.clipId!))).toBe(true);
+    });
+
+    it("follows a clip piece renamed away from a zoom's ID", () => {
+      // v is cut at 100, so its right half is `v-100`, which this zoom already owns.
+      const source = withCaptions([caption({ id: 'c1', start: 150 })], [zoom('v-100', 200, 30)]);
+      const { edit: out } = sliceEdit(source, { start: 100, end: 300 });
+      expect(out.clips.map((c) => c.id)).toEqual(['v-100.2']);
+      expect(out.captions?.items[0]).toMatchObject({ id: 'c1', clipId: 'v-100.2' });
+    });
+
+    it('adds no captions to an edit that had none, and keeps the style when none survive', () => {
+      expect('captions' in sliceEdit(edit(), { start: 60, end: 180 }).edit).toBe(false);
+      const { edit: out } = sliceEdit(withCaptions([caption({ id: 'c1', start: 500 })]), {
+        start: 0,
+        end: 100,
+      });
+      expect(out.captions).toMatchObject({ items: [], style: { size: 40 }, hidden: true });
+    });
+
+    it('cuts the text once against the whole caption, never twice from the two edges', () => {
+      // Word middles sit at 12.5%, 37.5%, 62.5% and 87.5%; [40, 60) is 40% to 60% of the caption.
+      const unlinked = caption({ id: 'c1', start: 0, duration: 100, text: 'one two six ten' });
+      const { clipId: _gone, ...bare } = unlinked;
+      const none = sliceEdit(withCaptions([bare]), { start: 40, end: 60 }).edit;
+      expect(none.captions?.items).toEqual([]);
+      const some = sliceEdit(withCaptions([bare]), { start: 30, end: 70 }).edit;
+      expect(some.captions?.items.map((c) => [c.start, c.duration, c.text])).toEqual([
+        [0, 40, 'two six'],
+      ]);
+    });
+
+    it('unlinks a hand-moved caption whose clip has no piece in the slice, and keeps it', () => {
+      // `c1` sits on [30, 40) though it was built from `a` on [0, 20); only `b` is in the range.
+      const source = edit({
+        clips: [
+          clip({ id: 'a', track: 'voice', start: 0, duration: 20 }),
+          clip({ id: 'b', track: 'voice', start: 20, duration: 100 }),
+        ],
+        captions: {
+          style: DEFAULT_SUBTITLE_STYLE,
+          items: [caption({ id: 'c1', start: 30, duration: 10, clipId: 'a' })],
+        },
+      });
+      const { edit: out } = sliceEdit(source, { start: 20, end: 90 });
+      expect(out.captions?.items).toEqual([
+        { id: 'c1', start: 10, duration: 10, text: 'hello there' },
+      ]);
+      expect(out.captions?.items[0]).not.toHaveProperty('clipId');
+    });
+
+    describe('a linked caption that runs past its clip across the slice edges', () => {
+      // Saved and reopened input: `c1` is linked to c [0, 60) but spans [0, 100), over b as well.
+      const crossing = () =>
+        edit({
+          clips: [
+            clip({ id: 'c', track: 'voice', start: 0, duration: 60 }),
+            clip({ id: 'b', track: 'voice', start: 60, duration: 40 }),
+          ],
+          captions: {
+            style: DEFAULT_SUBTITLE_STYLE,
+            items: [
+              caption({ id: 'c1', start: 0, duration: 100, text: 'one two six ten', clipId: 'c' }),
+            ],
+          },
+        });
+      const sliced = (start: number, end: number) => {
+        const { edit: out } = sliceEdit(crossing(), { start, end });
+        return { out, items: out.captions!.items };
+      };
+
+      it('cuts the original caption once: [30, 70) keeps two words, not one', () => {
+        const { items } = sliced(30, 70);
+        expect(items.map((c) => [c.id, c.start, c.duration, c.text])).toEqual([
+          ['c1', 0, 40, 'two six'],
+        ]);
+      });
+
+      it('keeps the words whose middle is inside: [40, 90) keeps six and ten, not nothing', () => {
+        const { items } = sliced(40, 90);
+        expect(items.map((c) => [c.id, c.start, c.duration, c.text])).toEqual([
+          ['c1', 0, 50, 'six ten'],
+        ]);
+      });
+
+      it('links the result to the retained piece of its clip that covers most of it', () => {
+        const { out, items } = sliced(30, 70);
+        const piece = out.clips.find((c) => c.originId === 'c')!;
+        expect([piece.start, piece.duration]).toEqual([0, 30]); // → c cut at 30, 30 of 40 covered
+        expect(items[0].clipId).toBe(piece.id);
+        expect(parseCaptions(out.captions)).toEqual(out.captions);
+      });
+
+      it('links by geometry, not words: [40, 90) links to c-40 though no word sits on it', () => {
+        // c is cut at 40, so c-40 covers 20 of the 50 kept frames; the words 'six ten' are on b.
+        const { out, items } = sliced(40, 90);
+        const piece = out.clips.find((c) => c.id === 'c-40')!;
+        expect([piece.start, piece.duration]).toEqual([0, 20]);
+        expect(items[0]).toMatchObject({ text: 'six ten', clipId: 'c-40' });
+      });
+
+      it('links a caption moved off its clip to the nearest retained piece of that clip', () => {
+        // c-30 is c's only retained piece in [30, 90); the caption sits past it, on b's footage.
+        const { items } = sliced(30, 90);
+        expect(items[0].clipId).toBe('c-30');
+      });
+
+      it('never links to another clip over the same footage and track', () => {
+        // `other` [0, 90) and `c` [0, 60) share a track; the caption belongs to c. Cutting at 30
+        // and 50 makes pieces of both; the link must be one of c's, though other's overlaps as much.
+        const source = edit({
+          clips: [
+            clip({ id: 'other', track: 'voice', start: 0, duration: 90 }),
+            clip({ id: 'c', track: 'voice', start: 0, duration: 60 }),
+          ],
+          captions: {
+            style: DEFAULT_SUBTITLE_STYLE,
+            items: [caption({ id: 'c1', start: 30, duration: 20, text: 'one two', clipId: 'c' })],
+          },
+        });
+        const { edit: out } = sliceEdit(source, { start: 30, end: 50 });
+        const [item] = out.captions!.items;
+        expect(out.clips.map((c) => c.id).sort()).toEqual(['c-30', 'other-30']);
+        expect(item.clipId).toBe('c-30');
+      });
+
+      it('keeps the owner through a piece cut twice, and through a zoom rename', () => {
+        // c is cut at 30, then its right half again at 50: the middle piece is c's, and a zoom named
+        // like it sends it to `.2`, still c's.
+        const source = edit({
+          clips: [
+            clip({ id: 'other', track: 'voice', start: 0, duration: 90 }),
+            clip({ id: 'c', track: 'voice', start: 0, duration: 120 }),
+          ],
+          zooms: [zoom('c-30', 35, 10)],
+          captions: {
+            style: DEFAULT_SUBTITLE_STYLE,
+            items: [caption({ id: 'c1', start: 30, duration: 20, text: 'one two', clipId: 'c' })],
+          },
+        });
+        const { edit: out } = sliceEdit(source, { start: 30, end: 50 });
+        const [item] = out.captions!.items;
+        expect(out.clips.map((c) => c.id).sort()).toEqual(['c-30.2', 'other-30']);
+        expect(item.clipId).toBe('c-30.2');
+      });
+
+      it('unlinks it when no piece of its clip is in the slice', () => {
+        const { items } = sliced(60, 100); // → only b is kept, c has no piece left
+        expect(items[0]).toMatchObject({ id: 'c1', start: 0, duration: 40, text: 'six ten' });
+        expect(items[0]).not.toHaveProperty('clipId');
+      });
+    });
+
+    it('leaves the source captions untouched', () => {
+      const source = withCaptions([caption({ id: 'c1', start: 300 })]);
+      const snapshot = structuredClone(source);
+      const { edit: out } = sliceEdit(source, { start: 200, end: 400 });
+      out.captions!.items[0]!.text = 'changed';
+      expect(source).toEqual(snapshot);
+    });
   });
 
   it('rejects ranges it cannot slice, naming the problem', () => {
