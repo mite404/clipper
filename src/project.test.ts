@@ -12,6 +12,7 @@ import { DEFAULT_SUBTITLE_STYLE } from './subtitle-style';
 import { DEFAULT_TRACKS, MAX_FRAMES, splitClip, type Clip, type TrackDef } from './timeline-model';
 import type { CursorTrack } from './cursor';
 import { resolveZooms } from './zoom-generation';
+import type { Mask } from './masks';
 
 const edit: Edit = {
   clips: [{ id: 'clip', assetId: 'video', track: 'screen', start: 0, duration: 30, offset: 15 }],
@@ -1898,5 +1899,92 @@ describe('version 5 clip links', () => {
     } finally {
       URL.revokeObjectURL(url);
     }
+  });
+});
+
+describe('version 6 masks', () => {
+  const masks: Mask[] = [
+    {
+      id: 'm1',
+      kind: 'solid',
+      start: 0,
+      duration: 30,
+      x: 0.1,
+      y: 0.1,
+      width: 0.3,
+      height: 0.2,
+      opacity: 1,
+    },
+    {
+      id: 'm2',
+      kind: 'pixelate',
+      start: 6,
+      duration: 12,
+      x: 0.5,
+      y: 0.5,
+      width: 0.4,
+      height: 0.4,
+      strength: 0.02,
+    },
+  ];
+  const masked = () => ({
+    ...project(),
+    version: 6,
+    tracks: structuredClone(DEFAULT_TRACKS),
+    masks,
+  });
+  const save = async (value: Edit) => {
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array([0, 1, 2, 255])], { type: 'video/mp4' }),
+    );
+    try {
+      return await (await serializeProject(value, [{ ...asset, url }], [])).file.text();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  it('saves masks as version 6 with the registry, and reopens them unchanged', async () => {
+    const saved = await save({ ...edit, masks });
+    expect(JSON.parse(saved)).toMatchObject({ version: 6, tracks: DEFAULT_TRACKS, masks });
+    expect(parseProject(saved).edit.masks).toEqual(masks);
+    expect(await save(parseProject(saved).edit)).toBe(saved);
+  });
+
+  it('keeps a project without masks, or with none left, at its old version byte for byte', async () => {
+    const plain = await save(edit);
+    expect(JSON.parse(plain).version).toBe(2);
+    expect(await save({ ...edit, masks: [] })).toBe(plain);
+    expect(parseProject(plain).edit).not.toHaveProperty('masks');
+    // A version 5 file with links keeps version 5.
+    const linked = { ...edit, clips: [{ ...edit.clips[0], linkId: 'l' }] };
+    expect(JSON.parse(await save(linked)).version).toBe(5);
+  });
+
+  it.each([
+    ['masks before version 6', { version: 5 }, /masks require version 6/i],
+    ['a mask that is not an object', { masks: [3] }, /masks\[0\] must be an object/],
+    ['an empty mask ID', { masks: [{ ...masks[0], id: '' }] }, /masks\[0\]\.id/],
+    ['an unknown kind', { masks: [{ ...masks[0], kind: 'swirl' }] }, /masks\[0\].*kind/],
+    [
+      'a rect outside the panel',
+      { masks: [{ ...masks[0], x: 0.9 }] },
+      /masks\[0\].*inside the panel/,
+    ],
+    [
+      'opacity on a mosaic',
+      { masks: [{ ...masks[1], opacity: 1 }] },
+      /masks\[0\].*opacity must be absent/,
+    ],
+    ['two masks with one ID', { masks: [masks[0], { ...masks[1], id: 'm1' }] }, /Duplicate .*IDs/],
+    ['a mask reusing a clip ID', { masks: [{ ...masks[0], id: 'clip' }] }, /Duplicate .*IDs/],
+  ])('refuses %s', (_name, change, error) => {
+    expect(() => parseProject(JSON.stringify({ ...masked(), ...change }))).toThrow(error);
+  });
+
+  it('keeps only the mask fields a renderer reads', () => {
+    const extra = { ...masks[0], note: 'secret' };
+    const opened = parseProject(JSON.stringify({ ...masked(), masks: [extra] }));
+    expect(opened.edit.masks).toEqual([masks[0]]);
   });
 });

@@ -34,6 +34,7 @@ import { parseCursorTrack, type CursorTrack } from './cursor';
 import { screenTracks } from './cursor-render';
 import type { Transcript } from './transcribe';
 import { parseCaptions, type Captions } from './subtitle-style';
+import { validateMask, type Mask } from './masks';
 
 /** The undoable edit. `tracks` is the ordered registry every clip's `track` resolves through. */
 export type Edit = {
@@ -45,6 +46,8 @@ export type Edit = {
   chapters?: Chapter[];
   /** Burned-in subtitles stored as items on the timeline; absent when there are none. */
   captions?: Captions;
+  /** Timed screen-panel masks; absent when there are none. A file with masks is version 6. */
+  masks?: Mask[];
 };
 /** A source anchor from files saved before zooms were pinned (D-1); only open reads it. */
 export type ZoomAnchor = { assetId: string; clipId: string; start: number; x: number; y: number };
@@ -130,9 +133,39 @@ function trackDef(value: unknown, i: number): TrackDef {
   return audioTrack(item, id, label, i);
 }
 
+// Masks arrived with version 6, so an older build refuses the file instead of exporting the footage
+// unredacted. Only the fields a renderer reads are kept.
+function masksOf(value: unknown, version: unknown): Mask[] {
+  if (value === undefined) return [];
+  if (version !== 6) throw new Error('Masks require version 6.');
+  return array(value, 'masks').map((entry, i) => {
+    const item = object(entry, `masks[${i}]`);
+    const { kind, start, duration, x, y, width, height, opacity, strength } = item;
+    const mask = {
+      id: string(item.id, `masks[${i}].id`),
+      kind,
+      start,
+      duration,
+      x,
+      y,
+      width,
+      height,
+    };
+    const amount = {
+      ...(opacity !== undefined && { opacity }),
+      ...(strength !== undefined && { strength }),
+    };
+    try {
+      return validateMask({ ...mask, ...amount } as Mask);
+    } catch (error) {
+      throw new Error(`masks[${i}]: ${(error as Error).message}`);
+    }
+  });
+}
+
 // Version 4 and later carry the registry; older files imply the four default tracks.
 function registry(root: Record<string, unknown>): TrackDef[] {
-  if (root.version !== 4 && root.version !== 5) {
+  if (![4, 5, 6].includes(root.version as number)) {
     if (root.tracks !== undefined) throw new Error('A track registry requires version 4 or later.');
     return structuredClone(DEFAULT_TRACKS);
   }
@@ -147,7 +180,7 @@ function registry(root: Record<string, unknown>): TrackDef[] {
 // A clip's link ID, as a spread: links arrived with version 5.
 function link(value: unknown, version: unknown, field: string): { linkId?: string } {
   if (value === undefined) return {};
-  if (version !== 5) throw new Error('A clip link requires version 5.');
+  if (version !== 5 && version !== 6) throw new Error('A clip link requires version 5.');
   return { linkId: string(value, field) };
 }
 
@@ -452,8 +485,8 @@ export function parseProject(text: string): {
     throw new Error(
       'Version 1 edit lists contain metadata only, not portable media. Save a version 2 project.',
     );
-  if (![2, 3, 4, 5].includes(root.version as number))
-    throw new Error('Unsupported project version; expected version 2, 3, 4 or 5.');
+  if (![2, 3, 4, 5, 6].includes(root.version as number))
+    throw new Error('Unsupported project version; expected version 2, 3, 4, 5 or 6.');
   if (root.fps !== FPS) throw new Error(`Unsupported fps; expected ${FPS}.`);
   const tracks = registry(root);
   const track = (value: unknown): Track => {
@@ -571,8 +604,12 @@ export function parseProject(text: string): {
         : { source: zoomSource(item.source, clips, tracks, duration) }),
     };
   });
-  // Selection is one namespace, so a zoom may not reuse a clip's ID either.
-  unique([...clips.map((c) => c.id), ...zooms.map((z) => z.id)], 'clip or zoom');
+  const masks = masksOf(root.masks, root.version);
+  // Selection is one namespace, so a zoom or mask may not reuse a clip's ID either.
+  unique(
+    [...clips, ...zooms, ...masks].map((item) => item.id),
+    'clip, zoom or mask',
+  );
   // ponytail: pairwise scan; sort by start and compare neighbours if files carry thousands of zooms
   if (zooms.some((zoom) => zoomsOverlap(zooms, zoom))) throw new Error('Zooms cannot overlap.');
 
@@ -593,6 +630,7 @@ export function parseProject(text: string): {
       tracks,
       ...(marked.length && { chapters: marked }),
       ...(captions && { captions }),
+      ...(masks.length && { masks }),
     },
     media,
     muted: toggles('muted'),
@@ -632,11 +670,13 @@ export function validateSources(edit: Edit, assets: Asset[]): void {
   }
 }
 
-// The version a file needs and its edit fields. Clip links write version 5 and a registry other
+// The version a file needs and its edit fields. Masks write version 6, clip links version 5 and a registry other
 // than the default four tracks version 4, both with the registry, so older builds still open
 // every other project.
 function fileEdit(edit: Edit, media: { kind?: 'image' }[]) {
-  const { tracks, ...rest } = edit;
+  const { tracks, masks, ...base } = edit;
+  const rest = { ...base, ...(masks?.length && { masks }) };
+  if (rest.masks) return { version: 6, tracks: { tracks }, ...rest };
   if (rest.clips.some((c) => c.linkId)) return { version: 5, tracks: { tracks }, ...rest };
   if (JSON.stringify(tracks) !== JSON.stringify(DEFAULT_TRACKS))
     return { version: 4, tracks: { tracks }, ...rest };
