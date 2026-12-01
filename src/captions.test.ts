@@ -13,6 +13,7 @@ import {
   setCaptionText,
   speakerNames,
   splitCaption,
+  splitCaptionAt,
 } from './captions';
 import { buildCaptions, toSrt, toVtt, voiceUses, type Draft } from './subtitles';
 import { MAX_SPEAKER, MAX_TEXT, parseCaptions, type Caption } from './subtitle-style';
@@ -120,6 +121,25 @@ describe('splitCaption', () => {
       expect(splitCaption(items, 'a', frame, 'x')).toBe(items);
     expect(splitCaption(items, 'w', 230, 'x')).toBe(items);
     expect(splitCaption(items, 'zz', 130, 'x')).toBe(items);
+  });
+});
+
+describe('splitCaptionAt', () => {
+  it('names the right half <id>-<frame>, then .2 and .3 while that is taken', () => {
+    const items = [
+      cap('a', 0, 60, 'one two three four'),
+      cap('a-30', 60, 10),
+      cap('a-30.2', 70, 10),
+    ];
+    const ids = splitCaptionAt(items, 'a', 30).map((item) => item.id);
+    expect(ids).toEqual(['a', 'a-30.3', 'a-30', 'a-30.2']);
+    expect(splitCaptionAt([items[0]], 'a', 30).map((item) => item.id)).toEqual(['a', 'a-30']);
+  });
+
+  it('is no change where splitCaption is none', () => {
+    const items = [cap('w', 0, 60, 'word')];
+    expect(splitCaptionAt(items, 'w', 30)).toBe(items);
+    expect(splitCaptionAt(items, 'w', 60)).toBe(items);
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   Camera,
+  Captions as CaptionsIcon,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -28,6 +29,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type HTMLAttributes,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -38,6 +40,8 @@ import { Menu, MenuContent, MenuContextTrigger, MenuItem } from '@ui-sdk/react/m
 import { stillAt, type Asset } from './media';
 import { AgentClip } from './clip-primitive';
 import { moveZoom, resizeZoom } from './zoom-generation';
+import { moveCaption, resizeCaption } from './captions';
+import type { Caption } from './subtitle-style';
 import {
   FPS,
   MAX_FRAMES,
@@ -716,12 +720,13 @@ export type ZoomEdits = {
   ramp: (zoom: Zoom) => void;
 };
 
-// The state of an edge-grip drag on one zoom. A press follows the pointer past the threshold,
-// previews the span the edge would leave, drawn over the zooms it will overwrite, and commits once
-// on release; Escape or a taken-over pointer ends it with no commit.
+// The state of an edge-grip drag on one lane item (a zoom or a caption). A press follows the
+// pointer past the threshold, previews the span `kept` says the edge would leave, drawn over the
+// items it will overwrite, and commits once on release; Escape or a taken-over pointer ends it
+// with no commit.
 function useEdgeDrag(
-  zoom: Zoom,
-  zooms: Zoom[],
+  zoom: Item,
+  kept: (edge: 'left' | 'right', wanted: number) => Span,
   duration: number,
   onResize?: (id: string, edge: 'left' | 'right', frame: number) => void,
 ) {
@@ -737,10 +742,7 @@ function useEdgeDrag(
       cancelOnEscape: true,
       onMove: ({ x }) => {
         wanted = from + ((x - down.clientX) / lane.width) * duration;
-        const kept = resizeZoom(zooms, zoom.id, edge, wanted, duration).find(
-          (z) => z.id === zoom.id,
-        )!;
-        setSized({ start: kept.start, duration: kept.duration });
+        setSized(kept(edge, wanted));
       },
       onEnd: (_event, canceled) => {
         setSized(undefined);
@@ -752,13 +754,14 @@ function useEdgeDrag(
 }
 
 type Span = { start: number; duration: number };
+type Item = Span & { id: string };
 
 // The span a zoom is being dragged to: an edge-resize preview wins over a body-move preview.
-const dragSpan = (zoom: Zoom, moved?: number, sized?: Span): Span | undefined =>
+const dragSpan = (zoom: Span, moved?: number, sized?: Span): Span | undefined =>
   sized ?? (moved === undefined ? undefined : { start: moved, duration: zoom.duration });
 
 // A zoom block's inline geometry and cursor. A dragged zoom draws over the zooms it will overwrite.
-function zoomStyle(zoom: Zoom, duration: number, span?: Span): CSSProperties {
+function zoomStyle(zoom: Span, duration: number, span?: Span): CSSProperties {
   const { start, duration: length } = span ?? zoom;
   const style: CSSProperties = {
     left: `${(start / duration) * 100}%`,
@@ -769,18 +772,20 @@ function zoomStyle(zoom: Zoom, duration: number, span?: Span): CSSProperties {
   return span ? { ...style, cursor: 'grabbing', zIndex: 1 } : style;
 }
 
-// One edge grip of a zoom: a press selects it and a drag, or an arrow key (a frame, ten with
-// Shift), moves that edge.
+// One edge grip of a zoom or caption: a press selects it and a drag, or an arrow key (a frame,
+// ten with Shift), moves that edge.
 function ZoomGrip({
   edge,
   zoom,
+  noun = 'zoom',
   duration,
   dragEdge,
   onSelect,
   onResize,
 }: {
   edge: 'left' | 'right';
-  zoom: Zoom;
+  zoom: Item;
+  noun?: string;
   duration: number;
   onSelect: (id: string) => void;
   dragEdge: (edge: 'left' | 'right', grip: HTMLElement, down: globalThis.PointerEvent) => void;
@@ -792,7 +797,7 @@ function ZoomGrip({
       className={`zoom-grip ${edge}`}
       role="slider"
       tabIndex={0}
-      aria-label={`Resize zoom ${edge} edge`}
+      aria-label={`Resize ${noun} ${edge} edge`}
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={at}
@@ -935,6 +940,53 @@ function TrimGrip({
   );
 }
 
+// A lane block's body drag. A press past the threshold previews the start `landed` says the move
+// would leave, and release moves the item there and selects it; Escape ends it with no move.
+function useBodyDrag(
+  zoom: Item,
+  landed: (wanted: number) => number,
+  duration: number,
+  onMove: ((id: string, start: number) => void) | undefined,
+  onSelect: (id: string) => void,
+) {
+  // The previewed start once a drag passes the threshold.
+  const [preview, setPreview] = useState<number>();
+  // Ends the live drag without committing, for a lost pointer capture.
+  const stopDrag = useRef<(() => void) | null>(null);
+  const handlers = {
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      // Safari does not focus a clicked button; keyboard moves continue from the dragged block.
+      event.currentTarget.focus({ preventScroll: true });
+      const x = event.clientX;
+      const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
+      let moved: number | undefined;
+      stopDrag.current = bindDrag(event.currentTarget, event.nativeEvent, {
+        threshold: DRAG_THRESHOLD,
+        cancelOnEscape: true,
+        onMove: (sample) => {
+          moved = landed(zoom.start + ((sample.x - x) / width) * duration); // → frame
+          setPreview(moved);
+        },
+        // A drag swallows its click, so it selects the block itself, as the click did.
+        onEnd: (_up, canceled) => {
+          stopDrag.current = null;
+          setPreview(undefined);
+          if (moved === undefined) return;
+          if (!canceled) onMove?.(zoom.id, moved);
+          onSelect(zoom.id);
+        },
+      });
+    },
+    onLostPointerCapture: () => {
+      stopDrag.current?.();
+      stopDrag.current = null;
+      setPreview(undefined);
+    },
+  };
+  return { preview, handlers };
+}
+
 // One zoom region: a click selects it, and a drag past the threshold or an arrow key moves it.
 function ZoomBlock({
   zoom,
@@ -955,11 +1007,25 @@ function ZoomBlock({
   onResize?: (id: string, edge: 'left' | 'right', frame: number) => void;
   onRamp?: ZoomEdits['ramp'];
 }) {
-  // The previewed start once a drag passes the threshold; release overwrites the zooms it covers.
-  const [preview, setPreview] = useState<number>();
-  // Ends the live drag without committing, for a lost pointer capture.
-  const stopDrag = useRef<(() => void) | null>(null);
-  const { sized, dragEdge } = useEdgeDrag(zoom, zooms, duration, onResize);
+  // Release overwrites the zooms the dragged block covers.
+  const { preview, handlers } = useBodyDrag(
+    zoom,
+    (wanted) => moveZoom(zooms, zoom.id, wanted, duration).find((z) => z.id === zoom.id)!.start,
+    duration,
+    onMove,
+    onSelect,
+  );
+  const { sized, dragEdge } = useEdgeDrag(
+    zoom,
+    (edge, wanted) => {
+      const { start, duration: length } = resizeZoom(zooms, zoom.id, edge, wanted, duration).find(
+        (z) => z.id === zoom.id,
+      )!;
+      return { start, duration: length };
+    },
+    duration,
+    onResize,
+  );
   const [heldRamp, setHeldRamp] = useState<Zoom>();
   const stopRamp = useRef<(() => void) | null>(null);
   useEffect(() => () => stopRamp.current?.(), []);
@@ -989,37 +1055,7 @@ function ZoomBlock({
         event.stopPropagation();
         onMove?.(zoom.id, zoom.start + step);
       }}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        // Safari does not focus a clicked button; keyboard moves continue from the dragged block.
-        event.currentTarget.focus({ preventScroll: true });
-        const x = event.clientX;
-        const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
-        let moved: number | undefined;
-        stopDrag.current = bindDrag(event.currentTarget, event.nativeEvent, {
-          threshold: DRAG_THRESHOLD,
-          cancelOnEscape: true,
-          onMove: (sample) => {
-            const wanted = zoom.start + ((sample.x - x) / width) * duration; // → frame
-            const kept = moveZoom(zooms, zoom.id, wanted, duration); // → zooms with this one moved
-            moved = kept.find((z) => z.id === zoom.id)!.start;
-            setPreview(moved);
-          },
-          // A drag swallows its click, so it selects the block itself, as the click did.
-          onEnd: (_up, canceled) => {
-            stopDrag.current = null;
-            setPreview(undefined);
-            if (moved === undefined) return;
-            if (!canceled) onMove?.(zoom.id, moved);
-            onSelect(zoom.id);
-          },
-        });
-      }}
-      onLostPointerCapture={() => {
-        stopDrag.current?.();
-        stopDrag.current = null;
-        setPreview(undefined);
-      }}
+      {...handlers}
     >
       {/* The hold is the solid, labelled full-zoom span; each ramp fades out from it to the
           region's edge, drawn by the block's own background. */}
@@ -1108,6 +1144,183 @@ function ZoomLane({
       ))}
       {!zooms.length && <span className="lane-hint">Add a zoom to bring the details closer</span>}
     </div>
+  );
+}
+
+/** The caption lane: its items, and what a drag, key or Razor click may ask of one. */
+export type CaptionLane = { items: Caption[]; edits: CaptionEdits };
+
+/** What a drag, a key press or a Razor click may ask of a caption; each lands on a frame. */
+export type CaptionEdits = {
+  move: (id: string, start: number) => void;
+  resize: (id: string, edge: 'left' | 'right', frame: number) => void;
+  /** Cut a caption in two at a frame inside it; no change when the frame is not inside. */
+  split: (id: string, frame: number) => void;
+};
+
+// `S` cuts a caption at the playhead. Reports whether the key was that.
+function cutKey(
+  event: KeyboardEvent<HTMLElement>,
+  caption: Caption,
+  frame: number,
+  edits: CaptionEdits,
+): boolean {
+  if (event.key.toLowerCase() !== 's' || event.repeat) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  edits.split(caption.id, frame);
+  return true;
+}
+
+// Arrows move a caption a frame, ten with Shift.
+function moveKey(event: KeyboardEvent<HTMLElement>, caption: Caption, edits: CaptionEdits) {
+  const step = arrowStep(event);
+  if (!step) return;
+  event.preventDefault();
+  event.stopPropagation();
+  edits.move(caption.id, caption.start + step);
+}
+
+// The frame a Razor click cuts at; a keyboard press has none and selects instead.
+const cutFrame = (event: MouseEvent<HTMLElement>, duration: number) =>
+  event.detail ? razorAt(event, [], duration) : undefined;
+
+// The span an edge resize would leave the caption.
+function resized(
+  items: Caption[],
+  caption: Caption,
+  edge: 'left' | 'right',
+  wanted: number,
+  total: number,
+) {
+  const { start, duration } = resizeCaption(items, caption.id, edge, wanted, total).find(
+    (c) => c.id === caption.id,
+  )!;
+  return { start, duration };
+}
+
+// One caption: a zoom's block with its text for a label. Arrows move it, its grips resize it, `S`
+// cuts it at the playhead and, while Razor is armed, a click cuts it where it was clicked.
+function CaptionBlock({
+  caption,
+  items,
+  duration,
+  frame,
+  selected,
+  razor,
+  onSelect,
+  edits,
+}: {
+  caption: Caption;
+  items: Caption[];
+  duration: number;
+  frame: number;
+  selected: boolean;
+  razor: boolean;
+  onSelect: (id: string) => void;
+  edits: CaptionEdits;
+}) {
+  const { preview, handlers } = useBodyDrag(
+    caption,
+    (wanted) =>
+      moveCaption(items, caption.id, wanted, duration).find((c) => c.id === caption.id)!.start,
+    duration,
+    edits.move,
+    onSelect,
+  );
+  const { sized, dragEdge } = useEdgeDrag(
+    caption,
+    (edge, wanted) => resized(items, caption, edge, wanted, duration),
+    duration,
+    edits.resize,
+  );
+  // No ramps: the hold fills the whole block.
+  const style = {
+    ...zoomStyle(caption, duration, dragSpan(caption, preview, sized)),
+    '--ramp-in': '0%',
+    '--ramp-out': '100%',
+  };
+  const line = caption.text.replace(/\s+/g, ' ');
+  const label = caption.speaker ? `${caption.speaker}: ${line}` : line;
+  return (
+    <button
+      aria-label={`Select caption: ${line}`}
+      title={label}
+      className={`zoom-block caption-block ${selected ? 'selected' : ''}`}
+      data-instant="true"
+      style={style}
+      onClick={(event) => {
+        // A still Razor click cuts; a keyboard press or a drag selects, as a clip does.
+        const at = razor ? cutFrame(event, duration) : undefined;
+        if (at === undefined) onSelect(caption.id);
+        else edits.split(caption.id, at);
+      }}
+      onKeyDown={(event) => {
+        if (!cutKey(event, caption, frame, edits)) moveKey(event, caption, edits);
+      }}
+      {...handlers}
+    >
+      <span className="zoom-hold">
+        <span>{label}</span>
+      </span>
+      {(['left', 'right'] as const).map((edge) => (
+        <ZoomGrip
+          key={edge}
+          edge={edge}
+          zoom={caption}
+          noun="caption"
+          duration={duration}
+          dragEdge={dragEdge}
+          onSelect={onSelect}
+          onResize={edits.resize}
+        />
+      ))}
+    </button>
+  );
+}
+
+// The caption row: its label and a lane with one block per caption, or a hint while there are
+// none. No row at all while the edit has no captions.
+function CaptionRow({
+  captions,
+  duration,
+  frame,
+  selected,
+  razor,
+  onSelect,
+}: {
+  captions?: CaptionLane;
+  duration: number;
+  frame: number;
+  selected: string;
+  razor: Razor['cut'];
+  onSelect: (id: string) => void;
+}) {
+  if (!captions) return null;
+  const { items, edits } = captions;
+  return (
+    <>
+      <div className="track-label zoom-label">
+        <CaptionsIcon size={14} />
+        <span>Captions</span>
+      </div>
+      <div className="zoom-lane caption-lane timeline-lane">
+        {items.map((caption) => (
+          <CaptionBlock
+            key={caption.id}
+            caption={caption}
+            items={items}
+            duration={duration}
+            frame={frame}
+            selected={selected === caption.id}
+            razor={!!razor}
+            onSelect={onSelect}
+            edits={edits}
+          />
+        ))}
+        {!items.length && <span className="lane-hint">Create captions from a transcript</span>}
+      </div>
+    </>
   );
 }
 
@@ -1256,6 +1469,8 @@ export function Timeline({
   zoomEdits,
   zoomRef,
   ruler = {},
+  // Not destructured by name: a sixteenth prop alone takes Timeline over Fallow's cognitive limit.
+  ...rest
 }: {
   clips: Clip[];
   assets: Asset[];
@@ -1274,6 +1489,9 @@ export function Timeline({
   drop?: PoolDrag;
   /** Move a zoom, or one of its edges, to a timeline frame; it overwrites the zooms it covers. */
   zoomEdits?: ZoomEdits;
+  /** The caption lane's items, and what a drag, key or Razor click may ask of one (each
+   * overwrites the captions it covers). No lane while the edit has no captions. */
+  captions?: CaptionLane;
   /** Filled with the keyboard scale step while clips exist, for the editor's `-` and `=` keys. */
   zoomRef?: { current: ((command: 1 | -1 | 'fit') => void) | null };
   /** What the ruler draws besides its marks: chapter flags, and the timeline's in/out points,
@@ -1539,6 +1757,14 @@ export function Timeline({
             onMove={zoomEdits?.move}
             onResize={zoomEdits?.resize}
             onRamp={zoomEdits?.ramp}
+          />
+          <CaptionRow
+            captions={rest.captions}
+            duration={duration}
+            frame={frame}
+            selected={selected}
+            razor={onRazor}
+            onSelect={onSelect}
           />
           {createRow('screen')}
           {visualRows(registry).map(laneRow)}

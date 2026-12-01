@@ -94,6 +94,16 @@ export function splitCaption(
 }
 
 /**
+ * `splitCaption` with the right half named `<id>-<frame>`, then `.2`, `.3` while that is taken,
+ * as `splitClip` names clips.
+ */
+export function splitCaptionAt(items: Caption[], id: string, frame: number): Caption[] {
+  let newId = `${id}-${frame}`;
+  for (let n = 2; items.some((item) => item.id === newId); n++) newId = `${id}-${frame}.${n}`;
+  return splitCaption(items, id, frame, newId);
+}
+
+/**
  * Merge a caption with the next one: it then spans both and the gap between, the texts joined as
  * rows. The first caption's link is kept, and its speaker, or the second's when it has none. No
  * change for the last caption or one that is not there.
