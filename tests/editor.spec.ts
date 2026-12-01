@@ -1335,7 +1335,8 @@ test('chooses an output frame rate beside resolution, names it for export and re
   expect(fpsBox.x + fpsBox.width).toBeLessThan(exportBox.x);
   expect(Math.abs(fpsBox.y - resolutionBox.y)).toBeLessThan(2);
   // No other surface claims an output rate.
-  await expect(page.locator('.ruler-label')).toHaveText('TRACKS');
+  await expect(page.locator('.ruler-label')).toContainText('TRACKS');
+  await expect(page.locator('.ruler-label')).not.toContainText('fps');
   await expect(page.locator('.sequence-footer')).not.toContainText('fps');
 
   // By keyboard: open on the current choice, step up one, and pick it.

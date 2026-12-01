@@ -6,6 +6,8 @@ import {
   HeadphoneOff,
   Headphones,
   Image,
+  Link2,
+  Link2Off,
   Lock,
   LockOpen,
   Mic,
@@ -46,6 +48,9 @@ import {
   snapFrame,
   chapterId,
   clock,
+  driftText,
+  linkDelta,
+  linkDrifts,
   timecode,
   trackNumber,
   trimBounds,
@@ -73,6 +78,8 @@ export type TrackHeaders = {
   tracks: TrackToggles;
   onToggleTrack: (list: keyof TrackToggles, track: Track) => void;
   onMoveTrack: (id: Track, step: 1 | -1) => void;
+  /** The link toggle above the column: whether a linked clip moves and cuts its members. */
+  link?: Link;
 };
 
 // Header icons by role; audio keeps the voiceover microphone and the music note it always had.
@@ -408,7 +415,10 @@ function dragClip(
   on: {
     // False while Razor is armed or the clip's lane is locked: the press only clicks.
     held: boolean;
-    lane: (x: number, y: number) => Track | undefined;
+    // True when the clip moves its link along: a lane that refuses it refuses the whole move.
+    group: boolean;
+    // The lane under a point that takes the clip, null over one that refuses it.
+    lane: (x: number, y: number) => Track | null | undefined;
     select: () => void;
     preview: (clip?: Clip) => void;
     commit: (clip: Clip) => void;
@@ -427,7 +437,8 @@ function dragClip(
     onMove: ({ x, y }) => {
       const at = Math.round(clip.start + ((x - from.x) / from.width) * duration); // → frame
       const start = Math.max(0, Math.min(MAX_FRAMES - clip.duration, at));
-      to = { ...clip, start, track: on.lane(x, y) ?? to.track };
+      const lane = on.lane(x, y);
+      to = lane === null && on.group ? clip : { ...clip, start, track: lane ?? to.track };
       on.preview(to);
     },
     onEnd: (_event, canceled) => {
@@ -457,13 +468,55 @@ function useClipPress(clips: Clip[], onTrim?: (clip: Clip) => void) {
   return { pressX, move, preview, commit };
 }
 
-// The clips with a dragged one swapped for where it would land.
-const previewed = (clips: Clip[], move?: Clip) => clips.map((c) => (c.id === move?.id ? move : c));
+// The link toggle's state and its switch.
+type Link = { on: boolean; toggle: () => void };
 
-// The unlocked lane of `kind` under a point, if any.
+// The link toggle beside the Tracks label: whether a linked clip moves and cuts its members.
+function LinkToggle({ link }: { link?: Link }) {
+  if (!link) return null;
+  return (
+    <IconButton
+      label="Link clips"
+      className="icon-button link-toggle"
+      aria-pressed={link.on}
+      onClick={link.toggle}
+    >
+      {link.on ? <Link2 size={12} /> : <Link2Off size={12} />}
+    </IconButton>
+  );
+}
+
+// Whether dragging `clip` takes its link's members along.
+const movesLink = (clip: Clip, link?: Link) => !!link?.on && !!clip.linkId;
+
+// A linked clip's drift off its link's video, when it has any.
+function Drift({ id, drifts }: { id: string; drifts: Map<string, number[]> }) {
+  const frames = drifts.get(id);
+  if (!frames) return null;
+  return (
+    <span className="clip-drift" data-testid={`drift-${id}`}>
+      {frames.map(driftText).join(' ')}
+    </span>
+  );
+}
+
+// The clips with a dragged one where it would land, and with linking on its link's members moved
+// by the same delta.
+function previewed(clips: Clip[], link?: Link, move?: Clip): Clip[] {
+  if (!move) return clips;
+  const delta = linkDelta(clips, move);
+  const linked = (c: Clip) => movesLink(move, link) && c.linkId === move.linkId;
+  return clips.map((c) => {
+    if (!linked(c)) return c.id === move.id ? move : c;
+    return { ...(c.id === move.id ? move : c), start: c.start + delta };
+  });
+}
+
+// The unlocked lane of `kind` under a point; null over a lane of another kind or a locked one.
 function laneAt(registry: TrackDef[], locked: Track[], x: number, y: number, kind: string) {
   const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-track]')?.dataset.track;
-  return registry.find((t) => t.id === id && t.kind === kind && !locked.includes(t.id))?.id;
+  if (id === undefined) return undefined;
+  return registry.find((t) => t.id === id && t.kind === kind && !locked.includes(t.id))?.id ?? null;
 }
 
 // Report a trim only when it moved the edge: a plain click on a grip, or an arrow key into a limit,
@@ -1144,7 +1197,7 @@ export function Timeline({
   ruler?: { chapters?: Chapter[]; points?: { in: number | null; out: number | null } };
 }) {
   const { chapters, points } = ruler;
-  const { registry, tracks, onToggleTrack, onMoveTrack } = headers;
+  const { registry, tracks, onToggleTrack, onMoveTrack, link } = headers;
   const { cut: onRazor, hover: onRazorHover } = razor;
   const seconds = duration / FPS;
   const { viewport, label, minScale, maxScale, scale, setScale, zoom, visible, width } =
@@ -1155,7 +1208,8 @@ export function Timeline({
   // while a grip is held is never overwritten by a copy taken at pointerdown.
   const [drag, setDrag] = useState<{ clipId: string; edge: 'left' | 'right'; delta: number }>();
   const { pressX, move, preview, commit } = useClipPress(clips, onTrim);
-  const shown = previewed(clips, move); // → Clip[] with a dragged clip where it would land
+  const shown = previewed(clips, link, move); // → Clip[] with a dragged clip where it would land
+  const drifts = linkDrifts(shown, registry); // → clip ID → signed frames off its link's video
   const snapTargets = clips.flatMap((c) => [c.start, c.start + c.duration]);
   const zone = { drop, registry, clips, locked: tracks.locked, duration };
   const createRow = (kind: NewTrack) => (
@@ -1239,6 +1293,7 @@ export function Timeline({
                       pressX.current = event.clientX;
                       dragClip(event, clip, duration, {
                         held: !onRazor && !tracks.locked.includes(id),
+                        group: movesLink(clip, link),
                         lane: (x, y) => laneAt(registry, tracks.locked, x, y, track.kind),
                         select: () => onSelect(clip.id),
                         preview,
@@ -1267,6 +1322,7 @@ export function Timeline({
                     <span className="clip-title">
                       <span className="clip-name">{asset?.name ?? 'Missing media'}</span>
                       <span className="clip-length">{clock(clip.duration)}</span>
+                      <Drift id={clip.id} drifts={drifts} />
                     </span>
                     {audio ? (
                       <Waveform
@@ -1347,6 +1403,7 @@ export function Timeline({
         <div className="timeline-grid" style={{ width, minWidth: '100%' }}>
           <div className="ruler-label" ref={label}>
             <span>TRACKS</span>
+            <LinkToggle link={link} />
           </div>
           <div className="ruler">
             {rulerMarks(duration, scale, visible).map((mark) => (

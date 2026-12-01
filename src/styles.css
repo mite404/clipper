@@ -4216,3 +4216,24 @@ body:has(dialog:modal, [data-slot$='dialog-content']:popover-open) [data-slot='t
     animation: none;
   }
 }
+
+/* The link toggle sits beside the Tracks label; linked clips out of sync carry their drift. */
+.ruler-label .link-toggle {
+  /* As tall as the label's line box from the cell top, so the icon centres on TRACKS. */
+  width: 24px;
+  height: 17px;
+  margin-top: -4px;
+}
+/* Inside the button, as on clips: the timeline's scroll edge would clip an outer ring. */
+.ruler-label .link-toggle:focus-visible {
+  outline-offset: -2px;
+}
+.clip-drift {
+  flex: none;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--destructive);
+  color: #000;
+  font-size: 8px;
+  font-weight: 600;
+}

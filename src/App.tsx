@@ -87,8 +87,9 @@ import {
   clipPiece,
   overwrite,
   placeMedia,
+  placeClip,
   splitClip,
-  splitWhere,
+  splitLinked,
   addChapter,
   chapterId,
   chapterList,
@@ -1456,6 +1457,8 @@ export function Inspector({
   );
 }
 
+const LINKING_KEY = 'clipper.linking';
+
 // An agent's cut, as the Razor makes it; → the new clips, or null at an edge or a gap.
 function agentCut(clips: Clip[], id: string, at: number): Clip[] | null {
   const next = splitClip(clips, id, at);
@@ -1566,6 +1569,24 @@ export function App() {
   // Cursor tracks live on assets too: each recording's track as last saved or opened, by identity.
   const [savedCursors, setSavedCursors] = useState<Record<string, CursorTrack | undefined>>({});
   const [tool, setTool] = useState<'select' | 'razor'>('select');
+  // Linked clips move and cut together: a per-user preference on this machine, on by default, never
+  // in the project.
+  const [linking, setLinking] = useState(() => {
+    try {
+      return localStorage.getItem(LINKING_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const toggleLinking = () => {
+    const next = !linking;
+    setLinking(next);
+    try {
+      localStorage.setItem(LINKING_KEY, next ? 'on' : 'off');
+    } catch {
+      // Blocked storage only loses the memory, never the choice.
+    }
+  };
   // The sequence pane shows the timeline or the audio mixer; view state, never saved.
   const [mixer, setMixer] = useState(false);
   const [message, setMessage] = useState('Ready for your next story.');
@@ -2126,10 +2147,11 @@ export function App() {
   // Cut every unlocked clip `target` accepts at the playhead as one undo step; none is no step.
   const cutAt = useCallback(
     (target: (clip: Clip) => boolean) => {
-      const next = splitWhere(
+      const next = splitLinked(
         edit.clips,
         frameRef.current,
         (c) => !locked.includes(c.track) && target(c),
+        linking,
       );
       if (next === edit.clips) {
         setMessage('No unlocked clip crosses the playhead there. Nothing was split.');
@@ -2139,7 +2161,7 @@ export function App() {
       if (change({ ...edit, clips: next }))
         setMessage(`Split ${cuts} clip${cuts === 1 ? '' : 's'}. Source timing preserved.`);
     },
-    [edit, locked, change],
+    [edit, locked, change, linking],
   );
   const split = useCallback(
     () => cutAt((c) => c.id === selected || selectedTracks.includes(c.track)),
@@ -2155,13 +2177,13 @@ export function App() {
   );
   const razor = useCallback(
     (id: string, at: number) => {
-      const next = splitClip(edit.clips, id, at);
-      if (next.length === edit.clips.length) return; // a clip edge or a gap is no cut
+      const next = splitLinked(edit.clips, at, (c) => c.id === id, linking);
+      if (next === edit.clips) return; // a clip edge or a gap is no cut
       if (!change({ ...edit, clips: next })) return;
       setMessage('Razor cut. Source timing preserved.');
       seek(at); // the playhead stays on the cut frame
     },
-    [edit, change, seek],
+    [edit, change, seek, linking],
   );
   // One command for pool drops and keyboard placement. It reads the source and the edit as they
   // are at release, and a lock refuses it through change().
@@ -2183,20 +2205,15 @@ export function App() {
     },
     [assets, edit, change],
   );
-  // A trimmed or moved clip, released: it overwrites what it lands on as one undo step. A key
-  // command passes `discrete`, so it never folds into an edit made within the same 800 ms.
+  // A trimmed or moved clip, released: it overwrites what it lands on as one undo step, and a move
+  // with linking on takes its link's members along. A key command passes `discrete`, so it never
+  // folds into an edit made within the same 800 ms.
   const putClip = useCallback(
     (clip: Clip, discrete = false) => {
       setSpeed(0);
-      change(
-        {
-          ...edit,
-          clips: overwrite(edit.clips, clip, (c) => c.track === clip.track, 1, clipPiece),
-        },
-        discrete,
-      );
+      change({ ...edit, clips: placeClip(edit.clips, clip, linking) }, discrete);
     },
-    [edit, change],
+    [edit, change, linking],
   );
   // Hide or show one whole clip as one undo step; change() refuses it on a locked lane.
   const toggleHidden = useCallback(
@@ -3564,6 +3581,7 @@ export function App() {
                     tracks: trackToggles,
                     onToggleTrack: toggleTrackIn,
                     onMoveTrack: moveTrackBy,
+                    link: { on: linking, toggle: toggleLinking },
                   }}
                   drop={dragging && { media: placed(dragging), onDrop: place }}
                   clips={edit.clips}
