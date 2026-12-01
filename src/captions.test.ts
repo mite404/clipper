@@ -1031,4 +1031,34 @@ describe('followClips on a retimed clip', () => {
       ]);
     }
   });
+
+  it('keeps a caption over a whole 14-frame clip over the whole clip at 1.12x: 12.5 rounds up to 13', () => {
+    const plain = clip('v', 0, 14);
+    const there = retimeClips([plain], 'v', 1.12);
+    expect(there[0].duration).toBe(13);
+    const mid = followClips([linked('a', 0, 14)], [plain], there);
+    expect(spans(mid)).toEqual([['a', 0, 13, 'a b c d']]);
+    expect(spans(followClips(mid, there, retimeClips(there, 'v', 1)))).toEqual([
+      ['a', 0, 14, 'a b c d'],
+    ]);
+  });
+
+  it('keeps a caption over a whole clip over it through a retime and back, for every grid speed', () => {
+    const wrong: string[] = [];
+    for (let rate = 150; rate <= 2400; rate++) {
+      const speed = rate / 600;
+      for (let length = 1; length <= 150; length++) {
+        const plain = clip('v', 0, length);
+        const there = retimeClips([plain], 'v', speed);
+        if (speed === 1) continue;
+        const mid = followClips([linked('a', 0, length)], [plain], there);
+        const back = followClips(mid, there, retimeClips(there, 'v', 1));
+        const [a, b] = [mid[0], back[0]];
+        const ok =
+          a && b && a.start === 0 && a.duration === there[0].duration && b.duration === length;
+        if (!ok) wrong.push(`${speed}x ${length}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
 });

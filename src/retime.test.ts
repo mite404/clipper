@@ -41,6 +41,11 @@ describe('sourceAt', () => {
 });
 
 describe('timelineAt', () => {
+  it('is exact on half frames: 14 source frames at 1.12x play at exactly 12.5', () => {
+    const slow = clip({ start: 0, offset: 0, speed: 1.12 });
+    for (let m = 1; m <= 20; m++) expect(timelineAt(slow, 14 * m)).toBe(12.5 * m);
+  });
+
   it('undoes sourceAt for every preset, at the edges and in the middle', () => {
     for (const speed of SPEED_PRESETS)
       for (const frame of [100, 101, 137, 279]) {

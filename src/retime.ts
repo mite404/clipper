@@ -80,9 +80,15 @@ export function sourceAt(clip: Retimed, frame: number): number {
   return clip.sourceEnd === undefined ? at : Math.min(at, clip.sourceEnd);
 }
 
-/** The timeline frame a source frame plays at, the inverse of `sourceAt`; fractional in between. */
+/**
+ * The timeline frame a source frame plays at, the inverse of `sourceAt`; fractional in between.
+ * At another speed the division is of whole 1/600ths, so a half frame such as 14 / 1.12 is exactly
+ * 12.5 and every tie rounds the same way; at 1x it is the legacy expression.
+ */
 export function timelineAt(clip: Retimed, sourceFrame: number): number {
-  return clip.start + (sourceFrame - clip.offset) / clipSpeed(clip);
+  const speed = clipSpeed(clip);
+  if (speed === 1) return clip.start + (sourceFrame - clip.offset);
+  return clip.start + (sourceFrame * SOURCE_GRID - units(clip.offset)) / units(speed);
 }
 
 /** How many source frames the clip uses: from its offset to its out point. */

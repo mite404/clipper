@@ -275,6 +275,11 @@ const minus = (span: Span, cuts: Span[]): Span[] =>
     [span],
   );
 
+// The whole timeline frame a source position plays at in `clip`. The out point plays at the end of
+// the clip's last frame, whatever rounding made of its length.
+const playsAt = (clip: Clip, source: number): number =>
+  source === outPoint(clip) ? endOf(clip) : Math.round(timelineAt(clip, source));
+
 // The part of a caption between two frames of `before`, moved to where `to` plays the same
 // footage. At one speed that is a whole-frame shift, the origin of source frame 0 moving; at
 // another, the cut caption is stretched with its footage and its ends rounded to whole frames,
@@ -301,7 +306,7 @@ function carry(
   // speed line; only a frame really off the footage is extrapolated. (The start is exact already.)
   const source = (frame: number) =>
     frame === endOf(before) ? outPoint(before) : splitOffset(before, frame - before.start);
-  const place = (frame: number) => Math.round(timelineAt(to, source(frame)));
+  const place = (frame: number) => playsAt(to, source(frame));
   const [from, to2] = [place(cut.start), place(endOf(cut))];
   const [start, end] = [Math.max(0, from), Math.min(MAX_FRAMES, to2)];
   if (end <= start) return undefined;
@@ -314,8 +319,8 @@ function carry(
 
 // Where a clip shows the source range [from, to), in `before` timeline frames, rounded.
 const footage = (before: Clip, clip: Clip): Span => ({
-  start: Math.round(timelineAt(before, clip.offset)),
-  end: Math.round(timelineAt(before, outPoint(clip))),
+  start: playsAt(before, clip.offset),
+  end: playsAt(before, outPoint(clip)),
 });
 
 // The captions that follow one changed clip, from `before` to `after`.
