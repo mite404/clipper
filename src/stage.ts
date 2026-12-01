@@ -4,7 +4,7 @@ import type { Clip, VisualRole } from './timeline-model';
 export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
 export type Corner = (typeof CORNERS)[number];
 export type Layout = {
-  aspect?: 'square';
+  aspect?: 'square' | 'vertical';
   // Side by side when absent. In PiP, swapped is kept but not applied.
   mode?: 'pip';
   // The PiP inset's corner; bottom-right when absent.
@@ -53,9 +53,12 @@ const CENTER: Point = { x: 50, y: 50 };
 /** Normalized edit coordinates. Actual composer and export dimensions are selected separately. */
 export const STAGE = { width: 1280, height: 720 };
 const SQUARE_STAGE = { width: STAGE.width, height: STAGE.width };
+// 9:16 at the wide stage's height, so 1080 × 1920 renders at the same 1.5 scale as 1080p.
+const VERTICAL_STAGE = { width: STAGE.height, height: STAGE.width };
 
 /** The render coordinate box; persisted mask coordinates always use the wide STAGE. */
 export function stageSize({ aspect }: Layout): Size {
+  if (aspect === 'vertical') return VERTICAL_STAGE;
   return aspect === 'square' ? SQUARE_STAGE : STAGE;
 }
 
@@ -127,16 +130,28 @@ export function withShadow(layout: Layout, strength: number): Layout {
 }
 
 const GAP = 18;
+// ponytail: whole-pixel halves and thirds at 720 x 1280 and its 1.5 render need (1260 - gap) % 12
+// === 0, so 12 or 24, not the wide 18. Holds at the default padding only; a custom padding can
+// reopen half pixels until padding steps in sixes.
+const TALL_GAP = 24;
 /** The padding around the panels in edit px, and its bound; absent is today's 10. */
 export const DEFAULT_PADDING = 10;
 export const PADDING_MAX = 120;
 /** The smallest side of a custom mask in edit px, so it can never invert or vanish. */
 export const MASK_MIN = 40;
 
-/** A mask rect pulled inside the stage with at least MASK_MIN sides: it cannot invert or leave. */
-export function clampMask({ x, y, width, height }: Rect): Rect {
-  const w = Math.min(Math.max(width, MASK_MIN), STAGE.width); // → width within the stage
-  const h = Math.min(Math.max(height, MASK_MIN), STAGE.height); // → height within the stage
+/**
+ * A mask rect pulled inside the stage with sides of at least MASK_MIN, so it cannot invert or
+ * leave. Stored bounds stay in wide STAGE units; `stage` is the render box.
+ */
+export function clampMask({ x, y, width, height }: Rect, stage: Size = STAGE): Rect {
+  // A tall stage takes MASK_MIN of its own pixels, so a small portrait PiP inset is not bumped.
+  // Wide and square keep MASK_MIN stored units, so saved projects render as they did.
+  const tall = stage.height > stage.width;
+  const minWidth = tall ? (MASK_MIN * STAGE.width) / stage.width : MASK_MIN; // → stored px
+  const minHeight = tall ? (MASK_MIN * STAGE.height) / stage.height : MASK_MIN;
+  const w = Math.min(Math.max(width, minWidth), STAGE.width); // → width within the stage
+  const h = Math.min(Math.max(height, minHeight), STAGE.height); // → height within the stage
   return {
     x: Math.min(Math.max(x, 0), STAGE.width - w),
     y: Math.min(Math.max(y, 0), STAGE.height - h),
@@ -160,14 +175,11 @@ export const DEFAULT_SCREEN_SHARE = 880 / (STAGE.width - 2 * DEFAULT_PADDING - G
 export const PIP_SIZE_LIMITS = { min: 0.2, max: 0.5 };
 export const DEFAULT_PIP_SIZE = 1 / 3;
 
-// A layout's panel geometry in edit coordinates: the panels' bounds, their side-by-side widths,
-// and the PiP inset's 16:9 size.
+// A layout's panel geometry in edit coordinates: the panels' bounds, their side-by-side lengths
+// along the stage's long side (widths, or heights on a tall stage, which stacks them), and the PiP
+// inset's 16:9 size.
 function geometry(
-  {
-    padding = DEFAULT_PADDING,
-    screenShare = DEFAULT_SCREEN_SHARE,
-    pipSize = DEFAULT_PIP_SIZE,
-  }: Layout,
+  { padding = DEFAULT_PADDING, screenShare, pipSize = DEFAULT_PIP_SIZE }: Layout,
   size: Size,
 ) {
   const full: Rect = {
@@ -176,10 +188,18 @@ function geometry(
     width: size.width - 2 * padding,
     height: size.height - 2 * padding,
   };
-  const screen = screenShare * (full.width - GAP);
+  // ponytail: a tall stage stacks two panels; a three-panel 1/3 + 1/3 + 1/3 layout is out of scope
+  // until asked for. Its default share is thirds, the whole-pixel split nearest the wide 880 : 362.
+  const tall = size.height > size.width;
+  const span = tall ? full.height : full.width;
+  const gap = tall ? TALL_GAP : GAP;
+  const share = screenShare ?? (tall ? 2 / 3 : DEFAULT_SCREEN_SHARE);
+  const screen = share * (span - gap);
+  // ponytail: a 16:9 inset at pipSize of the width is only 233 px wide on the vertical stage; give
+  // tall stages their own inset size if Mite finds it too small.
   const insetWidth = full.width * pipSize;
   const inset = { width: insetWidth, height: (insetWidth * 9) / 16 };
-  return { padding, full, maskWidth: { screen, camera: full.width - GAP - screen }, inset };
+  return { padding, full, tall, gap, mask: { screen, camera: span - gap - screen }, inset };
 }
 
 // The PiP camera inset, the padding inside the screen's corner, in edit coordinates.
@@ -207,7 +227,7 @@ export function maskRect(track: VisualRole, layout: Layout, size: Size = stageSi
   // Custom bounds replace the proportional geometry wholesale; clampMask keeps them on stage.
   const custom = track === 'screen' ? layout.screenMask : layout.cameraMask;
   if (custom) {
-    const rect = clampMask(custom); // → edit rect inside the stage
+    const rect = clampMask(custom, stage); // → edit rect inside the stage
     return {
       x: rect.x * (size.width / STAGE.width),
       y: rect.y * (size.height / STAGE.height),
@@ -228,11 +248,15 @@ export function maskRect(track: VisualRole, layout: Layout, size: Size = stageSi
       height: rect.height * scaleY,
     };
   }
+  const along = track === first ? panels.padding : panels.padding + panels.mask[first] + panels.gap;
+  const rect = panels.tall // → edit rect, stacked on a tall stage, side by side otherwise
+    ? { x: panels.padding, y: along, width: panels.full.width, height: panels.mask[track] }
+    : { x: along, y: panels.padding, width: panels.mask[track], height: panels.full.height };
   return {
-    x: (track === first ? panels.padding : panels.padding + panels.maskWidth[first] + GAP) * scaleX,
-    y: panels.padding * scaleY,
-    width: panels.maskWidth[track] * scaleX,
-    height: panels.full.height * scaleY,
+    x: rect.x * scaleX,
+    y: rect.y * scaleY,
+    width: rect.width * scaleX,
+    height: rect.height * scaleY,
   };
 }
 
@@ -249,7 +273,7 @@ export function defaultMaskRect(track: VideoTrack, layout: Layout): Rect {
 export function withMaskBounds(layout: Layout, track: VideoTrack, bounds: Rect): Layout {
   const key = track === 'screen' ? 'screenMask' : 'cameraMask';
   const { [key]: _previous, ...rest } = layout;
-  const clamped = clampMask(bounds); // → edit rect inside the stage
+  const clamped = clampMask(bounds, stageSize(layout)); // → edit rect inside the stage
   const proportional = defaultMaskRect(track, rest); // → edit rect
   const same = (['x', 'y', 'width', 'height'] as const).every(
     (side) => Math.abs(clamped[side] - proportional[side]) < 0.5,

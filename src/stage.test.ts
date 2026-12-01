@@ -44,6 +44,95 @@ describe('laying out the stage', () => {
     });
   });
 
+  it('stacks vertical panels screen over camera, and swaps them, on a 720 × 1280 stage', () => {
+    const vertical = { ...layout, aspect: 'vertical' as const };
+    // Usable height 1260 less the 24 px tall gap, split in thirds by default.
+    expect(maskRect('background', vertical)).toEqual({ x: 0, y: 0, width: 720, height: 1280 });
+    expect(maskRect('screen', vertical)).toEqual({ x: 10, y: 10, width: 700, height: 824 });
+    expect(maskRect('camera', vertical)).toEqual({ x: 10, y: 858, width: 700, height: 412 });
+    const swapped = { ...vertical, swapped: true };
+    expect(maskRect('camera', swapped)).toEqual({ x: 10, y: 10, width: 700, height: 412 });
+    expect(maskRect('screen', swapped)).toEqual({ x: 10, y: 446, width: 700, height: 824 });
+    // An uneven share and the 1080 × 1920 render: the split follows the height, not the width.
+    const share = maskRect(
+      'screen',
+      { ...vertical, screenShare: 0.5 },
+      { width: 1080, height: 1920 },
+    );
+    expect(share).toEqual({ x: 15, y: 15, width: 1050, height: 927 });
+  });
+
+  it('splits a vertical stage in whole-pixel halves and thirds, and swaps them', () => {
+    const vertical = { ...layout, aspect: 'vertical' as const };
+    const halves = { ...vertical, screenShare: 0.5 };
+    expect(maskRect('screen', halves)).toEqual({ x: 10, y: 10, width: 700, height: 618 });
+    expect(maskRect('camera', halves)).toEqual({ x: 10, y: 652, width: 700, height: 618 });
+    const thirds = { ...vertical, screenShare: 2 / 3 };
+    expect(maskRect('screen', thirds)).toEqual({ x: 10, y: 10, width: 700, height: 824 });
+    expect(maskRect('camera', thirds)).toEqual({ x: 10, y: 858, width: 700, height: 412 });
+    const swapped = { ...thirds, swapped: true };
+    expect(maskRect('camera', swapped)).toEqual({ x: 10, y: 10, width: 700, height: 412 });
+    expect(maskRect('screen', swapped)).toEqual({ x: 10, y: 446, width: 700, height: 824 });
+    // And still whole at the 1080 × 1920 render, so no band edge lands on a half pixel.
+    const render = { width: 1080, height: 1920 };
+    for (const split of [halves, thirds, swapped])
+      for (const role of ['screen', 'camera'] as const)
+        for (const side of Object.values(maskRect(role, split, render)))
+          expect(Number.isInteger(side)).toBe(true);
+  });
+
+  it('in vertical PiP, fills the stage with the screen and insets a 16:9 third-width camera', () => {
+    const pip = { ...layout, aspect: 'vertical' as const, mode: 'pip' as const };
+    expect(maskRect('screen', pip)).toEqual({ x: 10, y: 10, width: 700, height: 1260 });
+    const camera = maskRect('camera', { ...pip, corner: 'top-left' });
+    expect(camera).toEqual({
+      x: 20,
+      y: 20,
+      width: expect.closeTo(233.333, 3),
+      height: expect.closeTo(131.25, 9),
+    });
+  });
+
+  it('keeps a small vertical PiP inset its size through a round trip and a move', () => {
+    // Padding 120 and pipSize 0.2 give a 96 × 54 inset, stored 30.375 tall: under the wide 40.
+    const pip = {
+      ...layout,
+      aspect: 'vertical' as const,
+      mode: 'pip' as const,
+      padding: 120,
+      pipSize: 0.2,
+    };
+    const back = defaultMaskRect('camera', pip);
+    expect(withMaskBounds(pip, 'camera', back)).toEqual(pip);
+    const moved = withMaskBounds(pip, 'camera', { ...back, x: back.x - 100 });
+    expect(moved.cameraMask).toEqual({ ...back, x: back.x - 100 });
+    const shown = maskRect('camera', moved);
+    expect([shown.width, shown.height]).toEqual([96, 54]);
+  });
+
+  it('renders a saved square mask below the vertical minimum as it always has', () => {
+    const square = { ...layout, aspect: 'square' as const, mode: 'pip' as const };
+    for (const height of [30, 22.5]) {
+      const cameraMask = { x: 100, y: 100, width: 200, height };
+      expect(maskRect('camera', { ...square, cameraMask }).height).toBeCloseTo(40 * (16 / 9), 9);
+    }
+  });
+
+  it('projects vertical custom bounds from the wide stage, and back for the default', () => {
+    const vertical = { ...layout, aspect: 'vertical' as const };
+    const screenMask = { x: 128, y: 180, width: 640, height: 360 };
+    const mask = maskRect('screen', { ...vertical, screenMask }, { width: 1080, height: 1920 });
+    expect(mask).toEqual({ x: 108, y: 480, width: 540, height: 960 });
+    const back = defaultMaskRect('camera', vertical);
+    expect(back).toEqual({
+      x: 10 * (16 / 9),
+      y: 858 * (9 / 16),
+      width: 700 * (16 / 9),
+      height: 412 * (9 / 16),
+    });
+    expect(withMaskBounds(vertical, 'camera', back)).toEqual(vertical);
+  });
+
   it('places the screen and camera masks, and swaps their sides', () => {
     expect(STAGE).toEqual({ width: 1280, height: 720 });
     expect(maskRect('screen', layout)).toEqual({ x: 10, y: 10, width: 880, height: 700 });
