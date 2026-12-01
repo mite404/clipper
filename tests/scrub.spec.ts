@@ -595,6 +595,31 @@ test('a fresh press drags again after an ended drag lost its release', async ({ 
   await expect(undo(page)).toBeDisabled();
 });
 
+// REF-73 review round 6.
+test('a drag whose capture is lost without a release ends, so shortcuts work again', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const { voice, to } = await holdVoiceover(page);
+  await to('-6.0 dB');
+  // Chromium still fires lostpointercapture; only the window's pointerup goes missing.
+  await page.evaluate(() =>
+    window.addEventListener('pointerup', (event) => event.stopPropagation(), {
+      capture: true,
+      once: true,
+    }),
+  );
+  await page.mouse.up();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('transport-state')).toHaveText('Playing · 1×');
+  await page.keyboard.press('k');
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
 test.describe('with a touchscreen', () => {
   test.use({ hasTouch: true });
 

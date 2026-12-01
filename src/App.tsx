@@ -1910,24 +1910,27 @@ export function App() {
   // True while one of the drag's own moves runs.
   const moving = useRef(false);
   // Runs `done` once on this pointer's release or cancel anywhere, even after its control
-  // unmounted mid-drag; another pointer's release runs nothing. A newer wait on the same pointer
+  // unmounted mid-drag; another pointer's release runs nothing. A capture lost with no release
+  // before it runs `lost` instead. Either settles the wait, and a newer wait on the same pointer
   // replaces the older one.
   const releases = useRef(new Map<number, AbortController>());
-  const onRelease = (pointerId: number, done: () => void) => {
+  const onRelease = (pointerId: number, done: () => void, lost?: () => void) => {
     releases.current.get(pointerId)?.abort();
     const off = new AbortController();
     releases.current.set(pointerId, off);
-    const release = (event: PointerEvent) => {
+    const settle = (run?: () => void) => (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
       off.abort();
-      done();
+      releases.current.delete(pointerId);
+      run?.();
     };
-    window.addEventListener('pointerup', release, { signal: off.signal });
-    window.addEventListener('pointercancel', release, { signal: off.signal });
+    window.addEventListener('pointerup', settle(done), { signal: off.signal });
+    window.addEventListener('pointercancel', settle(done), { signal: off.signal });
+    window.addEventListener('lostpointercapture', settle(lost), { signal: off.signal });
   };
   const scrubStart = (owner: Element, pointerId: number) => {
-    // A press means this pointer's earlier press is over, even when its release never arrived
-    // (capture lost without pointerup): end what that press left first.
+    // A press means this pointer's earlier press is over, even when neither its release nor a
+    // capture loss arrived: end what that press left first.
     scrubEnd(false, pointerId);
     ignored.current.delete(pointerId);
     const live = scrubbing.current;
@@ -1940,10 +1943,15 @@ export function App() {
     const { now } = endScrub(); // → the edit the new drag starts from
     const session = { from: now, latest: now, over: false, owner, pointerId };
     scrubbing.current = session;
-    onRelease(pointerId, () => {
-      if (scrubbing.current === session) scrubEnd(false, pointerId);
-      ignored.current.delete(pointerId);
-    });
+    // A lost capture ends the drag too, but its pointer stays ignored until its next press.
+    onRelease(
+      pointerId,
+      () => {
+        if (scrubbing.current === session) scrubEnd(false, pointerId);
+        ignored.current.delete(pointerId);
+      },
+      () => scrubEnd(false, pointerId),
+    );
   };
   // Ends a live drag: one step from its start value, or at net zero none and the start edit back,
   // so the project reads as saved. `now` is the edit after it and `step` the step it made.
