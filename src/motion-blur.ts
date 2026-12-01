@@ -1,4 +1,8 @@
+import type { Asset } from './media';
 import { clampPan, type Bounds } from './framing';
+import { cursorFrame } from './cursor-render';
+import { stageSize, type Layout } from './stage';
+import type { Clip, TrackDef } from './timeline-model';
 
 /** The most sub-samples one frame is drawn from, so the work per frame has a ceiling. */
 export const MAX_BLUR_SAMPLES = 8;
@@ -101,4 +105,39 @@ export function accumulationAlpha(index: number): number {
   if (!Number.isInteger(index) || index < 0)
     throw new RangeError(`A sub-sample index must be a whole number from 0, got ${index}.`);
   return 1 / (index + 1);
+}
+
+/**
+ * Where, in timeline frames from `frame`, to draw the cursor for the frame's blur: one offset per
+ * sub-sample, the first the earliest. A frame with no blur, a still cursor or none at all is the
+ * single offset 0, so it draws exactly as an unblurred frame does.
+ * @param size the raster the frame is drawn at, which sets how far the cursor travels in pixels
+ * @param frameStep timeline frames per output frame, as `blurSamples` takes it
+ */
+export function cursorBlurOffsets(
+  clips: Clip[],
+  assets: Asset[],
+  frame: number,
+  layout: Layout,
+  tracks: TrackDef[],
+  size = stageSize(layout),
+  frameStep = 1,
+): number[] {
+  const strength = layout.cursorBlur ?? 0;
+  if (strength === 0) return [0];
+  const half = (strength * frameStep) / 2;
+  const [from, to] = [-half, half].map((offset) =>
+    cursorFrame(clips, assets, frame + offset, layout, tracks, size),
+  );
+  // The hotspot is the cursor's point; its image rotates about it and does not move it.
+  const travel =
+    from && to
+      ? Math.hypot(
+          to.x + to.hotspotX - from.x - from.hotspotX,
+          to.y + to.hotspotY - from.y - from.hotspotY,
+        )
+      : 0;
+  return blurSamples({ cursor: strength, zoom: 0, pan: 0 }, travel, frameStep).map(
+    ({ cursor }) => cursor,
+  );
 }

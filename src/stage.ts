@@ -26,6 +26,9 @@ export type Layout = {
   // the stage with MASK_MIN sides and apply in both modes, so they also pin a PiP inset's place.
   screenMask?: Rect;
   cameraMask?: Rect;
+  // The cursor's motion blur strength, 0 to 1: the shutter's share of one output frame. Absent or
+  // 0 is sharp.
+  cursorBlur?: number;
   radius: number;
   screenX: number;
   screenY: number;

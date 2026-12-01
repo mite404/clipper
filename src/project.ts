@@ -166,6 +166,13 @@ function backdropOf(settings: Record<string, unknown>): Partial<Layout> {
   };
 }
 
+// The optional cursor blur strength: absent or 0 means sharp, and 0 is not written back.
+function blurOf({ cursorBlur }: Record<string, unknown>): Partial<Layout> {
+  if (cursorBlur === undefined) return {};
+  const strength = number(cursorBlur, 'layout.cursorBlur', 0, 1);
+  return strength > 0 ? { cursorBlur: strength } : {};
+}
+
 // The composition settings. Older files omit swapped; Side by side is stored as no mode.
 // The optional stage geometry: each field absent means today's look, so legacy files keep their
 // appearance byte-for-byte.
@@ -238,7 +245,7 @@ function layoutOf(value: unknown): Layout {
     throw new Error('layout.cameraMirrored must be boolean.');
   };
   Object.assign(layout, readMirror(settings.cameraMirrored));
-  Object.assign(layout, backdropOf(settings));
+  Object.assign(layout, backdropOf(settings), blurOf(settings));
   return layout;
 }
 

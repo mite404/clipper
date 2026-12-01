@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { cursorFixture } from './cursor.fixture';
 import { framingAt } from './framing';
 import { cameraTransform } from './stage';
 import type { Zoom } from './timeline-model';
+import type { Asset } from './media';
+import { DEFAULT_TRACKS, type Clip } from './timeline-model';
 import {
   MAX_BLUR_SAMPLES,
   accumulationAlpha,
   blurSamples,
   composeCamera,
+  cursorBlurOffsets,
   type BlurStrengths,
 } from './motion-blur';
 
@@ -155,5 +159,92 @@ describe('accumulationAlpha', () => {
   it('refuses an index that is not a whole number from 0', () => {
     for (const bad of [-1, 1.5, Number.NaN])
       expect(() => accumulationAlpha(bad)).toThrow(/sub-sample index/);
+  });
+});
+
+// A cursor that crosses most of the screen in 3 frames (0 to 100 ms), then rests from 300 ms on.
+const cursorAsset = {
+  id: 'capture',
+  name: 'Synthetic capture',
+  kind: 'video',
+  url: 'blob:synthetic',
+  size: 0,
+  width: 1600,
+  height: 1000,
+  duration: 600,
+  peaks: [],
+  hasAudio: false,
+  thumbnail: '',
+  cursor: {
+    recording: {
+      ...cursorFixture,
+      samples: [
+        { timeMs: 0, cx: 0.1, cy: 0.5, assetId: 'arrow' },
+        { timeMs: 100, cx: 0.9, cy: 0.5, assetId: 'arrow' },
+        { timeMs: 300, cx: 0.9, cy: 0.5, assetId: 'arrow' },
+        { timeMs: 400, cx: 0.9, cy: 0.5, assetId: 'arrow' },
+      ],
+    },
+    offsetMs: 0,
+    settings: { mode: 'raw', size: 1, hidden: false },
+  },
+} satisfies Asset;
+const cursorClips: Clip[] = [
+  { id: 'a', assetId: 'capture', track: 'screen', start: 0, duration: 12, offset: 0 },
+];
+const base = { radius: 22, screenX: 25, screenY: 80, cameraX: 50, cameraY: 50 };
+const offsets = (
+  frame: number,
+  cursorBlur?: number,
+  size?: { width: number; height: number },
+  frameStep?: number,
+) =>
+  cursorBlurOffsets(
+    cursorClips,
+    [cursorAsset],
+    frame,
+    { ...base, ...(cursorBlur === undefined ? {} : { cursorBlur }) },
+    DEFAULT_TRACKS,
+    size,
+    frameStep,
+  );
+
+describe('cursorBlurOffsets', () => {
+  it('is the frame itself when the strength is absent or 0, however fast the cursor moves', () => {
+    expect(offsets(1)).toEqual([0]);
+    expect(offsets(1, 0)).toEqual([0]);
+  });
+
+  it('is the frame itself while the cursor rests, at full strength', () => {
+    expect(offsets(9, 1)).toEqual([0]);
+  });
+
+  it('is the frame itself without a cursor to blur', () => {
+    expect(offsets(40, 1)).toEqual([0]); // → past the clip
+    expect(
+      cursorBlurOffsets(
+        cursorClips,
+        [{ ...cursorAsset, cursor: undefined }],
+        1,
+        { ...base, cursorBlur: 1 },
+        DEFAULT_TRACKS,
+      ),
+    ).toEqual([0]);
+  });
+
+  it('spreads samples across a shutter centred on a fast cursor, as wide as the strength', () => {
+    const full = offsets(1, 1);
+    expect(full).toHaveLength(MAX_BLUR_SAMPLES);
+    expect(full[0]).toBe(-0.5);
+    expect(full.at(-1)).toBe(0.5);
+    const half = offsets(1, 0.5);
+    expect(half[0]).toBe(-0.25);
+    expect(half.at(-1)).toBe(0.25);
+  });
+
+  it('narrows the shutter with the frame step, and counts travel in render pixels', () => {
+    expect(offsets(1, 1, undefined, 0.5)[0]).toBe(-0.25);
+    const tiny = { width: 6.4, height: 3.6 }; // → a 200th of the stage: under two pixels of travel
+    expect(offsets(1, 1, tiny)).toEqual([0]);
   });
 });

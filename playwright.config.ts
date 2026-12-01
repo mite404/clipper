@@ -11,6 +11,7 @@ const fixtures = [
   '**/framing.spec.ts',
   '**/auto-zoom.spec.ts',
   '**/cursor-render.spec.ts',
+  '**/cursor-blur.spec.ts',
   '**/cursor-shapes.spec.ts',
   '**/cursor-rotation.spec.ts',
   '**/cursor-speeds.spec.ts',

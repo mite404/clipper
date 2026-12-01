@@ -51,6 +51,7 @@ import {
 } from './timeline-model';
 import { cursorDrawing, decodeCursorImages } from './cursor-render';
 import { prepareFraming, framingAt } from './framing';
+import { accumulationAlpha, cursorBlurOffsets } from './motion-blur';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
 
@@ -302,8 +303,14 @@ function drawComposition(
     zooms,
     layout,
     tracks,
+    raster,
+    frameStep,
   }: Pick<RenderVideoOptions, 'clips' | 'captions' | 'assets' | 'zooms' | 'layout'> & {
     tracks: TrackDef[];
+    /** The pixels the frame is drawn at, which set how far a cursor travels. */
+    raster: { width: number; height: number };
+    /** Timeline frames per output frame: 1 for a still frame, 30 / the rate for a video. */
+    frameStep: number;
   },
   paths: ReturnType<typeof prepareFraming>,
   frame: number,
@@ -311,8 +318,15 @@ function drawComposition(
   cursorImages: Awaited<ReturnType<typeof decodeCursorImages>>,
 ): void {
   const camera = framingAt(zooms, paths, frame);
-  const cursor = cursorDrawing(clips, assets, frame, layout, cursorImages, tracks);
-  drawFrame(context, layout, tracks, camera, layers, cursor);
+  // The cursor's ghosts: the whole opaque frame drawn once per sub-sample, each over the last at
+  // 1, 1/2, 1/3 ... so the result is their exact average. A sharp frame is the one sample at 0.
+  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, raster, frameStep);
+  offsets.forEach((offset, index) => {
+    const cursor = cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks);
+    context.globalAlpha = accumulationAlpha(index);
+    drawFrame(context, layout, tracks, camera, layers, cursor);
+  });
+  context.globalAlpha = 1;
   paintCaptions(context, captions, frame, stageSize(layout));
 }
 
@@ -441,7 +455,7 @@ export async function renderFrameImage({
     const paths = prepareFraming(zooms, clips, assets, layout, tracks);
     drawComposition(
       context,
-      { clips, captions, assets, zooms, layout, tracks },
+      { clips, captions, assets, zooms, layout, tracks, raster: { width, height }, frameStep: 1 },
       paths,
       frame,
       layers,
@@ -618,7 +632,16 @@ export async function renderVideo({
       }
       drawComposition(
         context,
-        { clips, captions, assets, zooms, layout, tracks },
+        {
+          clips,
+          captions,
+          assets,
+          zooms,
+          layout,
+          tracks,
+          raster: { width, height },
+          frameStep: (FPS * rate.q) / rate.p,
+        },
         paths,
         frame,
         layers,

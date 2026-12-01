@@ -15,11 +15,6 @@
         "count": 2
       }
     },
-    "src/Composition.tsx": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/Editor.stories.tsx": {
       "complexity_critical": {
         "count": 1
@@ -87,11 +82,6 @@
     },
     "src/App.tsx\u0000openProject": {
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/Composition.tsx\u0000<arrow>": {
-      "crap_moderate": {
         "count": 1
       }
     },

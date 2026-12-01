@@ -39,6 +39,7 @@ import {
   type Zoom,
 } from './timeline-model';
 import { cursorFrame } from './cursor-render';
+import { cursorBlurOffsets } from './motion-blur';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
 import { loadCaptionFont, paintCaptions, showsCaptions } from './subtitle-paint';
@@ -248,7 +249,11 @@ export function Composition({
     [zooms, clips, assets, layout, tracks],
   );
   const camera = framingAt(zooms, paths, frame);
-  const cursor = cursorFrame(clips, assets, frame, layout, tracks, size);
+  // The cursor's ghosts, each a faint copy: the preview's cheap stand-in for the export's average.
+  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, size);
+  const cursors = offsets.map((offset) =>
+    cursorFrame(clips, assets, frame + offset, layout, tracks, size),
+  );
   const master = gainFactor(gain ?? 0);
   const gains = new Map(
     tracks.flatMap((t) => (t.kind === 'audio' ? [[t.id, t.gain * master]] : [])),
@@ -343,23 +348,28 @@ export function Composition({
                     </Sequence>
                   );
                 })}
-              {cursor?.track === id && (
-                <Img
-                  data-testid="cursor-preview"
-                  src={cursor.imageDataUrl}
-                  alt=""
-                  draggable={false}
-                  style={{
-                    position: 'absolute',
-                    left: cursor.x,
-                    top: cursor.y,
-                    width: cursor.width,
-                    height: cursor.height,
-                    transform: `rotate(${cursor.rotation}deg)`,
-                    transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
-                    pointerEvents: 'none',
-                  }}
-                />
+              {cursors.map(
+                (cursor, index) =>
+                  cursor?.track === id && (
+                    <Img
+                      key={index}
+                      data-testid="cursor-preview"
+                      src={cursor.imageDataUrl}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        position: 'absolute',
+                        left: cursor.x,
+                        top: cursor.y,
+                        width: cursor.width,
+                        height: cursor.height,
+                        transform: `rotate(${cursor.rotation}deg)`,
+                        transformOrigin: `${cursor.hotspotX}px ${cursor.hotspotY}px`,
+                        pointerEvents: 'none',
+                        ...(cursors.length > 1 && { opacity: 1 / cursors.length }),
+                      }}
+                    />
+                  ),
               )}
             </div>
           </div>

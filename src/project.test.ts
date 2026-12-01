@@ -309,6 +309,33 @@ describe('portable project parsing', () => {
     expect(() => parseProject(JSON.stringify(malformed))).toThrow('layout.cameraMirrored');
   });
 
+  it('round trips the cursor blur strength, and omits zero so legacy files stay byte-identical', async () => {
+    const empty = { ...edit, clips: [], zooms: [] };
+    const legacy = await (await serializeProject(empty, [], [])).file.text();
+    const save = async (cursorBlur: unknown) => {
+      const input = project();
+      Object.assign(input.layout, { cursorBlur });
+      const { layout } = parseProject(JSON.stringify(input)).edit;
+      return {
+        layout,
+        text: await (await serializeProject({ ...empty, layout }, [], [])).file.text(),
+      };
+    };
+    const blurred = await save(0.5);
+    expect(blurred.layout.cursorBlur).toBe(0.5);
+    expect(parseProject(blurred.text).edit.layout.cursorBlur).toBe(0.5);
+    expect((await save(1)).layout.cursorBlur).toBe(1);
+    const off = await save(0);
+    expect(off.layout).not.toHaveProperty('cursorBlur');
+    expect(off.text).toBe(legacy);
+    for (const bad of [-0.1, 1.1, '0.5', null])
+      expect(() =>
+        parseProject(
+          JSON.stringify({ ...project(), layout: { ...project().layout, cursorBlur: bad } }),
+        ),
+      ).toThrow('layout.cursorBlur');
+  });
+
   it('accepts zooms that touch without overlapping', () => {
     const value = project();
     value.zooms.push({ ...value.zooms[0], id: 'second', start: 30, duration: 6 });
