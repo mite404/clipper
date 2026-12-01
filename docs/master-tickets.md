@@ -240,21 +240,36 @@ Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where t
   `8ef25fa`, unreviewed) are parked. Owner answers 2026-12-01 for PUB-2: the page is the marketing
   team's sign-off view (see, approve, then copy into X as a draft); Approve and Request changes open
   a prefilled email to the sender (an optional sender address rides in the link); Netlify deploy
-  approved as project `clipper-share`, deployed from accepted main only. xeet's portrait box
-  (458×510 against X's 460×512) is accepted as negligible after a 4x proof, and text colour is out
-  of scope (the page checks look, media and character count; the post itself is drafted in X). After
-  PUB-1 and PUB-2 land, the high-priority list resumes.
+  approved as project `clipper-share`, deployed from accepted main only. All proprietary fonts
+  (Chirp, Arial, Apple Color Emoji, Hiragino) swap to open faces before any public deploy (owner
+  option a, 2026-12-01). xeet's portrait box (458×510 against X's 460×512) is accepted as negligible
+  after a 4x proof, and text colour is out of scope (the page checks look, media and character
+  count; the post itself is drafted in X). PUB-1 units 1 to 4 and PUB-2 (dialog, post page, Publish
+  button, review fixes) got an integrated review LAND on `113d644` and were accepted on `c0c1c9e`
+  with identical patches; the acceptance sweep failed all 7 publish specs because verify-clipper
+  never started the post-page server, fixed by `d5721d6` (a `publish` journey) and, after reviewer
+  CHANGES on a shared dist-share race, `e2fdc86` (a per-run share build); the Netlify deploy waits
+  on the open-font swap (PUB-1 unit 5).
 - High priority next, in this order: [CLIP-33](#clip-33) and [CLIP-34](#clip-34),
   [CLIP-27](#clip-27) and [CLIP-28](#clip-28) (no longer deferred; unit 1 `sliceEdit` accepted
   2026-12-01 as `a7580d1`, reviewer LAND on `b00172f`, tree `e65a3c4`; unit 1b caption rebasing,
   reviewer LAND on `ecb204f`, accepted squashed as `90b94df`; CLIP-28 unit 1 `assembleProgram`,
-  reviewer LAND on `ec229eb`, accepted as `d3100b2`; owner 2026-12-01: 9:16 output is 1080×1920,
-  safe zones, title cards and theme music skipped for now), [CLIP-26](#clip-26) (owner 2026-12-01:
-  select audio and video clips on the open timeline, right-click Sync with timecode, from embedded
-  timecode metadata, or Sync with audio waveforms; auto-apply as one Undo when confident, else
-  nothing moves; timecode reads MOV/MP4 `tmcd` and WAV `bext` first, H.264/H.265 SEI and audio LTC
-  are later options, MXF and RAW are not importable), [CLIP-49](#clip-49) (the autodetect hold stays
-  until Mite lifts it).
+  reviewer LAND on `ec229eb`, accepted as `d3100b2`, delivered at `c0c1c9e` (exact-SHA CI46750570738
+  green, promoted 2026-12-01, rollback `6ca65f9`); owner 2026-12-01: 9:16 output is 1080×1920 with
+  portrait splits in halves or thirds (CLIP-21 unit 1 vertical stage, reviewer LAND on `5f3959b`,
+  and unit 2 vertical export, LAND on `235ab0f`, queued behind the PUB acceptance; unit 3 must give
+  App a 1080×1920 output preset for export, copy and Publish), safe zones, title cards and theme
+  music skipped for now; light lane scoping 2026-12-01: U1 pure `src/derive-project.ts` granted
+  after the timecode fixes, inclusive Out by default; U2 Save Range and U3b teaser wiring wait for
+  the App.tsx slot, Save Range first; U3a teaser tray waits on Mite's picking choice),
+  [CLIP-26](#clip-26) (owner 2026-12-01: select audio and video clips on the open timeline,
+  right-click Sync with timecode, from embedded timecode metadata, or Sync with audio waveforms;
+  auto-apply as one Undo when confident, else nothing moves; timecode reads MOV/MP4 `tmcd` and WAV
+  `bext` first, H.264/H.265 SEI and audio LTC are later options, MXF and RAW are not importable;
+  cameras vary, so files without readable timecode fall back to audio sync; unit 2 `readTimecode`
+  `7af242b` got reviewer CHANGES 2026-12-01: refuse tmcd samples outside local mdat, a shared
+  traversal budget, presented-sample edit lists, near-midnight NDF labels, sharper tests; fix with
+  the light lane), [CLIP-49](#clip-49) (the autodetect hold stays until Mite lifts it).
 - Deferred: [CLIP-37](#clip-37), [CLIP-35](#clip-35).
 - Lower priority: [CLIP-45](#clip-45).
 
