@@ -274,7 +274,11 @@ function settle(runs: Run[]): void {
     if (end !== outPoint(run)) run.sourceEnd = end;
   }
   const joins = (a: Run, b: Run) =>
-    a !== b && a.rank === b.rank && a.assetId === b.assetId && outPoint(a) === b.offset;
+    a !== b &&
+    a.rank === b.rank &&
+    a.assetId === b.assetId &&
+    outPoint(a) === b.offset &&
+    a.start + a.duration === b.start; // touching on the timeline, not just in the source
   for (const a of runs)
     for (const b of runs) if (joins(a, b) && (retimed(a) || retimed(b))) a.exact = b.exact = true;
 }

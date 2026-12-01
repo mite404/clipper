@@ -1,7 +1,7 @@
 import { moveSpan, resizeSpan } from './span-edit';
 import { MAX_SPEAKER, MAX_TEXT, cleanLines, isCaptionId, type Caption } from './subtitle-style';
 import { sliceText, wordsOf, type Cue, type Draft } from './subtitles';
-import { outPoint, sourceAt, timelineAt } from './retime';
+import { outPoint, splitOffset, timelineAt } from './retime';
 import { MAX_FRAMES, covers, type Clip } from './timeline-model';
 
 /** The shortest a caption may be made by a resize, and the shortest remnant a move leaves. */
@@ -296,7 +296,9 @@ function carry(
     );
   const cut = part(caption, id, frames.start, frames.end);
   if (!cut) return undefined;
-  const place = (frame: number) => Math.round(timelineAt(to, sourceAt(before, frame)));
+  // Unclamped: a caption beyond the footage keeps its timing relative to the clip, not the out point.
+  const place = (frame: number) =>
+    Math.round(timelineAt(to, splitOffset(before, frame - before.start)));
   const [from, to2] = [place(cut.start), place(endOf(cut))];
   const [start, end] = [Math.max(0, from), Math.min(MAX_FRAMES, to2)];
   if (end <= start) return undefined;

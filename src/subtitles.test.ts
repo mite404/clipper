@@ -784,4 +784,13 @@ describe('cues on a retimed clip', () => {
     const right = spoken('r', 10, 10, { assetId: 'mid', offset: 20, speed: 2, sourceEnd: 36 });
     expect(rows(build([left, right], OFF))).toEqual([[15, 18, 'a']]);
   });
+
+  it('cuts a use on the exact line only beside a retimed one it touches on the timeline', () => {
+    const left = spoken('l', 5, 25, { assetId: 'abcd', offset: 5 });
+    const alone = rows(build([left], OFF));
+    expect(alone).toEqual([[5, 30, 'A B C']]);
+    // Far away on the timeline, though the source continues at 30: the left use is unchanged.
+    const far = spoken('r', 3000, 2, { assetId: 'abcd', offset: 30, speed: 2 });
+    expect(rows(build([left, far], OFF)).slice(0, 1)).toEqual(alone);
+  });
 });

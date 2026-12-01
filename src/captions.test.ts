@@ -997,4 +997,18 @@ describe('followClips on a retimed clip', () => {
       ['a', MAX_FRAMES - 20, MAX_FRAMES, 'a'],
     ]);
   });
+
+  it('keeps a caption outside the footage at its timing relative to the clip when the speed changes', () => {
+    // 2x over 3 frames with 5 source frames: the out point clamps, a caption at [5,9) is beyond it.
+    const before: Clip = { ...clip('v', 0, 3, { speed: 2 }), sourceEnd: 5 };
+    const after = clip('v', 0, 5);
+    expect(spans(followClips([linked('a', 5, 4)], [before], [after]))).toEqual([
+      ['a', 10, 18, 'a b c d'],
+    ]);
+    // With 6 source frames nothing clamps and the same caption lands in the same place.
+    const six = clip('v', 0, 3, { speed: 2 });
+    expect(spans(followClips([linked('a', 5, 4)], [six], [clip('v', 0, 6)]))).toEqual([
+      ['a', 10, 18, 'a b c d'],
+    ]);
+  });
 });
