@@ -34,8 +34,10 @@ type Theme = 'light' | 'dark';
 export type PublishDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Identity drawn on the preview. Nothing is sent to X with it. */
-  author: { name: string; handle: string };
+  /** Identity drawn on the preview, editable in the dialog. Nothing is sent to X with it. */
+  author: SharedPost['author'];
+  /** Remembers the identity typed in the dialog for next time. */
+  onAuthorChange?: (author: SharedPost['author']) => void;
   /** Timeline length in frames, its frame rate, and the playhead: the poster's first frame. */
   frames: number;
   fps: number;
@@ -419,8 +421,8 @@ function useDraft({
   const [frame, setFrame] = useState(playhead);
   const [alt, setAlt] = useState('');
   const [replyTo, setReplyTo] = useState('');
+  const [{ name, handle }, setAuthor] = useState(author);
   const measure = useMeasure(text);
-  const { name, handle } = author;
   const head = useMemo(
     () => ({ text, author: { name, handle }, replyTo: replyTo.trim() || undefined }),
     [text, name, handle, replyTo],
@@ -443,6 +445,9 @@ function useDraft({
   const form = { text, setText, attachment, setAttachment, frame, setFrame, alt, setAlt };
   return {
     ...form,
+    name,
+    handle,
+    setAuthor,
     replyTo,
     setReplyTo,
     measure,
@@ -451,6 +456,35 @@ function useDraft({
     link,
     drawing: attached && !shown,
   };
+}
+
+function AuthorField({
+  author,
+  onChange,
+}: {
+  author: SharedPost['author'];
+  onChange: (author: SharedPost['author']) => void;
+}) {
+  return (
+    <div className="pd-field pd-author">
+      <Field>
+        <FieldLabel className="pd-label">Name</FieldLabel>
+        <Input
+          className="pd-input"
+          value={author.name}
+          onValueChange={(name) => onChange({ ...author, name })}
+        />
+      </Field>
+      <Field>
+        <FieldLabel className="pd-label">Handle</FieldLabel>
+        <Input
+          className="pd-input"
+          value={author.handle}
+          onValueChange={(handle) => onChange({ ...author, handle: handle.replace(/^@/, '') })}
+        />
+      </Field>
+    </div>
+  );
 }
 
 function PreviewPanel({ drawing, post }: { drawing: boolean; post: SharedPost }) {
@@ -493,9 +527,14 @@ export function PublishDialog({
   onOpenChange,
   onOpenComposer,
   onCopyLink,
+  onAuthorChange,
   ...source
 }: PublishDialogProps) {
   const draft = useDraft(source);
+  const changeAuthor = (author: SharedPost['author']) => {
+    draft.setAuthor(author);
+    onAuthorChange?.(author);
+  };
   const { text, attachment, measure, preview } = draft;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -506,6 +545,10 @@ export function PublishDialog({
           <DialogDescription>
             Write the post, then check it on the right exactly as X will draw it.
           </DialogDescription>
+          <AuthorField
+            author={{ name: draft.name, handle: draft.handle }}
+            onChange={changeAuthor}
+          />
           <PostField text={text} onChange={draft.setText} measure={measure} />
           <div className="pd-field">
             <span className="pd-label">Attachment</span>

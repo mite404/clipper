@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -22,6 +24,7 @@ import {
   Clapperboard,
   CornerUpLeft,
   Copy,
+  Send,
   Crop,
   FolderOpen,
   Maximize2,
@@ -1474,6 +1477,83 @@ function assertImageClipboard(): void {
 // over -60 to 0 dBFS of the preview mix, the loudest one held five seconds after the level drops.
 // Paused playback freezes the tapped context's data, so silence is read as silence, not the last
 // frame the analyser caught.
+// PUB-1: the Publish dialog and its xeet renderer load only when the owner opens it.
+const PublishDialog = lazy(() =>
+  import('./PublishDialog').then(({ PublishDialog }) => ({ default: PublishDialog })),
+);
+const AUTHOR_KEY = 'clipper.publish.author';
+// PUB-2's post page on Netlify (project clipper-share); every preview link opens it.
+const SHARE_PAGE = 'https://clipper-share.netlify.app/';
+
+const PLACEHOLDER_AUTHOR = { name: 'Your name', handle: 'handle' };
+
+// The name and handle last typed in the Publish dialog, on this machine only.
+function savedAuthor(): { name: string; handle: string } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUTHOR_KEY) ?? '{}');
+    const { name, handle } = { ...PLACEHOLDER_AUTHOR, ...saved };
+    return { name: String(name), handle: String(handle) };
+  } catch {
+    return PLACEHOLDER_AUTHOR; // → unreadable storage starts from the placeholder
+  }
+}
+
+function saveAuthor(author: { name: string; handle: string }) {
+  try {
+    localStorage.setItem(AUTHOR_KEY, JSON.stringify(author));
+  } catch {
+    // Blocked storage only loses the memory.
+  }
+}
+
+/**
+ * Publish: pauses, then opens the dialog with the playhead frame as the poster. The dialog mounts
+ * per opening, so each one starts from the current playhead.
+ */
+function PublishButton({
+  disabled,
+  frames,
+  start,
+  renderFrame,
+}: {
+  disabled: boolean;
+  frames: number;
+  /** Pauses playback and returns the playhead frame. */
+  start: () => number;
+  renderFrame: (frame: number) => Promise<Blob>;
+}) {
+  const [playhead, setPlayhead] = useState<number | null>(null);
+  return (
+    <>
+      <button
+        className="secondary-button"
+        disabled={disabled}
+        style={{ whiteSpace: 'nowrap' }}
+        onClick={() => setPlayhead(start())}
+      >
+        <Send size={14} /> Publish
+      </button>
+      {playhead !== null && (
+        <Suspense fallback={null}>
+          <PublishDialog
+            open
+            onOpenChange={(open) => !open && setPlayhead(null)}
+            author={savedAuthor()}
+            onAuthorChange={saveAuthor}
+            frames={frames}
+            fps={FPS}
+            playhead={playhead}
+            renderFrame={renderFrame}
+            pageUrl={SHARE_PAGE}
+            onOpenComposer={(url) => window.open(url, '_blank', 'noopener')}
+            onCopyLink={(link) => navigator.clipboard.writeText(link)}
+          />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
 function TransportMeter({
   analyser,
   playing,
@@ -2913,6 +2993,19 @@ export function App() {
       exportAbort.current = null;
     }
   };
+  // The Publish dialog's poster frames, through the same renderer as Copy frame.
+  const renderPublishFrame = useCallback(
+    (frame: number) =>
+      import('./export').then(({ renderFrameImage }) =>
+        renderFrameImage({ ...edit, assets, width: output.width, frame }),
+      ),
+    [edit, assets, output.width],
+  );
+  const startPublish = () => {
+    setSpeed(0);
+    player.current?.pause();
+    return Math.min(Math.max(0, frameRef.current), duration - 1);
+  };
   const copyFrame = async () => {
     // Not disabled while copying: a disabled button drops keyboard focus.
     if (copying) return;
@@ -3149,10 +3242,17 @@ export function App() {
             >
               <Copy size={14} /> Copy frame
             </button>
+            <PublishButton
+              disabled={busy || !edit.clips.length || exportProgress !== null}
+              frames={duration}
+              start={startPublish}
+              renderFrame={renderPublishFrame}
+            />
             <button
               ref={exportButton}
               className="secondary-button"
               disabled={exportBlocked}
+              style={{ whiteSpace: 'nowrap' }}
               onClick={openExport}
             >
               Export video

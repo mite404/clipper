@@ -239,3 +239,35 @@ for (const [hash, why] of [
     await expect(page.locator('#card')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Copy and open X' })).toBeHidden();
   });
+
+// PUB-1 unit 4: the editor's Publish button opens the dialog with the playhead frame as poster.
+test('Publish opens the dialog with a poster and remembers who posts', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Share your cut.' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Clipper');
+  await page.getByRole('textbox', { name: 'Handle' }).fill('@clipperapp');
+  await page.getByRole('textbox', { name: 'Post' }).fill('Auto zoom is live');
+  await previewPng(page);
+  await page.getByRole('button', { name: 'Copy preview link' }).click();
+  await expect(page.getByText(/Preview link copied/)).toBeVisible({ timeout: 30_000 });
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link.startsWith('https://clipper-share.netlify.app/#1.')).toBe(true);
+  const post = decodeLink(new URL(link).hash);
+  expect(post).toMatchObject({
+    text: 'Auto zoom is live',
+    author: { name: 'Clipper', handle: 'clipperapp' },
+  });
+  expect(post.media).toMatchObject({ kind: 'video', width: 1920, height: 1080 });
+  expect(post.media?.poster.slice(0, 3)).toEqual(Uint8Array.from([0xff, 0xd8, 0xff]));
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Clipper');
+  await expect(page.getByRole('textbox', { name: 'Handle' })).toHaveValue('clipperapp');
+});

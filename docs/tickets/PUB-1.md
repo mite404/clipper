@@ -52,6 +52,11 @@ it, and to send that preview to someone who approves it (PUB-2).
   `wasm-unsafe-eval` for xeet and `blob:` images for the drawn card) and
   `Referrer-Policy: no-referrer`.
 
+- **Editor.** A Publish button beside Copy frame pauses playback and opens the dialog, loaded on
+  first use, with the playhead frame as the poster through Copy frame's `renderFrameImage`. Its
+  preview links open `https://clipper-share.netlify.app/`. The name and handle drawn on the card are
+  editable in the dialog and remembered on this machine.
+
 ## Open
 
 - **Fonts before any public deploy.** xeet's code is Apache-2.0, but its README keeps the vendored
@@ -61,7 +66,6 @@ it, and to send that preview to someone who approves it (PUB-2).
   owner's go-ahead and a per-face licence check.
 - **Dark theme.** xeet draws Lights out as `#000000`; the owner's X capture shows `#141515`.
 - **Share video.** The owner's `navigator.share({ files })` addition is not built yet.
-- **App trigger.** The `src/App.tsx` button and state hunk is the last unit.
 
 ## Out of scope (separate decision)
 
