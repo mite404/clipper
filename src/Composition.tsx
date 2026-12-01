@@ -250,7 +250,10 @@ export function Composition({
   );
   const camera = framingAt(zooms, paths, frame);
   // The cursor's ghosts, each a faint copy: the preview's cheap stand-in for the export's average.
-  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, size);
+  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, {
+    size,
+    cameraScale: camera.scale,
+  });
   const cursors = offsets.map((offset) =>
     cursorFrame(clips, assets, frame + offset, layout, tracks, size),
   );

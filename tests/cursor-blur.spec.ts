@@ -24,7 +24,7 @@ test('blurs a fast cursor alike in Copy frame and export, and leaves still and o
     bar.width = 100;
     bar.height = 20;
     const barPaint = bar.getContext('2d')!;
-    barPaint.fillStyle = '#ff00ff';
+    barPaint.fillStyle = 'rgba(255, 0, 255, 0.5)'; // → half opacity: layers must not blend per draw
     barPaint.fillRect(0, 0, 100, 20);
     const asset = {
       ...(await readMedia(
@@ -61,7 +61,6 @@ test('blurs a fast cursor alike in Copy frame and export, and leaves still and o
       { id: 'a', assetId: asset.id, track: 'screen', start: 0, duration: 12, offset: 0 },
     ];
     const base = { radius: 22, screenX: 25, screenY: 80, cameraX: 50, cameraY: 50 };
-    const options = { assets: [asset], clips, zooms: [] };
     const pixels = async (picture: Blob | OffscreenCanvas | HTMLCanvasElement) => {
       const canvas = document.createElement('canvas');
       const image = picture instanceof Blob ? await createImageBitmap(picture) : picture;
@@ -71,32 +70,41 @@ test('blurs a fast cursor alike in Copy frame and export, and leaves still and o
       context.drawImage(image, 0, 0);
       return context.getImageData(0, 0, canvas.width, canvas.height).data;
     };
-    const copy = (frame: number, cursorBlur?: number) =>
+    // A frame rendered with the cursor's clock moved by `shift` timeline frames: the sharp frame
+    // the cursor would be drawn in at that offset, through no blur code at all.
+    const copy = (frame: number, cursorBlur?: number, shift = 0, hidden = false) =>
       renderFrameImage({
-        ...options,
+        assets: [
+          {
+            ...asset,
+            cursor: {
+              ...asset.cursor,
+              offsetMs: asset.cursor.offsetMs + (shift * 1000) / 30,
+              settings: { ...asset.cursor.settings, hidden },
+            },
+          },
+        ],
+        clips,
+        zooms: [],
         layout: { ...base, ...(cursorBlur === undefined ? {} : { cursorBlur }) },
         width: 1920,
         frame,
       });
-    // Pixels that are neither the screen's grey nor the cursor's magenta: blended ones.
-    const mixed = (data: Uint8ClampedArray) => {
+    // Pixels whose channels differ by more than `tolerance` levels.
+    const differing = (a: Uint8ClampedArray, b: Uint8ClampedArray, tolerance: number) => {
       let count = 0;
-      for (let i = 0; i < data.length; i += 4)
-        if (data[i] > 60 && data[i] < 220 && data[i + 1] < 20 && data[i + 2] > 60) count++;
+      for (let i = 0; i < a.length; i += 4)
+        if (Math.max(...[0, 1, 2].map((c) => Math.abs(a[i + c] - b[i + c]))) > tolerance) count++;
       return count;
-    };
-    const difference = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
-      let total = 0;
-      for (let i = 0; i < a.length; i++) total += Math.abs(a[i] - b[i]);
-      return total / a.length;
     };
     const same = async (a: Blob, b: Blob) => {
       const [x, y] = [new Uint8Array(await a.arrayBuffer()), new Uint8Array(await b.arrayBuffer())];
       return x.length === y.length && x.every((v, i) => v === y[i]);
     };
     const exported = await renderVideo({
-      ...options,
+      assets: [asset],
       clips: [{ ...clips[0], duration: 6 }],
+      zooms: [],
       layout: { ...base, cursorBlur: 1 },
       muted: [],
       width: 1920,
@@ -109,30 +117,45 @@ test('blurs a fast cursor alike in Copy frame and export, and leaves still and o
       const encoded = await pixels((await sink.getCanvas(1.01 / 30)).canvas);
       const sharp = await pixels(await copy(1));
       const blurred = await pixels(await copy(1, 1));
+      // The oracle: a strength of 1 over a fast cursor is eight samples, a frame wide, centred
+      // on the frame, so offsets (2i - 7) / 14. Each is a separately rendered sharp frame, and the
+      // blurred frame is their mean. Eight half-opacity cursors over the grey are checked in
+      // every pixel, ghosts and the unchanged backdrop, screen and empty camera panel alike.
+      const frames = await Promise.all(
+        Array.from({ length: 8 }, async (_, i) =>
+          pixels(await copy(1, undefined, (2 * i - 7) / 14)),
+        ),
+      );
+      const mean = new Uint8ClampedArray(blurred.length);
+      for (let i = 0; i < mean.length; i++)
+        mean[i] = Math.round(frames.reduce((sum, frame) => sum + frame[i], 0) / 8);
+      const gone = await pixels(await copy(9, undefined, 0, true));
       const rest = await pixels(await copy(9));
       return {
-        restShowsCursor: rest.some((v, i) => i % 4 === 2 && v > 200),
+        restShowsCursor: differing(rest, gone, 20),
         zeroIsAbsent: await same(await copy(1, 0), await copy(1)),
         restIsSharp: await same(await copy(9, 1), await copy(9)),
-        sharpMixed: mixed(sharp),
-        blurredMixed: mixed(blurred),
-        exportMixed: mixed(encoded),
-        exportVsBlurred: difference(encoded, blurred),
-        exportVsSharp: difference(encoded, sharp),
+        blurredChanged: differing(blurred, sharp, 20),
+        exportChanged: differing(encoded, sharp, 20),
+        ghostsSeen: differing(mean, sharp, 20),
+        offOracle: differing(blurred, mean, 6),
+        pixels: blurred.length / 4,
       };
     } finally {
       input.dispose();
       URL.revokeObjectURL(asset.url);
     }
   });
-  expect(result.restShowsCursor).toBe(true); // → so a sharp rest below is not a hidden cursor
+  expect(result.restShowsCursor).toBeGreaterThan(1000); // → a sharp rest below is not a hidden cursor
   expect(result.zeroIsAbsent).toBe(true);
   expect(result.restIsSharp).toBe(true);
-  expect(result.sharpMixed).toBeLessThan(700);
-  expect(result.blurredMixed).toBeGreaterThan(3000);
-  expect(result.exportMixed).toBeGreaterThan(3000);
-  // The encoder is lossy, so export is near Copy frame's ghosts, and nearer them than to a sharp frame.
-  expect(result.exportVsBlurred).toBeLessThan(result.exportVsSharp / 3);
+  expect(result.blurredChanged).toBeGreaterThan(3000);
+  expect(result.exportChanged).toBeGreaterThan(3000); // → the encoded export is blurred too
+  // The mean of eight sharp frames is a long trail, and Copy frame is that mean to within the
+  // rounding of seven composites of 8-bit pixels: no pixel is more than 6 levels off (4 is the
+  // most seen). A dropped sample moves the ghosts by 14 levels or more, so this catches it.
+  expect(result.ghostsSeen).toBeGreaterThan(3000);
+  expect(result.offOracle).toBe(0);
 });
 
 test('previews a fast cursor as several faint copies, and a resting or unblurred one as one', async ({

@@ -292,6 +292,20 @@ function drawFrame(
   }
 }
 
+// The canvas blurred sub-samples are flattened on, one for the whole export at the output's size.
+let scratch: HTMLCanvasElement | undefined;
+function scratchCanvas({ width, height }: HTMLCanvasElement): HTMLCanvasElement {
+  scratch ??= document.createElement('canvas');
+  if (scratch.width !== width) scratch.width = width;
+  if (scratch.height !== height) scratch.height = height;
+  return scratch;
+}
+
+function releaseScratch(): void {
+  if (scratch) scratch.width = scratch.height = 0;
+  scratch = undefined;
+}
+
 // One composition frame: the layers, then the captions over all of them. Copy frame and export
 // both draw through it, so the two place everything alike.
 function drawComposition(
@@ -303,12 +317,9 @@ function drawComposition(
     zooms,
     layout,
     tracks,
-    raster,
     frameStep,
   }: Pick<RenderVideoOptions, 'clips' | 'captions' | 'assets' | 'zooms' | 'layout'> & {
     tracks: TrackDef[];
-    /** The pixels the frame is drawn at, which set how far a cursor travels. */
-    raster: { width: number; height: number };
     /** Timeline frames per output frame: 1 for a still frame, 30 / the rate for a video. */
     frameStep: number;
   },
@@ -318,15 +329,40 @@ function drawComposition(
   cursorImages: Awaited<ReturnType<typeof decodeCursorImages>>,
 ): void {
   const camera = framingAt(zooms, paths, frame);
-  // The cursor's ghosts: the whole opaque frame drawn once per sub-sample, each over the last at
-  // 1, 1/2, 1/3 ... so the result is their exact average. A sharp frame is the one sample at 0.
-  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, raster, frameStep);
-  offsets.forEach((offset, index) => {
-    const cursor = cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks);
-    context.globalAlpha = accumulationAlpha(index);
-    drawFrame(context, layout, tracks, camera, layers, cursor);
+  const offsets = cursorBlurOffsets(clips, assets, frame, layout, tracks, {
+    size: context.canvas, // → the pixels the frame is drawn at
+    frameStep,
+    cameraScale: camera.scale,
   });
-  context.globalAlpha = 1;
+  const draw = (target: CanvasRenderingContext2D, offset: number) =>
+    drawFrame(
+      target,
+      layout,
+      tracks,
+      camera,
+      layers,
+      cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks),
+    );
+  if (offsets.length === 1) draw(context, offsets[0]); // a sharp frame, drawn as ever
+  else {
+    // The cursor's ghosts. Each sub-sample is the whole scene flattened at full alpha onto the
+    // scratch canvas (the backdrop fills the stage, so it is opaque), then composited once onto
+    // the frame at 1, 1/2, 1/3 ...: the finished frame is their exact average. Alpha applied to
+    // each draw inside a sample would blend the layers with each other and the backdrop instead.
+    // ponytail: the scene is painted up to MAX_BLUR_SAMPLES times a frame; averaging only the
+    // cursor is cheaper but loses the occlusion by tracks above the cursor's.
+    const flat = scratchCanvas(context.canvas);
+    const scratch = flat.getContext('2d')!;
+    offsets.forEach((offset, index) => {
+      scratch.setTransform(context.getTransform());
+      draw(scratch, offset);
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalAlpha = accumulationAlpha(index);
+      context.drawImage(flat, 0, 0);
+      context.restore();
+    });
+  }
   paintCaptions(context, captions, frame, stageSize(layout));
 }
 
@@ -455,7 +491,7 @@ export async function renderFrameImage({
     const paths = prepareFraming(zooms, clips, assets, layout, tracks);
     drawComposition(
       context,
-      { clips, captions, assets, zooms, layout, tracks, raster: { width, height }, frameStep: 1 },
+      { clips, captions, assets, zooms, layout, tracks, frameStep: 1 },
       paths,
       frame,
       layers,
@@ -469,6 +505,7 @@ export async function renderFrameImage({
     for (const input of inputs.values()) input.dispose();
     canvas.width = 0;
     canvas.height = 0;
+    releaseScratch();
   }
 }
 
@@ -639,7 +676,6 @@ export async function renderVideo({
           zooms,
           layout,
           tracks,
-          raster: { width, height },
           frameStep: (FPS * rate.q) / rate.p,
         },
         paths,
@@ -671,5 +707,6 @@ export async function renderVideo({
     for (const input of inputs.values()) input.dispose();
     canvas.width = 0;
     canvas.height = 0;
+    releaseScratch();
   }
 }

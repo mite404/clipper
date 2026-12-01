@@ -111,8 +111,10 @@ export function accumulationAlpha(index: number): number {
  * Where, in timeline frames from `frame`, to draw the cursor for the frame's blur: one offset per
  * sub-sample, the first the earliest. A frame with no blur, a still cursor or none at all is the
  * single offset 0, so it draws exactly as an unblurred frame does.
- * @param size the raster the frame is drawn at, which sets how far the cursor travels in pixels
- * @param frameStep timeline frames per output frame, as `blurSamples` takes it
+ * @param view.size the raster the frame is drawn at, which sets how far the cursor travels in pixels
+ * @param view.frameStep timeline frames per output frame, as `blurSamples` takes it
+ * @param view.cameraScale the camera's scale at the frame: the cursor travels that much farther on
+ *   the output, and travel is counted there, after the camera
  */
 export function cursorBlurOffsets(
   clips: Clip[],
@@ -120,8 +122,7 @@ export function cursorBlurOffsets(
   frame: number,
   layout: Layout,
   tracks: TrackDef[],
-  size = stageSize(layout),
-  frameStep = 1,
+  { size = stageSize(layout), frameStep = 1, cameraScale = 1 } = {},
 ): number[] {
   const strength = layout.cursorBlur ?? 0;
   if (strength === 0) return [0];
@@ -132,7 +133,8 @@ export function cursorBlurOffsets(
   // The hotspot is the cursor's point; its image rotates about it and does not move it.
   const travel =
     from && to
-      ? Math.hypot(
+      ? cameraScale *
+        Math.hypot(
           to.x + to.hotspotX - from.x - from.hotspotX,
           to.y + to.hotspotY - from.y - from.hotspotY,
         )

@@ -196,8 +196,7 @@ const base = { radius: 22, screenX: 25, screenY: 80, cameraX: 50, cameraY: 50 };
 const offsets = (
   frame: number,
   cursorBlur?: number,
-  size?: { width: number; height: number },
-  frameStep?: number,
+  view?: { size?: { width: number; height: number }; frameStep?: number; cameraScale?: number },
 ) =>
   cursorBlurOffsets(
     cursorClips,
@@ -205,8 +204,7 @@ const offsets = (
     frame,
     { ...base, ...(cursorBlur === undefined ? {} : { cursorBlur }) },
     DEFAULT_TRACKS,
-    size,
-    frameStep,
+    view,
   );
 
 describe('cursorBlurOffsets', () => {
@@ -243,8 +241,17 @@ describe('cursorBlurOffsets', () => {
   });
 
   it('narrows the shutter with the frame step, and counts travel in render pixels', () => {
-    expect(offsets(1, 1, undefined, 0.5)[0]).toBe(-0.25);
+    expect(offsets(1, 1, { frameStep: 0.5 })[0]).toBe(-0.25);
     const tiny = { width: 6.4, height: 3.6 }; // → a 200th of the stage: under two pixels of travel
-    expect(offsets(1, 1, tiny)).toEqual([0]);
+    expect(offsets(1, 1, { size: tiny })).toEqual([0]);
+  });
+
+  it('counts travel in output pixels after the camera, so a held zoom adds samples', () => {
+    const size = { width: 6.4, height: 3.6 };
+    expect(offsets(1, 1, { size, cameraScale: 1 })).toEqual([0]); // → under two pixels
+    // 3x on the same cursor is over two pixels of travel on the output: three samples, not one.
+    expect(offsets(1, 1, { size, cameraScale: 3 })).toHaveLength(3);
+    // Zooming out moves it less: a cursor that blurred at 1x does not at a third.
+    expect(offsets(1, 1, { cameraScale: 1 / 3000 })).toEqual([0]);
   });
 });
