@@ -50,7 +50,11 @@ const sourceEndOf = (clip: Retimed): number =>
  * at 2x must decode 240, 241, 241, 241 on 60 fps footage) become that unit's regressions.
  */
 export function sourceAt(clip: Retimed, frame: number): number {
-  const at = clip.offset + (frame - clip.start) * clipSpeed(clip);
+  const speed = clipSpeed(clip);
+  // At 1x this is the legacy expression in its legacy order, so every query, whole or
+  // fractional, is the same number it was before retiming existed.
+  const at =
+    speed === 1 ? clip.offset + frame - clip.start : clip.offset + (frame - clip.start) * speed;
   return clip.sourceEnd === undefined ? at : Math.min(at, clip.sourceEnd);
 }
 
@@ -69,7 +73,9 @@ export function sourceSpan(clip: Retimed): number {
  * halves still show the frames the whole did.
  */
 export function splitOffset(clip: Retimed, elapsed: number): number {
-  return clip.offset + elapsed * clipSpeed(clip);
+  // On a millionth-frame grid, so splitting one frame at a time lands on exactly the number one
+  // direct split does, instead of drifting by an ulp a step. Whole frames are unchanged.
+  return Math.round((clip.offset + elapsed * clipSpeed(clip)) * 1e6) / 1e6;
 }
 
 /**

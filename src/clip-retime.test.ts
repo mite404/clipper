@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { sourceSpan } from './retime';
+import { sourceAt, sourceSpan } from './retime';
 import {
   DEFAULT_TRACKS,
   MAX_FRAMES,
   clipPiece,
   linkDrifts,
+  linkRateMismatches,
   overwrite,
   retimeClips,
   sourceFrame,
@@ -185,5 +186,124 @@ describe('retimeClips', () => {
   it('refuses a speed it cannot play, and changes nothing', () => {
     expect(() => retimeClips(timeline, 'v', 5)).toThrow(RangeError);
     expect(timeline[0]).toBe(screen);
+  });
+});
+
+describe('review fixes', () => {
+  const at = (clips: Clip[], id: string) => clips.find((c) => c.id === id)!;
+  const integral = (c: Clip) => Number.isInteger(c.start) && Number.isInteger(c.duration);
+
+  it('counts a following sibling of the same link on the same track as a blocker', () => {
+    const video = clip({ id: 'v', linkId: 'L', start: 10, duration: 14, offset: 0 });
+    const voice = clip({
+      id: 'a',
+      track: 'voice',
+      linkId: 'L',
+      start: 10,
+      duration: 14,
+      offset: 0,
+    });
+    // Only the video is split, so the link holds two video clips side by side.
+    const split = [...splitClip([video], 'v', 14), voice];
+    const slow = retimeClips(split, 'v', 0.5);
+    const [first, second] = [at(slow, 'v'), at(slow, 'v-14')];
+    expect(first.start + first.duration).toBeLessThanOrEqual(second.start);
+    // The group keeps one share of its wanted length: the first can grow 4 of 8, so each half.
+    expect([first.duration, second.duration, at(slow, 'a').duration]).toEqual([4, 10, 14]);
+  });
+
+  it('keeps timeline edges whole when the source head or tail sits between frames', () => {
+    // Source frame 0 would play at 9.5 and the 10 source frames end at 14.5.
+    const fast = clip({ start: 10, offset: 1, duration: 5, speed: 2 });
+    const bounds = trimBounds(fast, 10);
+    expect(bounds).toEqual({ start: 10, end: 14 });
+    const left = trimClip(fast, 'left', -5, bounds);
+    expect([left.start, left.duration, left.offset]).toEqual([10, 5, 1]);
+    const right = trimClip(fast, 'right', 50, bounds);
+    expect([right.start, right.duration]).toEqual([10, 4]);
+    expect(integral(left) && integral(right)).toBe(true);
+  });
+
+  it('splits one frame at a time to the same piece as one direct split', () => {
+    const whole = retimeClips([clip({ id: 'w', start: 0, duration: 90, offset: 0 })], 'w', 0.7);
+    expect(whole[0].duration).toBe(129);
+    const direct = at(splitClip(whole, 'w', 55), 'w-55');
+    let chain = whole;
+    let id = 'w';
+    for (let frame = 1; frame <= 55; frame++) {
+      chain = splitClip(chain, id, frame);
+      id = `${id}-${frame}`;
+    }
+    const last = at(chain, id);
+    expect([last.offset, last.start, last.duration]).toEqual([direct.offset, 55, 74]);
+    expect(direct.offset).toBe(38.5);
+    // 51.5 source frames left: back at 1x the tie rounds up, 52, for both routes.
+    expect(at(retimeClips(chain, id, 1), id).duration).toBe(52);
+    expect(at(retimeClips(splitClip(whole, 'w', 55), 'w-55', 1), 'w-55').duration).toBe(52);
+  });
+
+  it('keeps the out point through a right trim that changes nothing', () => {
+    const cut = clip({ start: 0, duration: 5, offset: 0, speed: 2, sourceEnd: 9 });
+    expect(trimClip(cut, 'right', 0, open)).toEqual(cut);
+    expect(trimClip(cut, 'right', 3, { start: 0, end: 5 })).toEqual(cut); // → held at its bound
+    expect(sourceSpan(trimClip(cut, 'right', 0, open))).toBe(9);
+  });
+
+  it('retimes the members still at another speed when the target is already at the speed', () => {
+    const video = clip({ id: 'v', linkId: 'L', start: 0, duration: 50, offset: 0, speed: 2 });
+    const voice = clip({
+      id: 'a',
+      track: 'voice',
+      linkId: 'L',
+      start: 0,
+      duration: 100,
+      offset: 0,
+    });
+    const timeline = [video, voice];
+    const next = retimeClips(timeline, 'v', 2);
+    expect(at(next, 'v')).toBe(video);
+    expect([at(next, 'a').speed, at(next, 'a').duration]).toEqual([2, 50]);
+    expect(retimeClips(next, 'v', 2)).toBe(next); // → now every member is there
+  });
+
+  it('reports a rate mismatch apart from a constant displacement', () => {
+    // Same source origin, 2x against 1x: source frames 10 and 5 at timeline frame 5.
+    const video = clip({ id: 'v', linkId: 'L', start: 0, offset: 0, speed: 2 });
+    const voice = clip({ id: 'a', track: 'voice', linkId: 'L', start: 0, offset: 0 });
+    expect(sourceAt(video, 5)).toBe(10);
+    expect(sourceAt(voice, 5)).toBe(5);
+    expect(linkDrifts([video, voice], DEFAULT_TRACKS).size).toBe(0);
+    expect(
+      [...linkRateMismatches([video, voice], DEFAULT_TRACKS)].sort((x, y) => x.localeCompare(y)),
+    ).toEqual(['a', 'v']);
+    // Different origins as well: the gap grows every frame, so no constant drift is reported.
+    const shifted = { ...voice, offset: 4 };
+    expect(linkDrifts([video, shifted], DEFAULT_TRACKS).size).toBe(0);
+    expect(linkRateMismatches([video, shifted], DEFAULT_TRACKS).size).toBe(2);
+    // Equal speeds are a displacement, never a mismatch.
+    const same = { ...voice, speed: 2, offset: 2 };
+    expect(linkRateMismatches([video, same], DEFAULT_TRACKS).size).toBe(0);
+    expect(linkDrifts([video, same], DEFAULT_TRACKS).get('a')).toEqual([-1]);
+  });
+
+  it('is numerically identical to the legacy map at 1x, for whole and fractional frames', () => {
+    // A fractional offset is what a split at a speed leaves: 0.1 + 1.1 - 1 differs by an ulp from
+    // 0.1 + (1.1 - 1), so only the legacy evaluation order is the same number.
+    const odd = clip({ start: 1, offset: 0.1 });
+    expect(sourceFrame(odd, 1.1)).toBe(0.1 + 1.1 - 1);
+    expect(sourceFrame({ ...odd, speed: 1 }, 1.1)).toBe(0.1 + 1.1 - 1);
+    const legacy = clip({ start: 3, offset: 1_000_000 });
+    for (let k = 0; k < 200; k++) {
+      const frame = 1_000_000 + k / 10;
+      const expected = legacy.offset + frame - legacy.start;
+      expect(sourceFrame(legacy, frame)).toBe(expected);
+      expect(sourceFrame({ ...legacy, speed: 1 }, frame)).toBe(expected);
+    }
+  });
+
+  it('still clamps at an out point a 1x piece needs', () => {
+    const piece = clip({ start: 0, offset: 0, duration: 10, sourceEnd: 9.5 });
+    expect(sourceFrame(piece, 9.9)).toBe(9.5);
+    expect(sourceFrame(piece, 4)).toBe(4);
   });
 });

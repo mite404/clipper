@@ -274,18 +274,30 @@ export function covers(span: { start: number; duration: number }, frame: number)
 export function retimeClips(clips: Clip[], id: string, speed: number, linking = true): Clip[] {
   validateSpeed(speed);
   const target = clips.find((c) => c.id === id);
-  if (!target || (target.speed ?? 1) === speed) return clips;
-  const group = linking ? members(clips, target) : [target];
-  const ids = new Set(group.map((c) => c.id));
+  if (!target) return clips;
+  // Only members not already at the speed change; the rest stay as they are.
+  const group = (linking ? members(clips, target) : [target]).filter(
+    (c) => (c.speed ?? 1) !== speed,
+  );
+  if (!group.length) return clips;
+  const wanted = (member: Clip) => retimeClip(member, speed).duration;
+  // Room to the next clip on the member's own track, a sibling of the same link included.
   const room = (member: Clip) =>
     Math.min(
       MAX_FRAMES - member.start,
       ...clips
-        .filter((c) => c.track === member.track && !ids.has(c.id) && c.start > member.start)
+        .filter((c) => c !== member && c.track === member.track && c.start > member.start)
         .map((c) => c.start - member.start),
     );
-  const frames = Math.min(...group.map(room));
-  return clips.map((c) => (ids.has(c.id) ? retimeClip(c, speed, frames) : c));
+  // The group keeps one share of what it wanted, the tightest member's, so members that were
+  // level stay level and none overlaps what follows it: room / wanted, exact in integers.
+  const tight = group.reduce((a, b) => (room(b) * wanted(a) < room(a) * wanted(b) ? b : a));
+  const [roomTight, wantedTight] = [room(tight), wanted(tight)];
+  const cap = (member: Clip) =>
+    roomTight >= wantedTight
+      ? Infinity
+      : Math.max(1, Math.floor((wanted(member) * roomTight) / wantedTight));
+  return clips.map((c) => (group.includes(c) ? retimeClip(c, speed, cap(c)) : c));
 }
 
 /** Source frame a clip shows at a timeline frame, fractional at a speed; unchanged by splits and
@@ -452,6 +464,7 @@ export function linkDrifts(clips: Clip[], tracks: TrackDef[]): Map<string, numbe
   const drifts = new Map<string, number[]>();
   for (const video of clips.filter((c) => c.linkId && visual(c))) {
     for (const audio of members(clips, video).filter((c) => !visual(c))) {
+      if ((audio.speed ?? 1) !== (video.speed ?? 1)) continue; // a rate mismatch, not a drift
       // In timeline frames: where each clip's source frame 0 would play, so a speed counts.
       const drift = Math.round(timelineAt(audio, 0) - timelineAt(video, 0));
       if (!drift) continue;
@@ -460,6 +473,20 @@ export function linkDrifts(clips: Clip[], tracks: TrackDef[]): Map<string, numbe
     }
   }
   return drifts;
+}
+
+/**
+ * The IDs of linked clips whose speed differs from their link's video member: they drift further
+ * apart every frame, which no constant displacement describes, so `linkDrifts` leaves them out.
+ */
+export function linkRateMismatches(clips: Clip[], tracks: TrackDef[]): Set<string> {
+  const visual = (c: Clip) => tracks.some((t) => t.id === c.track && t.kind === 'visual');
+  const out = new Set<string>();
+  for (const video of clips.filter((c) => c.linkId && visual(c)))
+    for (const audio of members(clips, video).filter((c) => !visual(c)))
+      if ((audio.speed ?? 1) !== (video.speed ?? 1))
+        [video.id, audio.id].forEach((x) => out.add(x));
+  return out;
 }
 
 /** A signed drift in frames as an editor reads it: "+5f" below a second, "-1s 3f" beyond. */
@@ -639,9 +666,11 @@ export function trimBounds(clip: Clip, sourceFrames?: number): TrimBounds {
   // A still has no source time to run out of, so only a clip with a source length has a head.
   const head = sourceFrames === undefined ? 0 : timelineAt(clip, 0); // → frame the source begins
   const speed = clip.speed ?? 1;
+  // The source can begin or end between frames at a speed; an edge sits on a whole frame inside
+  // it, so the head rounds up and the tail down (the epsilon keeps an exact edge exact).
   return {
-    start: Math.max(0, head),
-    end: Math.min(MAX_FRAMES, head + (sourceFrames ?? Infinity) / speed),
+    start: Math.ceil(Math.max(0, head) - 1e-9) + 0, // + 0: ceil of a hair under 0 is -0
+    end: Math.floor(Math.min(MAX_FRAMES, head + (sourceFrames ?? Infinity) / speed) + 1e-9),
   };
 }
 
@@ -776,13 +805,12 @@ export function trimClip(
 ): Clip {
   const end = clip.start + clip.duration;
   if (edge === 'right') {
+    const duration =
+      Math.max(clip.start + 1, Math.min(bounds.end, Math.round(end + delta))) - clip.start;
+    if (duration === clip.duration) return clip; // nothing moved: its out point stays
     // The new length is the new out point, so a cut-back one no longer applies.
     const { sourceEnd: _end, ...rest } = clip;
-    return {
-      ...rest,
-      duration:
-        Math.max(clip.start + 1, Math.min(bounds.end, Math.round(end + delta))) - clip.start,
-    };
+    return { ...rest, duration };
   }
   const start = Math.min(end - 1, Math.max(bounds.start, Math.round(clip.start + delta)));
   return {
