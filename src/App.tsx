@@ -339,15 +339,7 @@ const maskPoint = (event: ReactPointerEvent<HTMLElement>) => {
     y: percent((event.clientY - rect.top) / rect.height),
   };
 };
-const role = (track: TrackDef) => (track.kind === 'audio' ? 'audio' : track.role);
 const labelOf = (tracks: TrackDef[], id: Track) => tracks.find((t) => t.id === id)?.label ?? id;
-
-// The insertion target a newly chosen source starts on: the first audio track for audio, else
-// the lowest screen, and a full-frame background only when it is the sole visual track.
-function defaultTrack(tracks: TrackDef[], kind?: Asset['kind']): Track {
-  const preference = kind === 'audio' ? ['audio'] : ['screen', 'camera', 'background'];
-  return preference.map((want) => tracks.find((t) => role(t) === want)).find(Boolean)?.id ?? '';
-}
 
 function resizeStill(edit: Edit, clip: Clip, duration: number): Edit {
   const next = edit.clips.find(
@@ -368,13 +360,6 @@ const placed = (asset: Asset) => ({
 
 const NO_TARGETS: Targets = { video: null, audio: null };
 
-// The targets a pick in the one-track source list sets: a video lane the video target; an audio
-// lane the audio one, and for a picture source the video target off, so the list shows the pick.
-function listPick(tracks: TrackDef[], id: Track, picture: boolean): Partial<Targets> {
-  if (tracks.find((t) => t.id === id)?.kind !== 'audio') return { video: id };
-  return picture ? { audio: id, video: null } : { audio: id };
-}
-
 // Where a source can go: the lanes a drop could hover for one of its parts, then the tracks it
 // could create.
 function placeOptions(asset: Asset, tracks: TrackDef[]) {
@@ -392,10 +377,13 @@ function placeOptions(asset: Asset, tracks: TrackDef[]) {
 function PlaceOnTimeline({
   asset,
   tracks,
+  lane,
   onPlace,
 }: {
   asset?: Asset;
   tracks: TrackDef[];
+  /** The lane Insert would take first, the untouched choice here too. */
+  lane: Track;
   onPlace: (target: DropTarget, seconds: number | null) => void;
 }) {
   const [choice, setChoice] = useState('');
@@ -403,9 +391,7 @@ function PlaceOnTimeline({
   if (!asset) return null;
   const options = placeOptions(asset, tracks);
   // Same default target as Insert onto track, then the first option.
-  const value =
-    [choice, defaultTrack(tracks, asset.kind)].find((v) => options.some((o) => o.value === v)) ??
-    options[0].value;
+  const value = [choice, lane].find((v) => options.some((o) => o.value === v)) ?? options[0].value;
   return (
     <form
       className="place-control"
@@ -606,7 +592,7 @@ function SourceSidecar({ asset, onPick }: { asset?: Asset; onPick?: (file: File)
 export function SourceMonitor({
   asset,
   tracks,
-  targets = NO_TARGETS,
+  lane = asset ? (sourceLanes(tracks, asset, NO_TARGETS, true)[0]?.id ?? '') : '',
   onTarget,
   onInsert,
   time,
@@ -624,8 +610,9 @@ export function SourceMonitor({
   markRef?: { current: ((which: 'in' | 'out') => void) | null };
   /** The edit's registry, so the target list follows created and reordered tracks. */
   tracks: TrackDef[];
-  /** The header targets this list shows and picks, one per kind; none when absent. */
-  targets?: Targets;
+  /** The lane Insert puts the source's first part on, by `sourceLanes`; '' when none takes it. */
+  lane?: Track;
+  /** Picks a header target, of the picked lane's kind. */
   onTarget?: (choice: Partial<Targets>) => void;
   /** Inserts the marked range onto the targets. */
   onInsert: (offset: number, duration: number) => void;
@@ -638,16 +625,11 @@ export function SourceMonitor({
 }) {
   const [sourceUrl, setSourceUrl] = useState(() => asset?.url);
   // UI-8's one-track list, kept as a second view of the header targets until UI-9c removes it. It
-  // lists the lanes a part of the source could take and shows the picked target, the video one
-  // first, else the lane Insert's first part takes. Picking an audio lane for a picture source
-  // sets the audio target and clears the video one, so the list shows that pick.
+  // lists the lanes of the kinds the source has, shows the lane Insert really takes first, and a
+  // pick sets that lane's kind's target.
   const picture = asset?.kind !== 'audio';
-  const choices = sourceTracks(tracks, asset?.kind);
-  const track =
-    [picture ? targets.video : null, targets.audio].find((id) =>
-      choices.some((t) => t.id === id),
-    ) ??
-    ((asset && sourceLanes(tracks, asset, targets, false)[0]?.id) || '');
+  const choices = sourceTracks(tracks, asset?.hasAudio ? asset.kind : picture ? 'image' : 'audio');
+  const track = lane;
   const [range, setRange] = useState(() => ({ start: 0, end: sourceRangeEnd(asset) }));
   useEffect(() => {
     if (!markRef) return;
@@ -831,7 +813,11 @@ export function SourceMonitor({
               label: `${trackNumber(tracks, t.id)} · ${t.label}`,
             })),
           ]}
-          onChange={(id) => onTarget?.(listPick(tracks, id, picture))}
+          onChange={(id) =>
+            onTarget?.({
+              [tracks.find((t) => t.id === id)?.kind === 'audio' ? 'audio' : 'video']: id,
+            })
+          }
         />
         <IconButton
           label="Insert source at playhead"
@@ -1696,6 +1682,8 @@ export function App() {
   const rewinding = useRef(false);
   const duration = Math.max(1, ...edit.clips.map((c) => c.start + c.duration));
   const asset = assets.find((a) => a.id === sourceId);
+  // The lane Insert takes a source's first part to, and Place's untouched choice: one resolver.
+  const sourceLane = asset ? (sourceLanes(edit.tracks, asset, targets, linking)[0]?.id ?? '') : '';
   const sourceTime = sourceSeek.url === asset?.url ? sourceSeek.time : 0;
   const seekSource = useCallback(
     (time: number) => setSourceSeek({ url: asset?.url ?? '', time }),
@@ -3015,20 +3003,21 @@ export function App() {
         <PlaceOnTimeline
           asset={asset}
           tracks={edit.tracks}
+          lane={sourceLane}
           onPlace={(target, seconds) =>
             place(sourceId, target, seconds === null ? frameRef.current : seconds * FPS)
           }
         />
       </MediaLibrary>
     ),
-    [assets, asset, sourceId, busy, edit.tracks, place],
+    [assets, asset, sourceId, busy, edit.tracks, place, sourceLane],
   );
   const sourceView = useMemo(
     () => (
       <SourceMonitor
         asset={asset}
         tracks={edit.tracks}
-        targets={targets}
+        lane={sourceLane}
         onTarget={pickTarget}
         onInsert={insert}
         time={sourceTime}
@@ -3042,7 +3031,7 @@ export function App() {
     [
       asset,
       edit.tracks,
-      targets,
+      sourceLane,
       pickTarget,
       insert,
       sourceTime,

@@ -248,3 +248,79 @@ test('a target whose track Undo or a reopen removes is no target', async ({ page
   await expect(status(page)).toContainText('Project reopened');
   expect(await pressed(page)).toBe(0);
 });
+
+test('a target whose ID now names a lane of the other kind is no target', async ({ page }) => {
+  await open(page);
+  await target(page, 'Music').click();
+  // A valid v4 file reuses the ID music for a visual lane.
+  const file = await savedProject(page);
+  file.version = 4;
+  file.tracks = DEFAULT_TRACKS.map((t) =>
+    t.id === 'music' ? { id: 'music', label: 'Overlay', kind: 'visual', role: 'screen' } : t,
+  );
+  file.clips = file.clips.filter((c: SavedClip) => c.track !== 'music');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'reused.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+  await select(page, 'Voiceover');
+  await insert(page);
+  await expect(status(page)).toContainText('Inserted Voiceover onto Voiceover.');
+  expect((await savedProject(page)).version).toBe(4);
+});
+
+test('the source list shows and enables what Insert really does', async ({ page }, info) => {
+  await open(page);
+  const list = page.getByLabel('Insert onto track');
+  // A silent take ignores the audio target: the list names V1, where Insert puts it.
+  await target(page, 'Music').click();
+  await select(page, 'Flower study');
+  await expectChoice(list, 'screen');
+  await insert(page);
+  await expect(status(page)).toContainText('Inserted Flower study onto Screen recording.');
+  // With only audio lanes, a video with sound and Link on inserts its sound on A1.
+  await target(page, 'Music').click();
+  await importTalk(page, info.outputPath('talk.mp4'));
+  const file = await savedProject(page);
+  file.version = 4;
+  file.tracks = DEFAULT_TRACKS.filter((t) => t.kind === 'audio');
+  file.clips = file.clips.filter((c: SavedClip) => ['voice', 'music'].includes(c.track));
+  file.zooms = [];
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'audio-only.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+  await select(page, 'Talk.mp4');
+  await expectChoice(list, 'voice');
+  await insert(page);
+  await expect(status(page)).toContainText('Inserted Talk.mp4 onto Voiceover.');
+});
+
+test('untouched Place and Insert both pick the first registry lane of the kind', async ({
+  page,
+}) => {
+  await open(page);
+  // A back plate lane listed before Screen recording is V1.
+  const file = await savedProject(page);
+  file.version = 4;
+  file.tracks = [
+    { id: 'plate', label: 'Back plate', kind: 'visual', role: 'background' },
+    ...DEFAULT_TRACKS,
+  ];
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'plate.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+  await select(page, 'Flower study');
+  await expectChoice(page.getByLabel('Insert onto track'), 'plate');
+  await expectChoice(page.getByLabel('Place onto'), 'plate');
+});

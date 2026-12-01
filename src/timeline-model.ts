@@ -454,10 +454,14 @@ export function snapFrame(frame: number, targets: number[], radius: number): num
 /** Source-insertion targets from the track headers: one video and one audio lane, null when unset. */
 export type Targets = { video: Track | null; audio: Track | null };
 
-/** The picks the registry still has: a lane lost to an undo or a reopen is no target. */
+/**
+ * The picks the registry still has as lanes of their kind: a lane lost to an undo or a reopen, or
+ * an ID a reopened file gives a lane of the other kind, is no target.
+ */
 export function liveTargets(tracks: TrackDef[], chosen: Targets): Targets {
-  const live = (id: Track | null) => (tracks.some((t) => t.id === id) ? id : null);
-  return { video: live(chosen.video), audio: live(chosen.audio) };
+  const live = (kind: keyof Targets) =>
+    tracks.some((t) => t.id === chosen[kind] && laneKind(t) === kind) ? chosen[kind] : null;
+  return { video: live('video'), audio: live('audio') };
 }
 
 const laneKind = (track: TrackDef): keyof Targets => (track.kind === 'audio' ? 'audio' : 'video');
@@ -486,7 +490,7 @@ export function sourceLanes(
           : [over ? laneKind(over) : 'video'];
   return kinds.flatMap((kind) => {
     const lane =
-      tracks.find((t) => t.id === targets[kind]) ??
+      tracks.find((t) => t.id === targets[kind] && laneKind(t) === kind) ??
       (over && laneKind(over) === kind ? over : tracks.find((t) => laneKind(t) === kind));
     return lane ? [lane] : [];
   });

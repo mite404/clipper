@@ -1386,6 +1386,19 @@ describe('source insertion targets', () => {
     );
     const voice = { kind: 'audio' as const, hasAudio: true };
     expect(ids(sourceLanes(DEFAULT_TRACKS, voice, none, true, 'camera'))).toEqual(['voice']);
+    // A target whose ID now names a lane of the other kind is no target.
+    const reused = DEFAULT_TRACKS.map((t) =>
+      t.id === 'music'
+        ? { id: 'music', label: 'Overlay', kind: 'visual' as const, role: 'screen' as const }
+        : t,
+    );
+    expect(ids(sourceLanes(reused, voice, { video: null, audio: 'music' }, true))).toEqual([
+      'voice',
+    ]);
+    expect(liveTargets(reused, { video: null, audio: 'music' })).toEqual({
+      video: null,
+      audio: null,
+    });
     // No lane of a kind gives no part.
     const visual = DEFAULT_TRACKS.filter((t) => t.kind === 'visual');
     expect(ids(sourceLanes(visual, voice, none, true))).toEqual([]);

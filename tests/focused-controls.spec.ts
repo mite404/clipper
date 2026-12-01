@@ -102,9 +102,9 @@ test('checkbox Enter toggles, select Enter opens its picker, and Space stays tra
     await track.focus();
     await page.keyboard.press('Enter');
     await expect(track).toHaveValue('screen');
-    // Targets list like the timeline rows, frontmost visual first, so Screen's next option is audio.
-    await page.keyboard.press('ArrowDown');
-    await expect(track).toHaveValue('voice');
+    // The silent take lists video lanes frontmost first, so Screen's previous option is Talking head.
+    await page.keyboard.press('ArrowUp');
+    await expect(track).toHaveValue('camera');
   } else {
     // The ui-sdk list is the picker: Enter opens it, Escape closes it and keeps the choice.
     const list = page.locator('[data-slot="select-content"][data-open]');
@@ -115,12 +115,12 @@ test('checkbox Enter toggles, select Enter opens its picker, and Space stays tra
     await expect(track).toBeFocused();
     await expectChoice(track, 'screen');
     await expect(state).toHaveText('Paused');
-    // Targets list like the timeline rows, frontmost visual first, so Screen's next option is audio.
+    // The silent take lists video lanes frontmost first, so Screen's previous option is Talking head.
     await page.keyboard.press('Enter');
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Enter');
     await expect(list).toHaveCount(0);
-    await expectChoice(track, 'voice');
+    await expectChoice(track, 'camera');
     await expect(track).toBeFocused();
   }
   await expect(state).toHaveText('Paused');
