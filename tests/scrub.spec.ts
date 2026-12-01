@@ -576,3 +576,25 @@ test.describe('with a touchscreen', () => {
     await expect(undo(page)).toBeDisabled();
   });
 });
+
+test.describe('with a touchscreen on the held fader', () => {
+  test.use({ hasTouch: true });
+
+  test('a touch on the fader a mouse holds is refused, and the drag stays one step', async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+    const { fader: voice, to } = await holdFader(page, 'Voiceover gain');
+    await to('-6.0 dB');
+    const box = (await voice.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * 0.1);
+    await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+    await to('-3.0 dB');
+    await page.mouse.up();
+    await expect(voice).toHaveAttribute('aria-valuetext', '-3.0 dB');
+    await undo(page).click();
+    await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+    await expect(undo(page)).toBeDisabled();
+  });
+});

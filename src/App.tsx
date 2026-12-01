@@ -1199,9 +1199,9 @@ export function Inspector({
   duration: number;
   /** A label drag starts and ends: its edits apply live and the app records them as one undo step. */
   onScrubStart?: (owner: Element, pointerId: number) => void;
-  onScrubEnd?: (canceled: boolean, owner: Element) => void;
+  onScrubEnd?: (canceled: boolean, pointerId: number) => void;
   /** Runs a change from `owner`, so the app can tell the drag's own moves from other edits. */
-  onScrubMove?: (apply: () => void, owner: Element) => void;
+  onScrubMove?: (apply: () => void, owner: Element, pointerId: number) => void;
   /** The background image control, shown under the backdrop colours. */
   background?: ReactNode;
   children?: ReactNode;
@@ -1897,31 +1897,45 @@ export function App() {
   // other edit, Undo included, ends it first, and it then ignores moves until release (`over`).
   // `latest` is the last edit it made. No merging or rebasing: what ended it stays its own step.
   // A drag owns one control (`owner`) and the pointer that pressed it.
-  const scrubbing = useRef<{ from: Edit; latest: Edit; over: boolean; owner: Element } | null>(
-    null,
-  );
-  // Controls whose drag ended, by another edit or a newer press, while their pointer is still
-  // down: their moves change nothing until that pointer releases.
-  const ended = useRef(new Set<Element>());
+  const scrubbing = useRef<{
+    from: Edit;
+    latest: Edit;
+    over: boolean;
+    owner: Element;
+    pointerId: number;
+  } | null>(null);
+  // Pointers whose drag ended, by another edit or a newer press, or that a held control refused:
+  // their moves change nothing until that pointer releases, whatever other pointers do.
+  const ignored = useRef(new Set<number>());
   // True while one of the drag's own moves runs.
   const moving = useRef(false);
-  const scrubStart = (owner: Element, pointerId: number) => {
-    // A press while another drag is open commits that drag first, never replacing it silently.
-    const { now } = endScrub(); // → the edit the new drag starts from
-    ended.current.delete(owner);
-    const session = { from: now, latest: now, over: false, owner };
-    scrubbing.current = session;
-    // Its own pointer's release anywhere ends the drag, even after its control unmounted mid-drag;
-    // another pointer's release ends nothing.
+  // Runs `done` once on this pointer's release or cancel anywhere, even after its control
+  // unmounted mid-drag; another pointer's release runs nothing.
+  const onRelease = (pointerId: number, done: () => void) => {
     const off = new AbortController();
     const release = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
       off.abort();
-      if (scrubbing.current === session) scrubEnd(false, owner);
-      ended.current.delete(owner);
+      done();
     };
     window.addEventListener('pointerup', release, { signal: off.signal });
     window.addEventListener('pointercancel', release, { signal: off.signal });
+  };
+  const scrubStart = (owner: Element, pointerId: number) => {
+    const live = scrubbing.current;
+    // A control a live drag holds refuses any other pointer: its press, moves and release.
+    if (live?.owner === owner && !live.over) {
+      ignored.current.add(pointerId);
+      return onRelease(pointerId, () => ignored.current.delete(pointerId));
+    }
+    // A press while another drag is open commits that drag first, never replacing it silently.
+    const { now } = endScrub(); // → the edit the new drag starts from
+    const session = { from: now, latest: now, over: false, owner, pointerId };
+    scrubbing.current = session;
+    onRelease(pointerId, () => {
+      if (scrubbing.current === session) scrubEnd(false, pointerId);
+      ignored.current.delete(pointerId);
+    });
   };
   // Ends a live drag: one step from its start value, or at net zero none and the start edit back,
   // so the project reads as saved. `now` is the edit after it and `step` the step it made.
@@ -1929,7 +1943,7 @@ export function App() {
     const drag = scrubbing.current;
     if (!drag || drag.over) return { now: editRef.current };
     drag.over = true;
-    ended.current.add(drag.owner);
+    ignored.current.add(drag.pointerId);
     gesture.current = null;
     if (classifyChange(drag.from, drag.latest, null, 0).kind === 'none') {
       setEdit(drag.from);
@@ -1938,9 +1952,9 @@ export function App() {
     setHistory((previous) => [...previous.slice(-49), drag.from]);
     return { now: drag.latest, step: drag.from };
   }
-  const scrubEnd = (canceled: boolean, owner: Element) => {
+  const scrubEnd = (canceled: boolean, pointerId: number) => {
     const drag = scrubbing.current;
-    if (drag?.owner !== owner) return;
+    if (drag?.pointerId !== pointerId) return;
     // A cancelled drag ends at its start value: no step, and the start edit back.
     if (canceled) drag.latest = drag.from;
     endScrub();
@@ -1952,10 +1966,11 @@ export function App() {
     endScrub();
     setRecordingGain(db);
   };
-  // A change from the open drag's control is its move; an ended drag's control changes nothing
-  // until its release; any other control's change is an edit of its own.
-  const scrubMove = (apply: () => void, owner: Element) => {
-    if (ended.current.has(owner)) return;
+  // A change from the open drag's control is its move; an ignored pointer's changes nothing until
+  // its release; any other control's change is an edit of its own. `pointerId` is the pointer
+  // that last acted on `owner`, NaN when none did (a value set by code).
+  const scrubMove = (apply: () => void, owner: Element, pointerId: number) => {
+    if (ignored.current.has(pointerId)) return;
     if (scrubbing.current?.owner !== owner) return apply();
     moving.current = true;
     try {
