@@ -4180,10 +4180,17 @@ body:has(dialog:modal, [data-slot$='dialog-content']:popover-open) [data-slot='t
   }
 }
 
-/* An enabled solo is temporary: yellow, and blinking as a reminder, on every solo toggle. */
+/* An enabled solo is temporary: a yellow glyph at full contrast on a pulsing yellow wash and ring,
+ * as a reminder, on every solo toggle. */
 .icon-button[data-solo][aria-pressed='true'] {
   color: #facc15;
-  animation: rec-pulse 1s ease-in-out infinite;
+  animation: solo-pulse 1s ease-in-out infinite;
+}
+@keyframes solo-pulse {
+  50% {
+    background: rgb(250 204 21 / 20%);
+    box-shadow: inset 0 0 0 1px rgb(250 204 21 / 60%);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .icon-button[data-solo][aria-pressed='true'] {

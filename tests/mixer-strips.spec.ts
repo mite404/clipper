@@ -520,14 +520,51 @@ test('a track fader at its bottom stop reads -inf and adds nothing to the export
   await expect(music).toHaveAttribute('aria-valuetext', '-inf');
 });
 
-test('an enabled solo blinks yellow on the strip and the lane header, steady under reduced motion', async ({
+test('an enabled solo pulses yellow on the strip and the lane header at 3:1 or more throughout', async ({
   page,
 }) => {
   await openEditor(page);
+  // The glyph's contrast against what is behind it, at four phases of the pulse: the button's own
+  // background and opacity composited over its ancestors', as the screen shows them.
   const look = (button: ReturnType<Page['getByRole']>) =>
     button.evaluate((el) => {
+      const context = document.createElement('canvas').getContext('2d', {
+        willReadFrequently: true,
+      })!;
+      context.canvas.width = context.canvas.height = 1;
+      const fill = (color: string, alpha = 1) => {
+        context.globalAlpha = alpha;
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      };
+      const luminance = (paint: () => void) => {
+        paint();
+        const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+        const f = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const ancestors: Element[] = [];
+      for (let node = el.parentElement; node; node = node.parentElement) ancestors.unshift(node);
+      const animation = el.getAnimations()[0];
+      const contrasts = [0, 0.25, 0.5, 0.75].map((phase) => {
+        if (animation) {
+          animation.pause();
+          animation.currentTime = phase * Number(animation.effect!.getTiming().duration);
+        }
+        const style = getComputedStyle(el);
+        const opacity = Number(style.opacity);
+        const behind = () => {
+          fill('#000');
+          for (const node of ancestors) fill(getComputedStyle(node).backgroundColor);
+          fill(style.backgroundColor, opacity);
+        };
+        const back = luminance(behind);
+        const glyph = luminance(() => (behind(), fill(style.color, opacity)));
+        return (Math.max(back, glyph) + 0.05) / (Math.min(back, glyph) + 0.05);
+      });
+      animation?.play();
       const style = getComputedStyle(el);
-      return { color: style.color, animation: style.animationName };
+      return { color: style.color, animation: style.animationName, contrasts };
     });
   const header = page.getByRole('button', { name: 'Solo Voiceover' }).first();
   const quiet = await look(header);
@@ -537,11 +574,15 @@ test('an enabled solo blinks yellow on the strip and the lane header, steady und
   expect(on.color).not.toBe(quiet.color);
   expect(on.color).toBe('rgb(250, 204, 21)');
   expect(on.animation).not.toBe('none');
+  for (const contrast of on.contrasts) expect(contrast).toBeGreaterThanOrEqual(3);
   await mixerToggle(page).click();
   const strip = page.getByTestId('mixer-voice').getByRole('button', { name: 'Unsolo Voiceover' });
-  expect(await look(strip)).toEqual(on);
+  const onStrip = await look(strip);
+  expect(onStrip).toMatchObject({ color: on.color, animation: on.animation });
+  for (const contrast of onStrip.contrasts) expect(contrast).toBeGreaterThanOrEqual(3);
+  console.log(JSON.stringify({ soloContrast: { header: on.contrasts, strip: onStrip.contrasts } }));
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await look(strip)).toEqual({ color: on.color, animation: 'none' });
+  expect(await look(strip)).toMatchObject({ color: on.color, animation: 'none' });
 });
 
 test('a legacy -24 dB gain reopens audible, and Home or ArrowDown reaches -inf', async ({
