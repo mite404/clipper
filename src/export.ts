@@ -176,6 +176,18 @@ async function mixAudio(
   return mixer.startRendering();
 }
 
+// The clips a render opens: none hidden, none on a hidden layer, so their media and cursors are
+// never decoded. Audio tracks have no eye, so their clips always stay.
+const rendered = (clips: Clip[], tracks: TrackDef[]) => {
+  const shown = new Set(shownTracks(tracks).map((t) => t.id));
+  const known = new Set(tracks.map((t) => t.id));
+  return clips.filter((clip) => !clip.hidden && (shown.has(clip.track) || !known.has(clip.track)));
+};
+
+// The assets those clips use: only their cursors are decoded.
+const usedBy = (clips: Clip[], assets: Asset[]) =>
+  assets.filter((asset) => clips.some((clip) => clip.assetId === asset.id));
+
 const isVisual = (tracks: TrackDef[], clip: Clip) =>
   tracks.some((t) => t.id === clip.track && t.kind === 'visual');
 
@@ -465,7 +477,7 @@ export async function renderFrameImage({
   const check = () => signal?.throwIfAborted();
   check();
   const frames = Math.max(0, ...clips.map((clip) => clip.start + clip.duration));
-  clips = clips.filter((clip) => !clip.hidden); // hidden clips keep the length, nothing else
+  clips = rendered(clips, tracks); // hidden clips and layers keep the length, nothing else
   if (frames <= 0) throw new Error('Add clips before copying a frame.');
   if (!Number.isInteger(frame) || frame < 0 || frame >= frames)
     throw new Error('That frame is outside the timeline.');
@@ -479,7 +491,7 @@ export async function renderFrameImage({
   const images = new Map<string, ImageBitmap>();
   try {
     const visible = clips.filter((clip) => isVisual(tracks, clip) && covers(clip, frame));
-    const cursorImages = await decodeCursorImages(assets);
+    const cursorImages = await decodeCursorImages(usedBy(clips, assets));
     await loadCaptionFont(captions);
     await openInputs(inputs, images, visible, assets, check, signal);
     const layers: Layer[] = [];
@@ -545,7 +557,7 @@ export async function renderVideo({
   check();
   const { height, scale } = rasterSize(width, layout);
   const frames = Math.max(0, ...clips.map((clip) => clip.start + clip.duration));
-  clips = clips.filter((clip) => !clip.hidden); // hidden clips keep the length, nothing else
+  clips = rendered(clips, tracks); // hidden clips and layers keep the length, nothing else
   if (!Number.isInteger(frames) || frames <= 0) throw new Error('Add clips before exporting.');
   const rate = outputRate(fps); // → exact p/q
   const samples = outputFrames(frames, rate);
@@ -621,7 +633,7 @@ export async function renderVideo({
   const images = new Map<string, ImageBitmap>();
   const iterators: Frames[] = [];
   try {
-    const cursorImages = await decodeCursorImages(assets);
+    const cursorImages = await decodeCursorImages(usedBy(clips, assets));
     await loadCaptionFont(captions);
     await openInputs(inputs, images, clips, assets, check, signal);
     const mixed = audio && (await mixAudio(inputs, audioClips, gains, pans, frames, check));

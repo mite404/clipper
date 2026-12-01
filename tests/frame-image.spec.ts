@@ -720,3 +720,85 @@ test('a hidden layer paints no clip, mask, shadow or cursor, and the others stil
   expect(near(result.hidden[2], backdrop, 6)).toBe(true);
   expect(near(result.hidden[3], [16, 24, 27], 6)).toBe(true);
 });
+
+test('Copy frame and export skip a hidden layer before opening its media or cursors', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await buildFixture(page);
+  const result = await page.evaluate(async () => {
+    const w = window as unknown as FrameWindow;
+    const exportModule = '/src/export.ts',
+      modelModule = '/src/timeline-model.ts',
+      bunnyModule = '/node_modules/mediabunny/dist/bundles/mediabunny.mjs';
+    const { renderFrameImage, renderVideo } = await import(exportModule);
+    const { DEFAULT_TRACKS } = await import(modelModule);
+    const { Input, BlobSource, ALL_FORMATS } = await import(bunnyModule);
+    const good = w.__fx.asset as { id: string; cursor: { recording: { assets: object[] } } };
+    const screen = w.__fx.clips as object[]; // → the good asset over frames 0 to 18
+    const hide = (id: string) =>
+      DEFAULT_TRACKS.map((t: { id: string }) => (t.id === id ? { ...t, hidden: true } : t));
+    // A still whose bytes no browser decodes, and a video whose cursor PNG is garbage.
+    const still = {
+      ...good,
+      id: 'broken-still',
+      kind: 'image',
+      cursor: undefined,
+      url: URL.createObjectURL(new Blob(['not a png'], { type: 'image/png' })),
+    };
+    const cursed = {
+      ...good,
+      id: 'broken-cursor',
+      cursor: {
+        ...good.cursor,
+        recording: {
+          ...good.cursor.recording,
+          assets: good.cursor.recording.assets.map((a) => ({
+            ...a,
+            imageDataUrl: 'data:image/png;base64,AAAA',
+          })),
+        },
+      },
+    };
+    const cases = {
+      // The still runs past the screen: the edit stays 30 frames long.
+      still: {
+        assets: [good, still],
+        tracks: hide('camera'),
+        clips: [
+          ...screen,
+          { id: 's', assetId: 'broken-still', track: 'camera', start: 0, duration: 30, offset: 0 },
+        ],
+      },
+      // The cursed clip is on the hidden screen; the good asset still paints on the camera.
+      cursor: {
+        assets: [good, cursed],
+        tracks: hide('screen'),
+        clips: [
+          { id: 'x', assetId: 'broken-cursor', track: 'screen', start: 0, duration: 30, offset: 0 },
+          { id: 'c', assetId: good.id, track: 'camera', start: 0, duration: 18, offset: 0 },
+        ],
+      },
+    };
+    const out: Record<string, unknown> = {};
+    for (const [name, edit] of Object.entries(cases)) {
+      const base = { ...edit, layout: w.__fx.layout, zooms: [], width: 1920 };
+      const run = async () => {
+        const png = await renderFrameImage({ ...base, frame: 2 });
+        const video = await renderVideo({
+          ...base,
+          muted: [],
+          format: 'webm',
+          onProgress: () => {},
+        });
+        const input = new Input({ source: new BlobSource(video), formats: ALL_FORMATS });
+        return { png: png.size > 0, seconds: await input.computeDuration() };
+      };
+      out[name] = await run().catch((error: Error) => error.message);
+    }
+    return out;
+  });
+  // Both render, at the whole edit's 30 frames (1 s).
+  const rendered = { png: true, seconds: expect.closeTo(1, 1) };
+  expect(result).toEqual({ still: rendered, cursor: rendered });
+});

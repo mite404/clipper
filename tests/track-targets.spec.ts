@@ -382,8 +382,9 @@ const previewShowsBackdrop = async (page: Page, spots: Spot[]) => {
   );
   return near(at, backdrop);
 };
-const eye = (page: Page, verb: 'Hide' | 'Show', label: string) =>
-  page.getByRole('button', { name: `${verb} ${label}`, exact: true });
+// The eye keeps one name; aria-pressed true means the layer is hidden.
+const eye = (page: Page, label: string) =>
+  page.getByRole('button', { name: `Hide ${label}`, exact: true });
 
 test.describe('the layer eye', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
@@ -405,8 +406,16 @@ test.describe('the layer eye', () => {
       ] as Spot;
     });
     const spots: Spot[] = [centre, [0.005, 0.01]];
-    await eye(page, 'Hide', 'Talking head').click();
-    await expect(eye(page, 'Show', 'Talking head')).toHaveAttribute('aria-pressed', 'true');
+    await eye(page, 'Talking head').click();
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Show Talking head' })).toHaveCount(0);
+    // Keyboard: Enter on the focused eye shows it again under the same name, then hides it.
+    await eye(page, 'Talking head').focus();
+    await page.keyboard.press('Enter');
+    await expect(eye(page, 'Talking head')).toBeFocused();
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Enter');
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(true);
 
     await page.getByRole('button', { name: 'Copy frame', exact: true }).click();
@@ -433,10 +442,10 @@ test.describe('the layer eye', () => {
     // One Undo shows it again.
     await undo(page).click();
     await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(false);
-    await expect(eye(page, 'Hide', 'Talking head')).toHaveAttribute('aria-pressed', 'false');
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'false');
 
     // Save and reopen keep it hidden, in a version 4 registry.
-    await eye(page, 'Hide', 'Talking head').click();
+    await eye(page, 'Talking head').click();
     const saved = await savedProject(page);
     expect(saved.version).toBe(4);
     expect(saved.tracks.find((t: { id: string }) => t.id === 'camera')).toMatchObject({
@@ -452,12 +461,12 @@ test.describe('the layer eye', () => {
     };
     await reopen(saved);
     await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(true);
-    await expect(eye(page, 'Show', 'Talking head')).toBeVisible();
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'true');
     // A legacy file, with no registry, opens every layer visible.
     expect(legacy.version).toBeLessThan(4);
     page.once('dialog', (dialog) => dialog.accept());
     await reopen(legacy);
     await expect.poll(() => previewShowsBackdrop(page, spots)).toBe(false);
-    await expect(eye(page, 'Hide', 'Talking head')).toBeVisible();
+    await expect(eye(page, 'Talking head')).toHaveAttribute('aria-pressed', 'false');
   });
 });

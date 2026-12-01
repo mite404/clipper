@@ -127,11 +127,12 @@ function LayerEye({
 }) {
   if (track.kind !== 'visual' || !onHideTrack) return null;
   const { hidden, label, id } = track;
-  const [verb, Icon] = hidden ? (['Show', EyeOff] as const) : (['Hide', Eye] as const);
+  const Icon = hidden ? EyeOff : Eye;
+  // One stable name: pressed means hidden, so a screen reader hears "Hide …, pressed".
   return (
     <IconButton
       data-eye
-      label={`${verb} ${label}`}
+      label={`Hide ${label}`}
       aria-pressed={Boolean(hidden)}
       onClick={() => onHideTrack(id)}
     >
