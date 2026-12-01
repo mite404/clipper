@@ -305,3 +305,64 @@ for (const [width, height, preview] of [
       description: `one real ${width} × ${height} WebM render`,
     });
   });
+
+// The preview's colour at the centre of a mask, read off the screen: the worker owns the canvas.
+async function maskColour(page: Page, mask = 'screen-mask') {
+  const box = (await page.getByTestId(mask).boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const png = await page.screenshot({ clip: { x, y, width: 2, height: 2 } });
+  return page.evaluate(async (data) => {
+    const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+    const bitmap = await createImageBitmap(blob);
+    const paint = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+    paint.drawImage(bitmap, 0, 0);
+    return [...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, png.toString('base64'));
+}
+const near = (actual: number[], expected: number[]) =>
+  actual.every((value, index) => Math.abs(value - expected[index]) <= 24);
+
+// A one-still project: its clip and asset IDs stay the same whatever the colour.
+const stillProject = (page: Page, colour: string) =>
+  page.evaluate((colour) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    const paint = canvas.getContext('2d')!;
+    paint.fillStyle = colour;
+    paint.fillRect(0, 0, 640, 360);
+    return JSON.stringify({
+      version: 3,
+      fps: 30,
+      clips: [{ id: 'a', assetId: 'still', track: 'screen', start: 0, duration: 90, offset: 0 }],
+      zooms: [],
+      muted: [],
+      layout: { radius: 0, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50 },
+      media: [{ id: 'still', kind: 'image', name: 'still.png', data: canvas.toDataURL() }],
+    });
+  }, colour);
+
+const openProject = async (page: Page, text: string) => {
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'still.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(text),
+  });
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
+};
+
+test('a reopened project with the same clip and asset IDs shows its own picture', async ({
+  page,
+}) => {
+  page.on('dialog', (dialog) => void dialog.accept());
+  await openEditor(page);
+  for (const [colour, rgb] of [
+    ['#ff0000', [255, 0, 0]],
+    ['#00ff00', [0, 255, 0]],
+    ['#0000ff', [0, 0, 255]],
+  ] as const) {
+    await openProject(page, await stillProject(page, colour));
+    await page.getByRole('slider', { name: 'Timeline playhead' }).fill('42');
+    await expect.poll(async () => near(await maskColour(page), [...rgb])).toBe(true);
+  }
+});

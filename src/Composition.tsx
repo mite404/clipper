@@ -191,22 +191,31 @@ function TrackBus({
   );
 }
 
-// A still posts its picture once it has loaded.
-function feedStill(media: HTMLImageElement, clip: string, worker: Worker) {
-  const send = () =>
-    void createImageBitmap(media).then((picture) =>
-      worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]),
-    );
-  if (media.complete) send();
-  else media.addEventListener('load', send, { once: true });
+// A picture's key: its clip and source, so a reopened project that reuses a clip ID never shows
+// the last project's picture.
+const pictureKey = (clip: Clip, asset: Asset) => `${clip.id} ${asset.url}`;
+
+// A still posts its picture each time a source loads. A bitmap whose element has moved on to
+// another source while it decoded is stale, and is dropped.
+function feedStill(media: HTMLImageElement, worker: Worker) {
+  const send = () => {
+    const clip = media.dataset.picture!;
+    void createImageBitmap(media).then((picture) => {
+      if (media.dataset.picture !== clip) return picture.close();
+      worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
+    });
+  };
+  if (media.complete && media.naturalWidth) send();
+  media.addEventListener('load', send);
 }
 
 // A video posts a frame each time it presents one; a paused video presents none, so a load or a
 // seek posts the frame it settles on too.
-function feedVideo(media: HTMLVideoElement, clip: string, worker: Worker) {
+function feedVideo(media: HTMLVideoElement, worker: Worker) {
   const post = () => {
     if (media.readyState < 2) return;
     const picture = new VideoFrame(media);
+    const clip = media.dataset.picture!;
     worker.postMessage({ clip, picture } satisfies PreviewMessage, [picture]);
   };
   const next = () => {
@@ -220,16 +229,16 @@ function feedVideo(media: HTMLVideoElement, clip: string, worker: Worker) {
   post();
 }
 
-// The posts that keep the preview worker's pictures current. Each element is wired once, by its
-// `data-picture`.
+// The posts that keep the preview worker's pictures current. Each element is wired once; it
+// reads its `data-picture` key when it posts.
 function feed(root: Element, worker: Worker, fed: WeakSet<Element>) {
   for (const media of root.querySelectorAll<HTMLVideoElement | HTMLImageElement>(
     '[data-picture]',
   )) {
     if (fed.has(media)) continue;
     fed.add(media);
-    const wire = media instanceof HTMLImageElement ? feedStill : feedVideo;
-    wire(media as HTMLImageElement & HTMLVideoElement, media.dataset.picture!, worker);
+    if (media instanceof HTMLImageElement) feedStill(media, worker);
+    else feedVideo(media, worker);
   }
 }
 
@@ -288,7 +297,8 @@ function PreviewCanvas({
       if (!asset || !visual || !covers(clip, frame)) return [];
       const { width, height } = asset;
       const sizing = { fit: clip.fit, scale: clip.scale };
-      return [{ clip: clip.id, track: clip.track, sizing, size: { width, height } }];
+      const key = pictureKey(clip, asset);
+      return [{ clip: key, track: clip.track, sizing, size: { width, height } }];
     });
     const state: PreviewState = {
       layout,
@@ -301,7 +311,10 @@ function PreviewCanvas({
       }),
       captions,
       frame,
-      clips: clips.map((clip) => clip.id),
+      clips: clips.flatMap((clip) => {
+        const asset = assets.find((a) => a.id === clip.assetId);
+        return asset ? [pictureKey(clip, asset)] : [];
+      }),
       width: size.width,
       height: size.height,
     };
@@ -437,10 +450,15 @@ export function Composition({
                         postmountFor={30}
                       >
                         {asset.kind === 'image' ? (
-                          <Img data-picture={clip.id} src={asset.url} alt="" style={style} />
+                          <Img
+                            data-picture={pictureKey(clip, asset)}
+                            src={asset.url}
+                            alt=""
+                            style={style}
+                          />
                         ) : (
                           <Video
-                            data-picture={clip.id}
+                            data-picture={pictureKey(clip, asset)}
                             src={asset.url}
                             trimBefore={clip.offset}
                             muted

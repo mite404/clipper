@@ -7,7 +7,7 @@ import type { CursorFrame } from './cursor-render';
 import { stageSize, type Layout } from './stage';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
-import type { Clip, TrackDef } from './timeline-model';
+import type { TrackDef } from './timeline-model';
 
 type Picture = VideoFrame | ImageBitmap;
 /** One covering clip: which picture to draw, on which track, sized as export sizes it. */
@@ -22,8 +22,8 @@ export type PreviewState = {
   cursors: CursorFrame[];
   captions?: Captions;
   frame: number;
-  /** Every clip ID in the edit: pictures of any other clip are closed. */
-  clips: Clip['id'][];
+  /** Every picture key in the edit, a clip with its source: pictures of any other are closed. */
+  clips: string[];
   /** The backing size: the output divided by the preview quality. */
   width: number;
   height: number;
