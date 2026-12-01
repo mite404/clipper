@@ -297,8 +297,11 @@ function carry(
   const cut = part(caption, id, frames.start, frames.end);
   if (!cut) return undefined;
   // Unclamped: a caption beyond the footage keeps its timing relative to the clip, not the out point.
-  const place = (frame: number) =>
-    Math.round(timelineAt(to, splitOffset(before, frame - before.start)));
+  // A frame exactly at the clip's end is its true out point, which rounding can have moved off the
+  // speed line; only a frame really off the footage is extrapolated. (The start is exact already.)
+  const source = (frame: number) =>
+    frame === endOf(before) ? outPoint(before) : splitOffset(before, frame - before.start);
+  const place = (frame: number) => Math.round(timelineAt(to, source(frame)));
   const [from, to2] = [place(cut.start), place(endOf(cut))];
   const [start, end] = [Math.max(0, from), Math.min(MAX_FRAMES, to2)];
   if (end <= start) return undefined;

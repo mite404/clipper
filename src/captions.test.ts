@@ -21,6 +21,7 @@ import {
   MAX_FRAMES,
   clipPiece,
   insertClip,
+  retimeClips,
   overwrite,
   splitClip,
   trimClip,
@@ -1010,5 +1011,24 @@ describe('followClips on a retimed clip', () => {
     expect(spans(followClips([linked('a', 5, 4)], [six], [clip('v', 0, 6)]))).toEqual([
       ['a', 10, 18, 'a b c d'],
     ]);
+  });
+
+  it('keeps a neighbour through a retime round trip: clip ends map to the true out point', () => {
+    const base = clip('v', 0, 5);
+    // 2x rounds the clip to 3 frames (5 source frames), so its end must map back to source 5, not 6.
+    // 0.5x doubles it; the neighbour sits just past the clip's end at each speed.
+    for (const [speed, after] of [
+      [2, 5],
+      [0.5, 10],
+    ]) {
+      const items = [linked('a', 0, 5), cap('n', after, 1, 'x')];
+      const there = retimeClips([base], 'v', speed);
+      const back = retimeClips(there, 'v', 1);
+      const end = followClips(followClips(items, [base], there), there, back);
+      expect(spans(end).map(([id, start, stop]) => [id, start, stop])).toEqual([
+        ['a', 0, 5],
+        ['n', after, after + 1],
+      ]);
+    }
   });
 });
