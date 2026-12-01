@@ -280,9 +280,11 @@ export function covers(span: { start: number; duration: number }, frame: number)
 /**
  * Retime a clip, and with `linking` on the members of its link, to a speed. Each keeps its source
  * range and takes the length that speed gives it, a slowdown growing only as far as the nearest
- * following clip on its track and the 24-hour cap allow; a linked pair takes the least room of its
- * members, so they stay in step. Returns the same list for no such clip or no change of speed.
- * Locked lanes and stills are the caller's to refuse.
+ * following clip on its track and the 24-hour cap allow. Members that ended together take the
+ * earliest of their new ends, so they keep ending together. A member already at the speed is not
+ * rewritten: it constrains the others' shared end but is never shortened itself. Returns the same
+ * list for no such clip or when every member is already at the speed. Locked lanes and stills are
+ * the caller's to refuse, and the lock check must cover every member that would change.
  * @throws {RangeError} When the speed is outside `SPEED_LIMITS`.
  */
 export function retimeClips(clips: Clip[], id: string, speed: number, linking = true): Clip[] {
@@ -302,9 +304,9 @@ export function retimeClips(clips: Clip[], id: string, speed: number, linking = 
         .filter((c) => c !== member && c.track === member.track && c.start > member.start)
         .map((c) => c.start - member.start),
     );
-  // Where each member would end on its own, held to its room. Members that ended together keep
-  // ending together: they take the earliest of those ends, one boundary for the lot, not a
-  // rounding apiece. Starts never move, so no member runs into what follows it.
+  // Where each member would end on its own, held to its room; a member already at the speed
+  // keeps its end. Members that ended together take the earliest of those ends, one boundary for
+  // the lot, not a rounding apiece. Starts never move, so none runs into what follows it.
   const own = new Map(
     group.map((m) => [
       m,
