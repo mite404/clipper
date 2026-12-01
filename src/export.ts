@@ -204,12 +204,18 @@ type Layer = {
   sizing: Pick<Clip, 'fit' | 'scale'>;
 };
 
+// The output widths each aspect renders at; the height follows from the stage's ratio.
+const WIDTHS: Record<NonNullable<Layout['aspect']> | 'wide', readonly number[]> = {
+  wide: [1920, 3840],
+  square: [1080],
+  vertical: [1080],
+};
+
 function rasterSize(width: keyof typeof OUTPUT_SIZES, layout: Layout) {
-  const output = OUTPUT_SIZES[width];
   const stage = stageSize(layout);
-  if (!output || width * stage.height !== output.height * stage.width)
+  if (!WIDTHS[layout.aspect ?? 'wide'].includes(width))
     throw new Error('Output resolution must match the layout aspect.');
-  return { height: output.height, scale: width / stage.width };
+  return { height: (width * stage.height) / stage.width, scale: width / stage.width };
 }
 
 // Paint one composition frame in stage pixels: backdrop, then each visual track back to front in

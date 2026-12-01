@@ -383,6 +383,47 @@ test('renders square pixels with a projected custom mask and uniform source cove
   expect(near(px[2], [23, 35, 36], 6)).toBe(true);
 });
 
+test('renders a vertical layout at 1080 × 1920 with the panels stacked', async ({ page }) => {
+  await buildFixture(page);
+  // Points on the 720 × 1280 vertical stage; __read reads in 1280-wide units of the image.
+  const at = ([x, y]: [number, number]): [number, number] => [(x * 16) / 9, (y * 16) / 9];
+  const layout = {
+    aspect: 'vertical',
+    radius: 0,
+    swapped: true,
+    screenX: 25,
+    screenY: 80,
+    cameraX: 50,
+    cameraY: 50,
+  };
+  const { w, h, px } = await renderAt(
+    page,
+    4,
+    [
+      [3, 3],
+      [360, 200],
+      [360, 434],
+      [100, 1000],
+    ].map((p) => at(p as [number, number])),
+    { width: 1080, layout },
+  );
+  expect([w, h]).toEqual([1080, 1920]);
+  expect(near(px[0], [23, 35, 36], 6)).toBe(true); // → backdrop
+  expect(near(px[1], [16, 24, 27], 6)).toBe(true); // → empty camera on top, swapped
+  expect(near(px[2], [23, 35, 36], 6)).toBe(true); // → the gap between the stacked panels
+  expect(near(px[3], hue(sourceOf(4)))).toBe(true); // → screen below
+  // A width the aspect has no preset for is refused, not stretched.
+  const refused = await page.evaluate(
+    (layout) =>
+      (window as unknown as FrameWindow).__render({ frame: 4, width: 1920, layout }).then(
+        () => 'rendered',
+        (error: Error) => error.message,
+      ),
+    layout,
+  );
+  expect(refused).toBe('Output resolution must match the layout aspect.');
+});
+
 test('draws the rotated cursor about its hotspot and nothing without rotation', async ({
   page,
 }) => {
