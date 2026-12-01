@@ -29,6 +29,7 @@ import {
   type OutputFps,
   type ZoomCurve,
 } from './timeline-model';
+import { SOURCE_GRID, SPEED_LIMITS, onSourceGrid, outPoint } from './retime';
 import { parseCursorTrack, type CursorTrack } from './cursor';
 import { screenTracks } from './cursor-render';
 import type { Transcript } from './transcribe';
@@ -70,6 +71,16 @@ function string(value: unknown, field: string): string {
 function number(value: unknown, field: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
     throw new Error(`${field} must be a finite number between ${min} and ${max}.`);
+  return value;
+}
+
+// A source position: whole frames in legacy files, fractional after a split at a speed.
+function sourceFrame(value: unknown, field: string): number {
+  return gridded(number(value, field, 0, Number.MAX_SAFE_INTEGER), field);
+}
+
+function gridded(value: number, field: string): number {
+  if (!onSourceGrid(value)) throw new Error(`${field} must be a multiple of 1/${SOURCE_GRID}.`);
   return value;
 }
 
@@ -290,6 +301,34 @@ function clipSizing(item: Record<string, unknown>, at: string): Pick<Clip, 'fit'
   return { ...(item.fit !== undefined && { fit: item.fit }), ...(scale !== 1 && { scale }) };
 }
 
+// A clip's speed and cut-back out point, both optional so unretimed clips open and save as ever.
+// Speed 1 and an out point equal to `offset + duration * speed` mean nothing and are never kept.
+// An out point comes from rounding or a neighbour's cut, so it sits within one speed step of the
+// natural one and after the in point.
+function clipSpeed(
+  item: Record<string, unknown>,
+  offset: number,
+  duration: number,
+  at: string,
+): Pick<Clip, 'speed' | 'sourceEnd'> {
+  const speed =
+    item.speed === undefined
+      ? 1
+      : number(item.speed, `${at}.speed`, SPEED_LIMITS.min, SPEED_LIMITS.max);
+  if (!onSourceGrid(speed)) throw new Error(`${at}.speed must be a multiple of 1/${SOURCE_GRID}.`);
+  const natural = outPoint({ start: 0, offset, duration, speed });
+  let sourceEnd: number | undefined;
+  if (item.sourceEnd !== undefined) {
+    const end = sourceFrame(item.sourceEnd, `${at}.sourceEnd`);
+    if (end <= offset || Math.abs(end - natural) > speed)
+      throw new Error(
+        `${at}.sourceEnd must be after the offset and within one speed step of its length.`,
+      );
+    if (end !== natural) sourceEnd = end;
+  }
+  return { ...(speed !== 1 && { speed }), ...(sourceEnd !== undefined && { sourceEnd }) };
+}
+
 // A hidden clip saves `hidden: true`; a shown one carries nothing, so older files open unchanged.
 function clipHidden(value: unknown, at: string): Pick<Clip, 'hidden'> {
   if (value === undefined) return {};
@@ -458,9 +497,11 @@ export function parseProject(text: string): {
     if (!mediaIds.has(assetId)) throw new Error(`Clip ${id} references missing media ${assetId}.`);
     const start = frame(item.start, `clips[${i}].start`);
     const duration = frame(item.duration, `clips[${i}].duration`, 1);
-    const offset = frame(item.offset, `clips[${i}].offset`);
+    const offset = number(item.offset, `clips[${i}].offset`, 0, Number.MAX_SAFE_INTEGER);
     range(start, duration, `Clip ${id} timeline`);
-    range(offset, duration, `Clip ${id} source`);
+    range(offset, duration, `Clip ${id} source`); // before the grid: absurd offsets are not on it
+    const retime = clipSpeed(item, gridded(offset, `clips[${i}].offset`), duration, `clips[${i}]`);
+    range(offset, duration * (retime.speed ?? 1), `Clip ${id} source`);
     return {
       id,
       assetId,
@@ -473,6 +514,7 @@ export function parseProject(text: string): {
       ...clipGain(item.gain, `clips[${i}].gain`),
       ...clipSizing(item, `clips[${i}]`),
       ...clipHidden(item.hidden, `clips[${i}]`),
+      ...retime,
     };
   });
   unique(
@@ -565,10 +607,12 @@ export function validateSources(edit: Edit, assets: Asset[]): void {
   for (const clip of edit.clips) {
     const asset = sources.get(clip.assetId);
     if (!asset) throw new Error(`Clip ${clip.id} references missing media ${clip.assetId}.`);
-    frame(clip.offset, `Clip ${clip.id} offset`);
+    sourceFrame(clip.offset, `Clip ${clip.id} offset`);
     frame(clip.duration, `Clip ${clip.id} duration`, 1);
     range(clip.start, clip.duration, `Clip ${clip.id} timeline`);
-    if (asset.kind !== 'image' && clip.offset + clip.duration > asset.duration)
+    // The source a clip uses is its out point, not its length: 2x over 30 frames reads 60. The
+    // grid makes the out point exact, so no tolerance is needed.
+    if (asset.kind !== 'image' && outPoint(clip) > asset.duration)
       throw new Error(`Clip ${clip.id} source range exceeds ${asset.name}'s decoded duration.`);
     const track = edit.tracks.find((t) => t.id === clip.track);
     if (!track) throw new Error(`Clip ${clip.id} is on unknown track ${clip.track}.`);

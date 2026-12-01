@@ -38,10 +38,10 @@ export const SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4] as const;
  * needed anywhere. 600 holds every speed written with up to two decimals, and thirds, sixths and
  * twelfths such as 7/6; it does not hold sevenths or ninths.
  */
-const SOURCE_GRID = 600;
+export const SOURCE_GRID = 600;
 
 /** Whether a number is the double nearest a whole number of 1/600ths, so it is exact on the grid. */
-const onSourceGrid = (value: number): boolean =>
+export const onSourceGrid = (value: number): boolean =>
   Number.isFinite(value) && Math.round(value * SOURCE_GRID) / SOURCE_GRID === value;
 
 // A grid position as a whole number of 1/600ths.
@@ -55,6 +55,9 @@ const endUnits = (clip: Retimed): number =>
   clip.sourceEnd === undefined
     ? units(clip.offset) + clip.duration * units(clipSpeed(clip))
     : units(clip.sourceEnd);
+
+/** The source frame just past the last one the clip may show: its out point, exactly. */
+export const outPoint = (clip: Retimed): number => endUnits(clip) / SOURCE_GRID;
 
 /**
  * The source position a clip plays at a timeline frame, fractional when the speed is. It is

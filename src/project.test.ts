@@ -336,6 +336,97 @@ describe('portable project parsing', () => {
       ).toThrow('layout.cursorBlur');
   });
 
+  describe('clip speed', () => {
+    type Saved = ReturnType<typeof project>;
+    const withClip = (fields: Record<string, unknown>) => {
+      const value: Saved = project();
+      Object.assign(value.clips[0], fields);
+      return JSON.stringify(value);
+    };
+    const first = (text: string) => parseProject(text).edit.clips[0];
+
+    it('reads a speed and a fractional offset and out point as they are, with no version', () => {
+      const thirds = first(withClip({ speed: 7 / 6, offset: 3.5 }));
+      expect([thirds.speed, thirds.offset]).toEqual([7 / 6, 3.5]);
+      const fast = first(withClip({ speed: 2 }));
+      expect(fast.speed).toBe(2);
+      const cut = first(withClip({ speed: 1.5, offset: 4.5, duration: 4, sourceEnd: 10.25 }));
+      expect([cut.speed, cut.offset, cut.sourceEnd]).toEqual([1.5, 4.5, 10.25]);
+      expect(first(withClip({ speed: 0.25 })).speed).toBe(0.25);
+      expect(first(withClip({ speed: 4 })).speed).toBe(4);
+    });
+
+    it('drops what means nothing: speed 1, and an out point equal to the natural one', () => {
+      expect(first(withClip({ speed: 1 }))).not.toHaveProperty('speed');
+      expect(
+        first(withClip({ speed: 2, duration: 10, offset: 15, sourceEnd: 35 })),
+      ).not.toHaveProperty('sourceEnd');
+    });
+
+    it('saves a retimed clip as it was read, a legacy file byte for byte, and no version bump', async () => {
+      const url = URL.createObjectURL(new Blob([new Uint8Array([0, 1, 2, 255])]));
+      try {
+        const save = async (clip: Record<string, unknown>) => {
+          const next: Edit = { ...edit, clips: [{ ...edit.clips[0], ...clip }] };
+          return (await serializeProject(next, [{ ...asset, url }], [])).file.text();
+        };
+        const legacy = await save({});
+        const retimed = await save({ speed: 1.5, duration: 4, offset: 4.5, sourceEnd: 10.25 });
+        expect(JSON.parse(retimed).version).toBe(JSON.parse(legacy).version);
+        expect(JSON.parse(retimed).clips[0]).toMatchObject({
+          speed: 1.5,
+          offset: 4.5,
+          sourceEnd: 10.25,
+        });
+        expect(await save(first(retimed))).toBe(retimed);
+        const plain = JSON.parse(legacy).clips[0];
+        expect(plain).not.toHaveProperty('speed');
+        expect(plain).not.toHaveProperty('sourceEnd');
+        expect(await save({ speed: 1 })).toBe(legacy);
+        expect(first(legacy)).toEqual(edit.clips[0]);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    });
+
+    it.each([
+      ['a speed under the limit', { speed: 0.2 }, /speed/],
+      ['a speed over the limit', { speed: 4.5 }, /speed/],
+      ['a speed as text', { speed: '2' }, /speed/],
+      ['a null speed', { speed: null }, /speed/],
+      ['an out point at the in point', { sourceEnd: 15 }, /sourceEnd/],
+      ['an out point before the in point', { sourceEnd: 3 }, /sourceEnd/],
+      ['an out point as text', { sourceEnd: '40' }, /sourceEnd/],
+      [
+        'an out point more than a step past the natural one',
+        { speed: 2, sourceEnd: 100 },
+        /sourceEnd/,
+      ],
+      [
+        'an out point more than a step short of it',
+        { speed: 2, duration: 30, sourceEnd: 30 },
+        /sourceEnd/,
+      ],
+      ['a fractional offset below 0', { offset: -0.5 }, /offset/],
+      ['a speed that is not a multiple of 1/600', { speed: 2 / 7 }, /speed/],
+      ['a speed a hair off the grid', { speed: 1.00000000005 }, /speed/],
+      ['an offset that is not a multiple of 1/600', { offset: 1 / 7 }, /offset/],
+      [
+        'an out point that is not a multiple of 1/600',
+        { speed: 2, duration: 10, sourceEnd: 35.0001 },
+        /sourceEnd/,
+      ],
+      ['a one frame clip with an empty out point', { duration: 1, sourceEnd: 15 }, /sourceEnd/],
+      [
+        'a source range past 24 hours at speed',
+        { speed: 4, duration: 10, offset: 2_591_990 },
+        /range/,
+      ],
+    ])('refuses %s', (_name, fields, error) => {
+      expect(() => parseProject(withClip(fields))).toThrow(error);
+    });
+  });
+
   it('accepts zooms that touch without overlapping', () => {
     const value = project();
     value.zooms.push({ ...value.zooms[0], id: 'second', start: 30, duration: 6 });
@@ -787,6 +878,31 @@ describe('decoded source validation', () => {
     ['nonfinite duration', [{ ...asset, duration: NaN }], /duration/i],
   ])('rejects %s', (_name, assets, error) => {
     expect(() => validateSources(edit, assets)).toThrow(error);
+  });
+
+  it('counts the source a retimed clip uses, not its length: 2x over 30 frames is 60', () => {
+    const at = (fields: Record<string, unknown>) => ({
+      ...edit,
+      clips: [{ ...edit.clips[0], ...fields }],
+    });
+    expect(() => validateSources(at({ speed: 2, duration: 15 }), [asset])).not.toThrow(); // → 15 + 30 = 45
+    expect(() => validateSources(at({ speed: 2, duration: 16 }), [asset])).toThrow(/exceeds/);
+    expect(() => validateSources(at({ speed: 0.5, duration: 60 }), [asset])).not.toThrow();
+    expect(() => validateSources(at({ speed: 2, duration: 15, sourceEnd: 45.5 }), [asset])).toThrow(
+      /exceeds/,
+    );
+    // A cut-back out point is the source used, so it may be shorter than length times speed.
+    expect(() =>
+      validateSources(at({ speed: 2, duration: 16, sourceEnd: 45 }), [asset]),
+    ).not.toThrow();
+    // Fractional offsets add up to the same frame without a rounding miss: 0.1 + 19 * 1.1 is
+    // 21.000000000000004 in floats and exactly 21 on paper.
+    expect(() =>
+      validateSources(at({ speed: 1.1, duration: 19, offset: 0.1 }), [{ ...asset, duration: 21 }]),
+    ).not.toThrow();
+    expect(() =>
+      validateSources(at({ speed: 1.5, duration: 20, offset: 15 }), [asset]),
+    ).not.toThrow();
   });
 
   it('requires an audio stream for voice or music, including video sources', () => {
