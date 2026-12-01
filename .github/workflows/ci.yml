@@ -16,7 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     # Headroom for the growing UI suite: CLIP-49's agent/transcribe specs took test:ui past 20
     # minutes and the job died on this cap with every check green. Hang guards stay per step.
-    timeout-minutes: 30
+    # Both 30-minute runs on CLIP-2b were still making progress after 400 of 414 tests.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
