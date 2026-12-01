@@ -18,6 +18,7 @@ const fixtures = [
   '**/cursor-rotation.spec.ts',
   '**/cursor-speeds.spec.ts',
   '**/frame-image.spec.ts',
+  '**/masks.spec.ts',
 ];
 const separate = ['**/performance.spec.ts', '**/storybook.spec.ts'];
 

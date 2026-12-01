@@ -44,6 +44,7 @@ import {
 import { cursorFrame, decodeCursorImages } from './cursor-render';
 import { cursorBlurOffsets } from './motion-blur';
 import type { PreviewMessage, PreviewState } from './preview-worker';
+import { activeMasks, type Mask } from './masks';
 import { prepareFraming, framingAt } from './framing';
 import { tapMeter } from './audio-meter';
 import { captionAt } from './captions';
@@ -56,6 +57,8 @@ export type CompositionProps = {
   captions?: Captions;
   assets: Asset[];
   zooms: Zoom[];
+  /** Timed screen-panel masks; absent, none. */
+  masks?: Mask[];
   layout: Layout;
   /** The ordered registry: visual tracks paint back to front, audio tracks mix at their gains. */
   tracks: TrackDef[];
@@ -335,7 +338,8 @@ function PreviewCanvas({
   camera,
   offsets,
   onFail,
-}: Pick<CompositionProps, 'clips' | 'captions' | 'assets' | 'layout' | 'tracks'> & {
+  masks,
+}: Pick<CompositionProps, 'clips' | 'captions' | 'assets' | 'layout' | 'tracks' | 'masks'> & {
   camera: { scale: number; x: number; y: number };
   /** The cursor blur's sub-sample offsets in timeline frames, [0] when sharp. */
   offsets: number[];
@@ -408,6 +412,9 @@ function PreviewCanvas({
         return cursor ? [cursor] : [];
       }),
       captions,
+      // ponytail: when the worker fails, the DOM stage that paints instead shows no masks. Export
+      // and Copy frame still redact, so the fallback only ever shows more than the export.
+      masks: activeMasks(masks ?? [], frame),
       frame,
       mounted: [...root.querySelectorAll<HTMLElement>('[data-picture]')].map(
         (media) => media.dataset.picture!,
@@ -448,6 +455,7 @@ export function Composition({
   gain,
   onMeter,
   onTrackMeter,
+  ...paint
 }: CompositionProps) {
   const frame = useCurrentFrame();
   const size = useVideoConfig();
@@ -632,6 +640,7 @@ export function Composition({
           camera={camera}
           offsets={offsets}
           onFail={fail}
+          masks={paint.masks}
         />
       )}
     </>

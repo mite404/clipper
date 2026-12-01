@@ -55,6 +55,7 @@ import { prepareFraming, framingAt } from './framing';
 import { accumulationAlpha, cursorBlurOffsets } from './motion-blur';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
+import { activeMasks, paintMasks, type Mask } from './masks';
 
 export type RenderVideoOptions = {
   clips: Clip[];
@@ -69,6 +70,8 @@ export type RenderVideoOptions = {
   muted: Track[];
   /** Solo audio tracks; any solo narrows the mix to them, mute still wins. Absent, all sound. */
   solo?: Track[];
+  /** Timed screen-panel masks; absent, none. */
+  masks?: Mask[];
   width: keyof typeof OUTPUT_SIZES;
   /** Explicit container, with no substitution. Omit for automatic MP4/WebM negotiation.
    * MOV uses AVC and uncompressed 16-bit PCM audio (about 11.5 MB/minute at stereo 48 kHz).
@@ -297,7 +300,7 @@ function paintCursors(
 
 /**
  * One composition frame without captions, in stage pixels: export, Copy frame and the preview
- * worker all paint through it.
+ * worker all paint through it. `masks` are the ones active on the frame.
  */
 export function drawFrame(
   context: Context2D,
@@ -306,8 +309,11 @@ export function drawFrame(
   camera: { scale: number; x: number; y: number },
   layers: Layer[],
   cursors: (CursorFrame & { image: CanvasImageSource })[],
+  masks: readonly Mask[] = [],
 ): void {
   paintBackdrop(context, layout);
+  // Masks go over the frontmost shown screen layer, so they cover every screen layer once.
+  const front = screenTracks(shownTracks(tracks)).at(-1);
   for (const { id, role, placeholder } of paintOrder(shownTracks(tracks), layout.mode === 'pip')) {
     const mask = maskRect(role, layout); // → stage rect
     paintShadow(context, role, mask, layout);
@@ -332,6 +338,8 @@ export function drawFrame(
     for (const layer of layers)
       if (layer.track === id) paintLayer(context, layer, mask, cropPosition(role, layout));
     paintCursors(context, cursors, id);
+    context.globalAlpha = 1;
+    if (id === front) paintMasks(context, masks, mask);
     context.restore();
   }
 }
@@ -361,8 +369,9 @@ function drawComposition(
     zooms,
     layout,
     tracks,
+    masks = [],
     frameStep,
-  }: Pick<RenderVideoOptions, 'clips' | 'captions' | 'assets' | 'zooms' | 'layout'> & {
+  }: Pick<RenderVideoOptions, 'clips' | 'captions' | 'assets' | 'zooms' | 'layout' | 'masks'> & {
     tracks: TrackDef[];
     /** Timeline frames per output frame: 1 for a still frame, 30 / the rate for a video. */
     frameStep: number;
@@ -388,6 +397,7 @@ function drawComposition(
       [cursorDrawing(clips, assets, frame + offset, layout, cursorImages, tracks)].flatMap(
         (cursor) => (cursor ? [cursor] : []),
       ),
+      activeMasks(masks, frame),
     );
   if (offsets.length === 1) draw(context, offsets[0]); // a sharp frame, drawn as ever
   else {
@@ -441,7 +451,7 @@ async function openInputs(
 
 export type RenderFrameImageOptions = Pick<
   RenderVideoOptions,
-  'clips' | 'assets' | 'zooms' | 'layout' | 'tracks' | 'width' | 'signal' | 'captions'
+  'clips' | 'assets' | 'zooms' | 'layout' | 'tracks' | 'width' | 'signal' | 'captions' | 'masks'
 > & { frame: number };
 
 // Validate a timed visual once before asking its decoder for frames. `first` is where its first
@@ -503,6 +513,7 @@ export async function renderFrameImage({
   zooms,
   layout,
   tracks = DEFAULT_TRACKS,
+  masks,
   frame,
   width,
   signal,
@@ -537,7 +548,7 @@ export async function renderFrameImage({
     const paths = prepareFraming(zooms, clips, assets, layout, tracks);
     drawComposition(
       context,
-      { clips, captions, assets, zooms, layout, tracks, frameStep: 1 },
+      { clips, captions, assets, zooms, layout, tracks, masks, frameStep: 1 },
       paths,
       frame,
       layers,
@@ -577,6 +588,7 @@ export async function renderVideo({
   zooms,
   layout,
   tracks = DEFAULT_TRACKS,
+  masks,
   muted,
   solo = [],
   width,
@@ -722,6 +734,7 @@ export async function renderVideo({
           zooms,
           layout,
           tracks,
+          masks,
           frameStep: (FPS * rate.q) / rate.p,
         },
         paths,

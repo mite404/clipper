@@ -4,6 +4,7 @@
 // rendered frame; this draws at most once per worker animation frame, and only after a change.
 import { drawFrame, type Layer } from './export';
 import type { CursorFrame } from './cursor-render';
+import type { Mask } from './masks';
 import { stageSize, type Layout } from './stage';
 import { loadCaptionFont, paintCaptions } from './subtitle-paint';
 import type { Captions } from './subtitle-style';
@@ -18,6 +19,8 @@ export type PreviewState = {
   tracks: TrackDef[];
   camera: { scale: number; x: number; y: number };
   layers: PreviewLayer[];
+  /** The masks active on the frame. */
+  masks: Mask[];
   /** The cursor's blur ghosts, each painted at 1/n alpha; one sharp cursor, or none. */
   cursors: CursorFrame[];
   captions?: Captions;
@@ -92,7 +95,15 @@ function draw() {
   const stage = stageSize(state.layout);
   context.setTransform(state.width / stage.width, 0, 0, state.width / stage.width, 0, 0);
   const { layout, tracks, camera, layers } = state;
-  drawFrame(context, layout, tracks, camera, pictured(layers), withImages(state.cursors));
+  drawFrame(
+    context,
+    layout,
+    tracks,
+    camera,
+    pictured(layers),
+    withImages(state.cursors),
+    state.masks,
+  );
   paintCaptions(context, state.captions, state.frame, stage);
   if (drawn.push([performance.now(), state.frame]) > 600) drawn.shift();
 }
