@@ -523,3 +523,56 @@ test('a pan drag ends as its own step when the master fader is keyed, outside un
   await expect(master).not.toHaveAttribute('aria-valuetext', level);
   await expect(undo(page)).toBeDisabled();
 });
+
+// REF-73 review round 3: a drag owns one control and one pointer.
+test('a pan filled mid fader drag ends the drag, which then ignores its moves', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+  const pan = page.getByRole('slider', { name: 'Music pan' });
+  const { fader: voice, to, away } = await holdFader(page, 'Voiceover gain');
+  await to('-6.0 dB');
+  await pan.fill('0.5');
+  await expect(pan).toHaveAttribute('aria-valuetext', 'R50');
+  await away();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await page.mouse.up();
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+  await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+  await undo(page).click();
+  await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(undo(page)).toBeDisabled();
+});
+
+test.describe('with a touchscreen', () => {
+  test.use({ hasTouch: true });
+
+  test('a touch on another control commits the mouse drag first, and Undo restores all', async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Audio mixer', exact: true }).click();
+    const pan = page.getByRole('slider', { name: 'Music pan' });
+    const { fader: voice, to, away } = await holdFader(page, 'Voiceover gain');
+    await to('-6.0 dB');
+    const box = (await pan.boundingBox())!;
+    // A second pointer, with its own pointer ID, while the mouse stays down on the fader.
+    await page.touchscreen.tap(box.x + box.width * 0.9, box.y + box.height / 2);
+    await expect(pan).not.toHaveAttribute('aria-valuetext', 'C');
+    const panned = (await pan.getAttribute('aria-valuetext'))!;
+    await away();
+    await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+    await page.mouse.up();
+    await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+    await expect(pan).toHaveAttribute('aria-valuetext', panned);
+    await undo(page).click();
+    await expect(pan).toHaveAttribute('aria-valuetext', 'C');
+    await expect(voice).toHaveAttribute('aria-valuetext', '-6.0 dB');
+    await undo(page).click();
+    await expect(voice).toHaveAttribute('aria-valuetext', '0.0 dB');
+    await expect(undo(page)).toBeDisabled();
+  });
+});

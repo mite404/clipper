@@ -8,17 +8,17 @@ type AudioTrack = Extract<TrackDef, { kind: 'audio' }>;
 
 // The app's scrub-gesture callbacks a slider shares.
 type Scrub = {
-  /** A press starts a drag; the app ends it on any release, even after this strip unmounts. */
-  onScrubStart: () => void;
-  /** Runs one of the drag's own moves, so the app can tell it from other edits. */
-  onScrubMove: (apply: () => void) => void;
+  /** A press starts a drag; the app ends it on that pointer's release, even after this unmounts. */
+  onScrubStart: (owner: Element, pointerId: number) => void;
+  /** Runs a slider's change, so the app can tell the drag's own moves from other edits. */
+  onScrubMove: (apply: () => void, owner: Element) => void;
 };
 
 // A scrub-gesture wiring a slider shares: nothing on a locked lane, so the refusal is at the
 // control and no undo step can start; live edits and one committed gesture otherwise. Only a
 // pointer's changes are the drag's own: a key marks its slider (`data-keyed`) until the next
-// pointer event there, so a keyed change, on the held slider too, is an edit of its own. Only the
-// held slider sees pointer events mid-drag, so no other slider's change can pass as the drag's.
+// pointer event there, so a keyed change, on the held slider too, is an edit of its own. The app
+// tells the held slider's changes from any other slider's by the slider each one comes from.
 function gesture<T extends HTMLInputElement>(
   locked: boolean,
   onValue: (value: number) => void,
@@ -29,13 +29,14 @@ function gesture<T extends HTMLInputElement>(
     disabled: false,
     onPointerDown: (event: PointerEvent<T>) => {
       delete event.currentTarget.dataset.keyed;
-      scrub?.onScrubStart();
+      scrub?.onScrubStart(event.currentTarget, event.pointerId);
     },
     onPointerMove: (event: PointerEvent<T>) => delete event.currentTarget.dataset.keyed,
     onKeyDown: (event: KeyboardEvent<T>) => (event.currentTarget.dataset.keyed = ''),
     onChange: (event: ChangeEvent<T>) => {
       const apply = () => onValue(Number(event.target.value));
-      if (scrub && !('keyed' in event.currentTarget.dataset)) scrub.onScrubMove(apply);
+      if (scrub && !('keyed' in event.currentTarget.dataset))
+        scrub.onScrubMove(apply, event.currentTarget);
       else apply();
     },
   };

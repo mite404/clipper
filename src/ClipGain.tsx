@@ -19,9 +19,9 @@ export function ClipGain({
   onGain: (db: number) => void;
   drag?: {
     onScrub: (db: number) => void;
-    onStart: () => void;
-    onEnd: (canceled: boolean) => void;
-    onMove: (apply: () => void) => void;
+    onStart: (owner: Element, pointerId: number) => void;
+    onEnd: (canceled: boolean, owner: Element) => void;
+    onMove: (apply: () => void, owner: Element) => void;
   };
   label?: string;
 }) {

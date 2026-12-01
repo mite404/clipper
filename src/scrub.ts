@@ -43,12 +43,12 @@ type ScrubField = StepRange & {
   value: number;
   /** Takes each new value; it is always the press value plus the drag so far, never an earlier move's. */
   onScrub: (value: number) => void;
-  /** The drag has moved past the threshold. */
-  onStart?: () => void;
+  /** The drag has moved past the threshold, from this label with this pointer. */
+  onStart?: (owner: Element, pointerId: number) => void;
   /** The drag ended; when `canceled`, the caller puts the start value back. */
-  onEnd?: (canceled: boolean) => void;
+  onEnd?: (canceled: boolean, owner: Element) => void;
   /** Runs each pointer move's onScrub, so the caller can tell the drag's own edits from others. */
-  onMove?: (apply: () => void) => void;
+  onMove?: (apply: () => void, owner: Element) => void;
 };
 
 // Each label's field from its latest render: a drag reads its callbacks from there, so an edit
@@ -80,7 +80,7 @@ export function scrub(field: ScrubField) {
         cancelOnEscape: true,
         onStart: () => {
           started = true;
-          now().onStart?.();
+          now().onStart?.(label, event.pointerId);
         },
         onMove: ({ movementX, event: move }) => {
           raw = scrubBy(raw, movementX, move, field);
@@ -88,10 +88,10 @@ export function scrub(field: ScrubField) {
           if (next === value) return;
           value = next;
           const { onScrub, onMove = (apply) => apply() } = now();
-          onMove(() => onScrub(next));
+          onMove(() => onScrub(next), label);
         },
         // bindDrag also ends a plain click, which only the native label should answer.
-        onEnd: (_event, canceled) => started && now().onEnd?.(canceled),
+        onEnd: (_event, canceled) => started && now().onEnd?.(canceled, label),
       });
     },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
