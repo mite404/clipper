@@ -9,7 +9,7 @@ import {
 } from './project';
 import { cursorFixture } from './cursor.fixture';
 import { DEFAULT_SUBTITLE_STYLE } from './subtitle-style';
-import { DEFAULT_TRACKS, type TrackDef } from './timeline-model';
+import { DEFAULT_TRACKS, MAX_FRAMES, splitClip, type Clip, type TrackDef } from './timeline-model';
 import type { CursorTrack } from './cursor';
 import { resolveZooms } from './zoom-generation';
 
@@ -344,6 +344,85 @@ describe('portable project parsing', () => {
       return JSON.stringify(value);
     };
     const first = (text: string) => parseProject(text).edit.clips[0];
+
+    it('checks the exact out point against the 24 hour cap, not the length or the natural end', () => {
+      // The last 10 source frames at 0.5x: 20 timeline frames, out point exactly at the cap.
+      const slow = first(withClip({ speed: 0.5, offset: MAX_FRAMES - 10, duration: 20 }));
+      expect(slow.speed).toBe(0.5);
+      // The last 9 at 2x rounded to 5 frames: the natural end passes the cap, the exact one does not.
+      const fast = first(
+        withClip({ speed: 2, offset: MAX_FRAMES - 9, duration: 5, sourceEnd: MAX_FRAMES }),
+      );
+      expect(fast.sourceEnd).toBe(MAX_FRAMES);
+      // An explicit end half a frame over the cap is over it, though within a speed step.
+      expect(() =>
+        parseProject(
+          withClip({ offset: MAX_FRAMES - 10, duration: 10, sourceEnd: MAX_FRAMES + 0.5 }),
+        ),
+      ).toThrow(/range exceeds 24 hours/);
+    });
+
+    it('accepts an out point exactly one speed step past the natural end, compared on the grid', () => {
+      // 6.7 - 5.6 is 1.1000000000000005 in doubles, one step of 1.1 in grid units.
+      const exact = first(withClip({ speed: 1.1, offset: 0.1, duration: 5, sourceEnd: 6.7 }));
+      expect(exact.sourceEnd).toBe(6.7);
+      expect(() =>
+        parseProject(withClip({ speed: 1.1, offset: 0.1, duration: 5, sourceEnd: 6.7 + 1 / 600 })),
+      ).toThrow(/sourceEnd/);
+    });
+
+    it('refuses an out point that leaves no source for the clip last frame', () => {
+      expect(() =>
+        parseProject(withClip({ speed: 1.5, offset: 0, duration: 2, sourceEnd: 1.5 })),
+      ).toThrow(/sourceEnd/);
+      expect(
+        first(withClip({ speed: 1.5, offset: 0, duration: 2, sourceEnd: 1.6 })).sourceEnd,
+      ).toBe(1.6);
+    });
+
+    it('opens every clip it accepts, and every piece a split of it makes', () => {
+      const parses = (clips: Clip[]) => {
+        try {
+          parseProject(JSON.stringify({ ...project(), clips }));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const grid = (value: number) => Math.round(value * 600) / 600;
+      const candidates = [0.5, 1, 1.5, 2, 7 / 6].flatMap((speed) =>
+        [1, 2, 3, 4, 5].flatMap((duration) =>
+          [-1.5, -1, -0.5, 0, 0.5, 1].map((step): Clip => {
+            const offset = grid(speed * 3);
+            return {
+              id: 'c',
+              assetId: 'video',
+              track: 'screen',
+              start: 10,
+              duration,
+              offset,
+              ...(speed !== 1 && { speed }),
+              ...(step !== 0 && { sourceEnd: grid(offset + duration * speed + step * speed) }),
+            };
+          }),
+        ),
+      );
+      const accepted = candidates.filter((clip) => parses([clip]));
+      const splits = accepted.flatMap((clip) =>
+        Array.from({ length: clip.duration - 1 }, (_, i) =>
+          splitClip([clip], 'c', clip.start + 1 + i),
+        ),
+      );
+      expect(accepted.length).toBeGreaterThan(40);
+      expect(splits.filter((pieces) => !parses(pieces))).toEqual([]);
+    });
+
+    it('names the clip in speed, offset and out point errors', () => {
+      expect(() => parseProject(withClip({ speed: 9 }))).toThrow(/^Clip clip speed /);
+      expect(() => parseProject(withClip({ speed: 2 / 7 }))).toThrow(/^Clip clip speed /);
+      expect(() => parseProject(withClip({ offset: 1 / 7 }))).toThrow(/^Clip clip offset /);
+      expect(() => parseProject(withClip({ sourceEnd: 3 }))).toThrow(/^Clip clip sourceEnd /);
+    });
 
     it('reads a speed and a fractional offset and out point as they are, with no version', () => {
       const thirds = first(withClip({ speed: 7 / 6, offset: 3.5 }));

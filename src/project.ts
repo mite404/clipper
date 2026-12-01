@@ -314,17 +314,22 @@ function clipSpeed(
   const speed =
     item.speed === undefined
       ? 1
-      : number(item.speed, `${at}.speed`, SPEED_LIMITS.min, SPEED_LIMITS.max);
-  if (!onSourceGrid(speed)) throw new Error(`${at}.speed must be a multiple of 1/${SOURCE_GRID}.`);
-  const natural = outPoint({ start: 0, offset, duration, speed });
+      : gridded(
+          number(item.speed, `${at} speed`, SPEED_LIMITS.min, SPEED_LIMITS.max),
+          `${at} speed`,
+        );
   let sourceEnd: number | undefined;
   if (item.sourceEnd !== undefined) {
-    const end = sourceFrame(item.sourceEnd, `${at}.sourceEnd`);
-    if (end <= offset || Math.abs(end - natural) > speed)
+    const end = sourceFrame(item.sourceEnd, `${at} sourceEnd`);
+    // Compared in whole 1/600ths, so an exact step is never lost to a double's rounding. The end
+    // must leave source for the last frame a split can make, so every piece of the clip parses.
+    const [from, rate, to] = [offset, speed, end].map((v) => Math.round(v * SOURCE_GRID));
+    const natural = from + duration * rate;
+    if (to <= from + (duration - 1) * rate || Math.abs(to - natural) > rate)
       throw new Error(
-        `${at}.sourceEnd must be after the offset and within one speed step of its length.`,
+        `${at} sourceEnd must leave source for its last frame and be within one speed step of its length.`,
       );
-    if (end !== natural) sourceEnd = end;
+    if (to !== natural) sourceEnd = end;
   }
   return { ...(speed !== 1 && { speed }), ...(sourceEnd !== undefined && { sourceEnd }) };
 }
@@ -497,11 +502,12 @@ export function parseProject(text: string): {
     if (!mediaIds.has(assetId)) throw new Error(`Clip ${id} references missing media ${assetId}.`);
     const start = frame(item.start, `clips[${i}].start`);
     const duration = frame(item.duration, `clips[${i}].duration`, 1);
-    const offset = number(item.offset, `clips[${i}].offset`, 0, Number.MAX_SAFE_INTEGER);
+    const offset = number(item.offset, `Clip ${id} offset`, 0, Number.MAX_SAFE_INTEGER);
     range(start, duration, `Clip ${id} timeline`);
-    range(offset, duration, `Clip ${id} source`); // before the grid: absurd offsets are not on it
-    const retime = clipSpeed(item, gridded(offset, `clips[${i}].offset`), duration, `clips[${i}]`);
-    range(offset, duration * (retime.speed ?? 1), `Clip ${id} source`);
+    range(offset, 0, `Clip ${id} source`); // before the grid: absurd offsets are not on it
+    const retime = clipSpeed(item, gridded(offset, `Clip ${id} offset`), duration, `Clip ${id}`);
+    // The source a clip reads ends at its exact out point, not at its length or natural end.
+    range(0, outPoint({ start, offset, duration, ...retime }), `Clip ${id} source`);
     return {
       id,
       assetId,
