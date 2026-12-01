@@ -166,9 +166,8 @@ export function validateMask(mask: Mask): Mask {
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Box = { x: number; y: number; width: number; height: number };
 
-// The canvas pixels a local rect covers, through the context's current transform.
-function deviceRect(context: Context, rect: Box): Box {
-  const m = context.getTransform();
+// The canvas pixels a local rect covers, through `m`.
+function deviceRect(m: DOMMatrix, rect: Box): Box {
   const corners = [
     m.transformPoint({ x: rect.x, y: rect.y }),
     m.transformPoint({ x: rect.x + rect.width, y: rect.y + rect.height }),
@@ -181,46 +180,76 @@ function deviceRect(context: Context, rect: Box): Box {
 /** The screen panel's outline: its rounded corner radius and the stage-to-canvas transform. */
 export type PanelClip = { radius: number; transform: DOMMatrix };
 
-// One canvas-sized scratch, reused every frame: export allocates it once, not per frame.
-let scratch: OffscreenCanvas | undefined;
-
-// The panel's pixels alone, transparent outside its rounded outline, at their canvas position.
-function panelPixels(context: Context, panel: Box, clip: PanelClip) {
-  const { width, height } = context.canvas;
-  scratch ??= new OffscreenCanvas(width, height);
-  [scratch.width, scratch.height] = [width, height]; // → also clears it and resets its state
-  const paint = scratch.getContext('2d')!;
-  paint.setTransform(clip.transform);
-  // Inset 1.5 canvas px: the outline's anti-aliased edge pixels hold some backdrop.
-  const inset = 1.5 / Math.hypot(clip.transform.a, clip.transform.b);
-  paint.beginPath();
-  paint.roundRect(
-    panel.x + inset,
-    panel.y + inset,
-    panel.width - 2 * inset,
-    panel.height - 2 * inset,
-    Math.max(0, clip.radius - inset),
-  );
-  paint.fill();
-  paint.setTransform(1, 0, 0, 1, 0, 0);
-  paint.globalCompositeOperation = 'source-in';
-  paint.drawImage(context.canvas, 0, 0);
-  return scratch;
+// The x span of the panel's rounded outline at height `y`, half a pixel clear of a rounded
+// corner (the clip's arc anti-aliasing reaches just inside the true arc), or none.
+function span(outline: Box & { r: number }, y: number): [number, number] | undefined {
+  const { x: left, y: top, width, height, r } = outline;
+  if (y < top || y > top + height) return undefined;
+  const dy = Math.max(0, top + r - y, y - (top + height - r)); // → depth into a corner's band
+  const clear = Math.max(0, r - 0.5);
+  if (dy > clear) return undefined;
+  const cut = dy === 0 ? 0 : r - Math.sqrt(clear * clear - dy * dy);
+  return [left + cut, left + width - cut];
 }
 
-// Make every pixel opaque. Canvas pixels read back un-premultiplied, so a sample that mixed panel
-// with transparency keeps the panel's colour alone: the average over panel pixels only.
-function opaque(canvas: OffscreenCanvas) {
-  const paint = canvas.getContext('2d')!;
-  const image = paint.getImageData(0, 0, canvas.width, canvas.height);
-  for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
-  paint.putImageData(image, 0, 0);
+// The pixel nearest (x, y) well inside the outline: 2 px in, so its corners, at most 1.42 px
+// away, are clear of the arc by more than the half pixel `span` asks.
+function nearestCovered(outline: Box & { r: number }, x: number, y: number) {
+  const inset = 2;
+  const [left, top] = [outline.x + inset, outline.y + inset];
+  const [right, bottom] = [outline.x + outline.width - inset, outline.y + outline.height - inset];
+  const r = Math.max(0, outline.r - inset);
+  let [px, py] = [clamp(x, left, right), clamp(y, top, bottom)];
+  const [cx, cy] = [clamp(px, left + r, right - r), clamp(py, top + r, bottom - r)];
+  const length = Math.hypot(px - cx, py - cy);
+  if (length > r) [px, py] = [cx + ((px - cx) * r) / length, cy + ((py - cy) * r) / length];
+  return { x: Math.floor(px), y: Math.floor(py) };
 }
 
-// Redraw `source` under `rect` through a filter or a resample, clipped to `rect`.
+// The canvas under `want` as the panel shows it now, with every pixel the panel's outline does
+// not fully cover (outside it, or on its anti-aliased edge) copied from the nearest pixel it does.
+// So no colour comes from the backdrop or from coverage too thin to carry one.
+// ponytail: a JS pass over the sampled box, about 90 ms for a full-panel blur on a 1280 stage;
+// move it to a shader if large masks make export slow.
+function panelPixels(context: Context, clip: PanelClip, panel: Box, want: Box) {
+  const device = deviceRect(clip.transform, panel);
+  const r = clip.radius * Math.hypot(clip.transform.a, clip.transform.b);
+  const outline = { ...device, r: Math.min(r, device.width / 2, device.height / 2) };
+  const [x, y] = [Math.floor(want.x), Math.floor(want.y)];
+  const [width, height] = [Math.ceil(want.x + want.width) - x, Math.ceil(want.y + want.height) - y];
+  // Covered pixels are on the canvas, and a clamp moves under the radius past the wanted box.
+  const grow = Math.ceil(outline.r) + 2;
+  const [rx, ry] = [Math.max(0, x - grow), Math.max(0, y - grow)];
+  const readWidth = Math.min(context.canvas.width, x + width + grow) - rx;
+  const readHeight = Math.min(context.canvas.height, y + height + grow) - ry;
+  const read = new Uint32Array(context.getImageData(rx, ry, readWidth, readHeight).data.buffer);
+  const out = new ImageData(width, height);
+  const pixels = new Uint32Array(out.data.buffer); // → one RGBA pixel a word, opaque as read
+  for (let j = 0; j < height; j++) {
+    const [above, below] = [span(outline, y + j), span(outline, y + j + 1)];
+    const from = above && below ? Math.ceil(Math.max(above[0], below[0])) : Infinity;
+    const to = above && below ? Math.floor(Math.min(above[1], below[1])) - 1 : -Infinity;
+    for (let i = 0; i < width; i++) {
+      const px = x + i;
+      if (px >= from && px <= to) {
+        pixels[j * width + i] = read[(y + j - ry) * readWidth + (px - rx)];
+        continue;
+      }
+      const near = nearestCovered(outline, px + 0.5, y + j + 0.5);
+      pixels[j * width + i] = read[(near.y - ry) * readWidth + (near.x - rx)];
+    }
+  }
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext('2d')!.putImageData(out, 0, 0);
+  return { canvas, x, y };
+}
+
+type Sampler = { context: Context; clip: PanelClip; panel: Box };
+
+// Redraw the canvas under `rect` through a filter or a resample, clipped to `rect`.
 function repaint(context: Context, rect: Box, draw: (device: Box, scale: number) => void) {
   const scale = Math.hypot(context.getTransform().a, context.getTransform().b); // → px per unit
-  const device = deviceRect(context, rect);
+  const device = deviceRect(context.getTransform(), rect);
   context.save();
   context.beginPath();
   context.rect(rect.x, rect.y, rect.width, rect.height);
@@ -230,36 +259,37 @@ function repaint(context: Context, rect: Box, draw: (device: Box, scale: number)
   context.restore();
 }
 
-// The panel under `rect` blurred by `radius` local units, from the rect's device box.
-function paintBlur(context: Context, source: OffscreenCanvas, rect: Box, radius: number) {
+// The panel under `rect` blurred by `radius` local units. The source reaches three radii past the
+// rect, so the edge blurs with the panel around it.
+function paintBlur({ context, clip, panel }: Sampler, rect: Box, radius: number) {
   repaint(context, rect, (device, scale) => {
-    const [x, y] = [Math.floor(device.x), Math.floor(device.y)];
-    const width = Math.ceil(device.x + device.width) - x;
-    const height = Math.ceil(device.y + device.height) - y;
-    if (width <= 0 || height <= 0) return;
-    const blurred = new OffscreenCanvas(width, height);
-    const paint = blurred.getContext('2d')!;
-    paint.filter = `blur(${radius * scale}px)`;
-    paint.drawImage(source, -x, -y);
-    opaque(blurred);
-    context.drawImage(blurred, x, y);
+    const pad = 3 * radius * scale;
+    const area = { ...device, x: device.x - pad, y: device.y - pad };
+    const source = panelPixels(context, clip, panel, {
+      ...area,
+      width: device.width + 2 * pad,
+      height: device.height + 2 * pad,
+    });
+    context.filter = `blur(${radius * scale}px)`;
+    context.drawImage(source.canvas, source.x, source.y);
   });
 }
 
 // The panel under `rect` as blocks `block` local units wide, from the rect's corner.
-function paintMosaic(context: Context, source: OffscreenCanvas, rect: Box, block: number) {
+function paintMosaic({ context, clip, panel }: Sampler, rect: Box, block: number) {
   repaint(context, rect, (device, scale) => {
     const edge = Math.max(1, block * scale);
     const [columns, rows] = [device.width, device.height].map((n) =>
       Math.max(1, Math.ceil(n / edge)),
     );
+    // The source the blocks cover, which may reach just past the rect: the clip trims the rest.
+    const [width, height] = [columns * edge, rows * edge];
+    const source = panelPixels(context, clip, panel, { x: device.x, y: device.y, width, height });
     const small = new OffscreenCanvas(columns, rows);
     const paint = small.getContext('2d')!;
     paint.imageSmoothingQuality = 'high'; // → each block averages its pixels, not one sample
-    // The source the blocks cover, which may reach just past the rect: the clip trims the rest.
-    const [width, height] = [columns * edge, rows * edge];
-    paint.drawImage(source, device.x, device.y, width, height, 0, 0, columns, rows);
-    opaque(small);
+    const [sx, sy] = [device.x - source.x, device.y - source.y];
+    paint.drawImage(source.canvas, sx, sy, width, height, 0, 0, columns, rows);
     context.imageSmoothingEnabled = false;
     context.drawImage(small, 0, 0, columns, rows, device.x, device.y, width, height);
   });
@@ -308,12 +338,12 @@ export function paintMasks(
     height: mask.height * panel.height,
   });
   const spotlights = masks.filter((mask) => mask.kind === 'spotlight');
-  let source: OffscreenCanvas | undefined; // → read once, after the layers, before any mask
-  const sample = () => (source ??= panelPixels(context, panel, clip));
+  // Each sampling mask reads the panel as the masks before it left it.
+  const sampler = { context, clip, panel };
   for (const mask of masks) {
     const rect = rectOf(mask);
-    if (mask.kind === 'blur') paintBlur(context, sample(), rect, mask.strength * panel.width);
-    if (mask.kind === 'pixelate') paintMosaic(context, sample(), rect, mask.strength * panel.width);
+    if (mask.kind === 'blur') paintBlur(sampler, rect, mask.strength * panel.width);
+    if (mask.kind === 'pixelate') paintMosaic(sampler, rect, mask.strength * panel.width);
     if (mask.kind !== 'solid') continue;
     context.fillStyle = `rgba(0, 0, 0, ${mask.opacity})`;
     context.fillRect(rect.x, rect.y, rect.width, rect.height);

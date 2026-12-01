@@ -342,74 +342,116 @@ test('the preview paints the masks of a reopened version 6 project, and saves th
   expect(saved).toMatchObject({ version: 6, masks });
 });
 
+// drawFrame of a screen panel showing `image` (a flat colour, or 4 px stripes of two) over a
+// `fill` backdrop, with `masks`. Returns the RGB of every pixel the panel's rounded outline and a
+// mask's rect cover fully, mask by mask: the pixels a mask paints and owns outright.
+type PanelCase = { fill: string; image: string[]; radius: number; masks: object[] };
+const panelFrame = (page: Page, input: PanelCase) =>
+  page.evaluate(async ({ fill, image, radius, masks }) => {
+    const exportModule = '/src/export.ts';
+    const stageModule = '/src/stage.ts';
+    const modelModule = '/src/timeline-model.ts';
+    const { drawFrame } = await import(exportModule);
+    const { maskRect, stageSize } = await import(stageModule);
+    const { DEFAULT_TRACKS } = await import(modelModule);
+    const layout = { radius, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50, fill };
+    const stage = stageSize(layout);
+    const canvas = new OffscreenCanvas(stage.width, stage.height);
+    const picture = new OffscreenCanvas(64, 64);
+    const ink = picture.getContext('2d')!;
+    for (let x = 0; x < 64; x += 4) {
+      ink.fillStyle = image[(x / 4) % image.length];
+      ink.fillRect(x, 0, 4, 64);
+    }
+    const layer = { track: 'screen', image: picture, sizing: {} };
+    const context = canvas.getContext('2d')!;
+    drawFrame(context, layout, DEFAULT_TRACKS, { scale: 1, x: 0, y: 0 }, [layer], [], masks);
+    const panel = maskRect('screen', layout);
+    // Covered pixels are the ones a change of backdrop alone leaves alone, with no masks.
+    const bare = (backdrop: string) => {
+      const plain = new OffscreenCanvas(stage.width, stage.height).getContext('2d')!;
+      const flat = { ...layout, fill: backdrop };
+      drawFrame(plain, flat, DEFAULT_TRACKS, { scale: 1, x: 0, y: 0 }, [layer], [], []);
+      return new Uint32Array(plain.getImageData(0, 0, stage.width, stage.height).data.buffer);
+    };
+    const [onRed, onGreen] = [bare('#ff0000'), bare('#00ff00')];
+    const covered = (x: number, y: number) =>
+      onRed[y * stage.width + x] === onGreen[y * stage.width + x];
+    const rgba = context.getImageData(0, 0, stage.width, stage.height).data;
+    return (masks as { x: number; y: number; width: number; height: number }[]).map((mask) => {
+      const [x0, y0] = [panel.x + mask.x * panel.width, panel.y + mask.y * panel.height];
+      const [x1, y1] = [x0 + mask.width * panel.width, y0 + mask.height * panel.height];
+      const out: number[][] = [];
+      for (let y = Math.ceil(y0); y + 1 <= y1; y++)
+        for (let x = Math.ceil(x0); x + 1 <= x1; x++)
+          if (covered(x, y))
+            out.push([...rgba.subarray((y * stage.width + x) * 4, (y * stage.width + x) * 4 + 3)]);
+      return out;
+    });
+  }, input);
+
+const BLUE = [35, 121, 171];
+// How many pixels differ between two runs; a count keeps a failure readable.
+const differing = (a: number[][], b: number[][]) =>
+  a.filter((rgb, i) => rgb.some((v, c) => v !== b[i]?.[c])).length;
+const mask = (kind: string, rect: object, extra: object) => ({
+  id: `${kind}-${JSON.stringify(rect)}`,
+  kind,
+  start: 0,
+  duration: 30,
+  ...rect,
+  ...extra,
+});
+// The reviewers' probes: the right straight edge and the top-left rounded corner.
+const EDGE = { x: 0.87, y: 0.3, width: 0.13, height: 0.4 };
+const CORNER = { x: 0, y: 0, width: 0.2, height: 0.2 };
+
 // Blur and mosaic sample only the screen panel: the backdrop around it, and behind its rounded
-// corners, never reaches the masked pixels. The panel is flat white; only the backdrop changes.
+// corners, never reaches the masked pixels. Only the backdrop changes between the two frames.
 test('blur and mosaic read no backdrop at the panel edge or a rounded corner', async ({ page }) => {
-  const RADIUS = 22;
-  const draw = (fill: string, kind: string) =>
-    page.evaluate(
-      async ([fill, kind, radius]) => {
-        const exportModule = '/src/export.ts';
-        const stageModule = '/src/stage.ts';
-        const modelModule = '/src/timeline-model.ts';
-        const { drawFrame } = await import(exportModule);
-        const { maskRect, stageSize } = await import(stageModule);
-        const { DEFAULT_TRACKS } = await import(modelModule);
-        const layout = { radius, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50, fill };
-        const stage = stageSize(layout);
-        const canvas = new OffscreenCanvas(stage.width, stage.height);
-        const white = new OffscreenCanvas(64, 64);
-        const ink = white.getContext('2d')!;
-        ink.fillStyle = '#fff';
-        ink.fillRect(0, 0, 64, 64);
-        const layer = { track: 'screen', image: white, sizing: {} };
-        const strength = 0.1;
-        const masks = [
-          // The right edge, as the reviewer drew it, and the top-left rounded corner.
-          { id: 'edge', kind, start: 0, duration: 30, x: 0.87, y: 0.3, width: 0.13, height: 0.4 },
-          { id: 'corner', kind, start: 0, duration: 30, x: 0, y: 0, width: 0.2, height: 0.2 },
-        ].map((mask) => ({ ...mask, strength }));
-        const context = canvas.getContext('2d')!;
-        drawFrame(context, layout, DEFAULT_TRACKS, { scale: 1, x: 0, y: 0 }, [layer], [], masks);
-        const panel = maskRect('screen', layout);
-        const rgba = context.getImageData(0, 0, stage.width, stage.height).data;
-        // Pixels 2 px or more inside the rounded panel, under either mask.
-        const inPanel = (x: number, y: number) => {
-          const [left, top] = [x - panel.x, y - panel.y];
-          const [right, bottom] = [panel.width - left, panel.height - top];
-          if (Math.min(left, top, right, bottom) < 2) return false;
-          const cx = Math.max(0, radius - Math.min(left, right));
-          const cy = Math.max(0, radius - Math.min(top, bottom));
-          return Math.hypot(cx, cy) <= radius - 2;
-        };
-        const out: number[] = [];
-        for (const mask of masks)
-          for (
-            let y = Math.floor(panel.y + mask.y * panel.height);
-            y < panel.y + (mask.y + mask.height) * panel.height;
-            y++
-          )
-            for (
-              let x = Math.floor(panel.x + mask.x * panel.width);
-              x < panel.x + (mask.x + mask.width) * panel.width;
-              x++
-            )
-              if (inPanel(x, y))
-                out.push(
-                  ...rgba.subarray((y * stage.width + x) * 4, (y * stage.width + x) * 4 + 3),
-                );
-        return out;
-      },
-      [fill, kind, RADIUS] as const,
-    );
   for (const kind of ['blur', 'pixelate']) {
-    const red = await draw('#ff0000', kind);
-    const green = await draw('#00ff00', kind);
-    expect(red.length).toBeGreaterThan(1000);
-    expect(green, kind).toEqual(red);
-    expect(
-      red.every((v) => v >= 250),
-      kind,
-    ).toBe(true); // → white panel stays white
+    const masks = [EDGE, CORNER].map((rect) => mask(kind, rect, { strength: 0.1 }));
+    const image = ['#ffffff', '#2379ab'];
+    const red = await panelFrame(page, { fill: '#ff0000', image, radius: 22, masks });
+    const green = await panelFrame(page, { fill: '#00ff00', image, radius: 22, masks });
+    expect(red.flat().length).toBeGreaterThan(1000);
+    expect(differing(green.flat(), red.flat()), kind).toBe(0);
   }
+});
+
+// A flat panel has nothing to hide, so blur and mosaic leave it exactly its colour, up to its
+// straight edge and its rounded corner, at the weakest and the strongest setting: no edge pixel
+// takes its colour from the backdrop or from coverage too thin to carry one.
+test('blur and mosaic keep a flat panel its exact colour at its edges', async ({ page }) => {
+  for (const kind of ['blur', 'pixelate'])
+    for (const strength of [0.005, 0.1]) {
+      const masks = [EDGE, CORNER].map((rect) => mask(kind, rect, { strength }));
+      const image = ['#2379ab'];
+      const frame = await panelFrame(page, { fill: '#ff00ff', image, radius: 30, masks });
+      for (const pixels of frame) {
+        expect(pixels.length).toBeGreaterThan(100);
+        const wrong = pixels.filter((rgb) => rgb.some((v, i) => v !== BLUE[i]));
+        expect(wrong.slice(0, 3), `${kind} at ${strength}`).toEqual([]);
+      }
+    }
+});
+
+// Each mask samples the panel as the masks before it left it: a mosaic over an opaque solid
+// stays black, whatever the picture under the solid was.
+test('a mask samples the panel after the masks before it', async ({ page }) => {
+  const masks = [
+    mask('blur', { x: 0, y: 0, width: 0.1, height: 1 }, { strength: 0.1 }),
+    mask('solid', { x: 0.2, y: 0.2, width: 0.6, height: 0.6 }, { opacity: 1 }),
+    mask('pixelate', { x: 0.3, y: 0.3, width: 0.4, height: 0.4 }, { strength: 0.005 }),
+  ];
+  const flat = await panelFrame(page, { fill: '#ff0000', image: ['#2379ab'], radius: 30, masks });
+  const stripes = await panelFrame(page, {
+    fill: '#ff0000',
+    image: ['#ffffff', '#ff00ff'],
+    radius: 30,
+    masks,
+  });
+  expect(stripes[2].length).toBe(flat[2].length);
+  expect(differing(stripes[2], flat[2])).toBe(0);
+  expect(flat[2].filter((rgb) => rgb.some((v) => v !== 0)).slice(0, 3)).toEqual([]);
 });
