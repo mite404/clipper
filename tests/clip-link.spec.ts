@@ -16,14 +16,21 @@ async function savedProject(page: Page) {
   return JSON.parse(readFileSync((await (await saved).path())!, 'utf8'));
 }
 
-type SavedClip = { id: string; track: string; start: number; duration: number; linkId?: string };
+type SavedClip = {
+  id: string;
+  track: string;
+  start: number;
+  duration: number;
+  linkId?: string;
+  hidden?: true;
+};
 
 // Reopens the demo as a version 5 file whose camera clip c1 (0 to 120) and voice clip a1 are one
 // link, as a simultaneous insertion would leave them. a1 starts and runs as asked.
 // `tail` splits c1 into a linked pair on its lane: c1 (0 to 20) and cTail (30 to 120).
 async function openLinked(
   page: Page,
-  voice: { start?: number; duration?: number } = {},
+  voice: { start?: number; duration?: number; hidden?: true } = {},
   tail = false,
 ) {
   await openEditor(page);
@@ -40,6 +47,7 @@ async function openLinked(
         start: voice.start ?? 0,
         duration: voice.duration ?? 120,
         linkId: 'link-1',
+        ...(voice.hidden && { hidden: true }),
       });
   }
   await page.reload();
@@ -135,6 +143,29 @@ test('each released drag is its own undo step, however soon it follows the last'
   await undo(page).click();
   await expect.poll(() => start(page, 'c1')).toBe(first);
   expect(await start(page, 'a1')).toBe(first);
+});
+
+test('a hidden linked member moves with its link and stays hidden through save and reopen', async ({
+  page,
+}) => {
+  await openLinked(page, { hidden: true });
+  await dragClip(page, 'c1', 60);
+  await expect.poll(() => start(page, 'c1')).toBeGreaterThan(40);
+  const moved = await start(page, 'c1');
+  const saved = await savedProject(page);
+  const voice = (file: { clips: SavedClip[] }) => file.clips.find((c) => c.id === 'a1')!;
+  expect(voice(saved)).toMatchObject({ start: moved, hidden: true, linkId: 'link-1' });
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'moved.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
+  expect(voice(await savedProject(page))).toMatchObject({
+    start: moved,
+    hidden: true,
+    linkId: 'link-1',
+  });
 });
 
 test('with linking off a member moves alone, and the choice survives a reload', async ({
