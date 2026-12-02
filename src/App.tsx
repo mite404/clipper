@@ -124,7 +124,9 @@ import {
   zoomsOverlap,
 } from './timeline-model';
 import { BackdropControls } from './BackdropControls';
+import type { FrameRange } from './derive';
 import { rangeOfPoints, teaserOf, usedAssets } from './derive-project';
+import { TeaserTray } from './TeaserTray';
 import { Mixer, gesture, type Scrub } from './Mixer';
 import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
@@ -2881,24 +2883,48 @@ export function App() {
   };
   // The In/Out range of the timeline, null until both make one.
   const range = rangeOfPoints(points, duration);
-  // Saves the range as a project of its own with only the media it uses. This project, its undo
-  // history, its saved state and the In/Out points are left as they are.
-  const saveRange = async () => {
-    if (!range) return;
+  // The teaser's ranges in the order added: tray state only, outside undo and the saved project.
+  const [teaser, setTeaser] = useState<FrameRange[]>([]);
+  // Saves `ranges` joined as a project of its own with only the media they use. This project, its
+  // undo history, its saved state, the In/Out points and the tray are left as they are.
+  const saveDerived = async (
+    what: 'range' | 'teaser',
+    ranges: FrameRange[],
+    name: string,
+    done: string,
+  ) => {
     setBusy(true);
     setSpeed(0);
     try {
-      const derived = teaserOf(edit, [range]);
+      const derived = teaserOf(edit, ranges);
       const tracks = { solo, locked, selectedTracks, outputFps, gain: recordingGain };
       const { file } = await serializeProject(derived, usedAssets(derived, assets), muted, tracks);
-      downloadBlob(file, `developer-walkthrough-range-${range.start}-${range.end}.clipper.json`);
-      announce(setMessage, `Range saved: ${range.end - range.start} frames from ${range.start}.`);
+      downloadBlob(file, `developer-walkthrough-${name}.clipper.json`);
+      announce(setMessage, done);
     } catch (error) {
-      const text = `Could not save range. ${error instanceof Error ? error.message : 'Unknown error.'}`;
+      const text = `Could not save ${what}. ${error instanceof Error ? error.message : 'Unknown error.'}`;
       announce(setMessage, text, true);
     } finally {
       setBusy(false);
     }
+  };
+  const saveRange = () =>
+    range &&
+    saveDerived(
+      'range',
+      [range],
+      `range-${range.start}-${range.end}`,
+      `Range saved: ${range.end - range.start} frames from ${range.start}.`,
+    );
+  const saveTeaser = () => {
+    const frames = teaser.reduce((sum, { start, end }) => sum + end - start, 0);
+    const count = `${teaser.length} range${teaser.length === 1 ? '' : 's'}`;
+    return saveDerived(
+      'teaser',
+      teaser,
+      `teaser-${teaser.length}-${teaser.length === 1 ? 'range' : 'ranges'}`,
+      `Teaser saved: ${count}, ${frames} frames.`,
+    );
   };
   // Opening replaces the whole edit and its undo history, so unsaved work needs a yes first.
   const mayDiscard = () =>
@@ -2956,6 +2982,7 @@ export function App() {
         recordingGain: project.gain,
       });
       setHistory([]);
+      setTeaser([]); // → its ranges were taken from the project that is gone
       setSelected(project.edit.clips[0]?.id ?? '');
       setSourceId(imported[0]?.id ?? '');
       seek(0, false);
@@ -3293,6 +3320,14 @@ export function App() {
         </div>
       </header>
       <div className="workspace-bar">
+        <TeaserTray
+          ranges={teaser}
+          canAdd={!!range}
+          busy={projectActionsBlocked}
+          onAdd={() => range && setTeaser([...teaser, range])}
+          onRemove={(index) => setTeaser(teaser.filter((_, i) => i !== index))}
+          onSave={() => void saveTeaser()}
+        />
         <button
           className="text-button"
           onClick={() => {
