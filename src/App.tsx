@@ -124,6 +124,7 @@ import {
   zoomsOverlap,
 } from './timeline-model';
 import { BackdropControls } from './BackdropControls';
+import { rangeOfPoints, teaserOf, usedAssets } from './derive-project';
 import { Mixer, gesture, type Scrub } from './Mixer';
 import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
@@ -2598,7 +2599,7 @@ export function App() {
   const inSource = useRef(false);
   const timelineZoom = useRef<((command: 1 | -1 | 'fit') => void) | null>(null);
   const sourceMark = useRef<((which: 'in' | 'out') => void) | null>(null);
-  // The timeline's in/out points: display state only - in memory, not saved, no undo. Setting a
+  // The timeline's in/out points: in memory, not saved, no undo; Save range reads them. Setting a
   // point again moves it.
   const [points, setPoints] = useState<{ in: number | null; out: number | null }>({
     in: null,
@@ -2735,7 +2736,7 @@ export function App() {
         return;
       }
       // In and out points follow the panel that owns the keys, like Delete: the source's drive
-      // insertion; the timeline's are display state nothing consumes yet.
+      // insertion; the timeline's mark the range Save range cuts.
       if (key === 'i' || key === 'o') {
         if (event.repeat || event.shiftKey) return;
         const which = key === 'i' ? ('in' as const) : ('out' as const);
@@ -2873,6 +2874,27 @@ export function App() {
       announce(setMessage, done);
     } catch (error) {
       const text = `Could not save project. ${error instanceof Error ? error.message : 'Unknown error.'}`;
+      announce(setMessage, text, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The In/Out range of the timeline, null until both make one.
+  const range = rangeOfPoints(points, duration);
+  // Saves the range as a project of its own with only the media it uses. This project, its undo
+  // history, its saved state and the In/Out points are left as they are.
+  const saveRange = async () => {
+    if (!range) return;
+    setBusy(true);
+    setSpeed(0);
+    try {
+      const derived = teaserOf(edit, [range]);
+      const tracks = { solo, locked, selectedTracks, outputFps, gain: recordingGain };
+      const { file } = await serializeProject(derived, usedAssets(derived, assets), muted, tracks);
+      downloadBlob(file, `developer-walkthrough-range-${range.start}-${range.end}.clipper.json`);
+      announce(setMessage, `Range saved: ${range.end - range.start} frames from ${range.start}.`);
+    } catch (error) {
+      const text = `Could not save range. ${error instanceof Error ? error.message : 'Unknown error.'}`;
       announce(setMessage, text, true);
     } finally {
       setBusy(false);
@@ -3173,6 +3195,14 @@ export function App() {
         >
           <ArrowDownToLine size={14} /> Save project
         </button>
+        <button
+          className="save-button"
+          onClick={() => void saveRange()}
+          disabled={projectActionsBlocked || !range}
+          title={range ? undefined : 'Set In and Out first'}
+        >
+          <Clapperboard size={14} /> Save range
+        </button>
         <label className="save-button project-open">
           <FolderOpen size={14} /> Open project
           <input
@@ -3306,6 +3336,12 @@ export function App() {
                 label: 'Save project',
                 disabled: projectActionsBlocked,
                 run: () => void saveProject(),
+              },
+              {
+                id: 'save-range',
+                label: 'Save range',
+                disabled: projectActionsBlocked || !range,
+                run: () => void saveRange(),
               },
               {
                 id: 'open',
