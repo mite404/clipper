@@ -1158,14 +1158,19 @@ export type CaptionEdits = {
   split: (id: string, frame: number) => void;
 };
 
-// `S` cuts a caption at the playhead. Reports whether the key was that.
+// Whether a key goes down by itself: not a repeat, and with no Shift, Alt, Ctrl or Cmd held.
+const pressedAlone = (event: KeyboardEvent<HTMLElement>) =>
+  ![event.repeat, event.shiftKey, event.altKey, event.ctrlKey, event.metaKey].some(Boolean);
+
+// An unmodified, non-repeating `S` cuts a caption at the playhead; with Ctrl, Cmd, Alt or Shift it
+// belongs to the browser or the app (Save). Reports whether the key was that.
 function cutKey(
   event: KeyboardEvent<HTMLElement>,
   caption: Caption,
   frame: number,
   edits: CaptionEdits,
 ): boolean {
-  if (event.key.toLowerCase() !== 's' || event.repeat) return false;
+  if (event.key.toLowerCase() !== 's' || !pressedAlone(event)) return false;
   event.preventDefault();
   event.stopPropagation();
   edits.split(caption.id, frame);
