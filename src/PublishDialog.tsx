@@ -26,6 +26,7 @@ import {
   type SharedPost,
 } from './post-preview';
 import { encodePoster, measurePost, renderPost, type Measure, type Poster } from './xeet';
+import fontNotice from '../vendor/xeet/FONTS.txt?url';
 import './publish-dialog.css';
 
 type Attachment = 'video' | 'frame' | 'none';
@@ -511,7 +512,11 @@ function PreviewPanel({ drawing, post }: { drawing: boolean; post: SharedPost })
         )}
       </div>
       <p className="pd-foot">
-        Drawn by xeet from X's own layout rules. Counts, time and link card text are placeholders.
+        Drawn by xeet from X's own layout rules, with open fonts and Twemoji (CC BY 4.0). Counts,
+        time and link card text are placeholders.{' '}
+        <a href={fontNotice} target="_blank" rel="noreferrer">
+          Font credits ↗
+        </a>
       </p>
     </aside>
   );

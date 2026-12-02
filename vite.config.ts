@@ -4,12 +4,15 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const XEET = join(import.meta.dirname, 'node_modules/@xeet/core');
+// The wasm rebuilt with open-licence core fonts (scripts/build-xeet-wasm.sh), and the font packs
+// npm run fetch:xeet-fonts builds with open-licence emoji and Japanese faces.
+const VENDOR = join(import.meta.dirname, 'vendor/xeet');
 const VIRTUAL = 'virtual:xeet';
 
 /**
  * @xeet/core 0.1.2 ships only a Node build: CommonJS glue that reads its .wasm from disk, and a font
- * loader its export map hides. This module rebuilds the browser entry from the installed package at
- * build time, so no xeet code or font is copied into the repo. Pinned to that exact version.
+ * loader its export map hides. This module rebuilds the browser entry at build time from the
+ * package's JS and the vendored wasm and packs, whose fonts may be redistributed. Pinned to 0.1.2.
  */
 function xeetBrowser(): Plugin {
   return {
@@ -17,7 +20,7 @@ function xeetBrowser(): Plugin {
     resolveId: (id) => (id === VIRTUAL ? `\0${VIRTUAL}` : undefined),
     load(id) {
       if (id !== `\0${VIRTUAL}`) return undefined;
-      const glue = readFileSync(join(XEET, 'wasm/xeet_wasm.js'), 'utf8')
+      const glue = readFileSync(join(VENDOR, 'xeet_wasm.js'), 'utf8')
         .replace(/^exports\.(\w+) = \1;$/gm, 'export { $1 };')
         .replace(
           /const wasmPath = [\s\S]*$/,
@@ -29,11 +32,11 @@ export async function init() {
   wasm.__wbindgen_start();
 }`,
         );
-      const packs = readdirSync(join(XEET, 'wasm/fonts')).filter((f) => f.endsWith('.bin'));
-      const url = (file: string) => JSON.stringify(join(XEET, `${file}?url`));
-      return `import wasmUrl from ${url('wasm/xeet_wasm_bg.wasm')};
-import manifestUrl from ${url('wasm/fonts/packs.json')};
-${packs.map((f, i) => `import pack${i} from ${url(`wasm/fonts/${f}`)};`).join('\n')}
+      const packs = readdirSync(join(VENDOR, 'fonts')).filter((f) => f.endsWith('.bin'));
+      const url = (file: string) => JSON.stringify(join(VENDOR, `${file}?url`));
+      return `import wasmUrl from ${url('xeet_wasm_bg.wasm')};
+import manifestUrl from ${url('fonts/packs.json')};
+${packs.map((f, i) => `import pack${i} from ${url(`fonts/${f}`)};`).join('\n')}
 export { bind } from ${JSON.stringify(join(XEET, 'src/abi.js'))};
 export { createFontPacks, sha256Hex } from ${JSON.stringify(join(XEET, 'src/fonts.js'))};
 export { manifestUrl };

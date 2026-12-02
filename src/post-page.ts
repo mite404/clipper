@@ -4,6 +4,7 @@
 
 import { decodeLink, intentUrl, replyUrl, toXeetPost, type SharedPost } from './post-preview';
 import { renderPost } from './xeet';
+import fontNotice from '../vendor/xeet/FONTS.txt?url';
 
 const SCHEME = matchMedia('(prefers-color-scheme: dark)');
 
@@ -64,6 +65,7 @@ function wire(post: SharedPost) {
 }
 
 function main() {
+  byId<HTMLAnchorElement>('credits').href = fontNotice;
   let post: SharedPost;
   try {
     post = decodeLink(location.hash);

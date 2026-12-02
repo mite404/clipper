@@ -55,7 +55,8 @@ body {
   font-size: 20px;
 }
 .pp-head p,
-.pp-status {
+.pp-status,
+.pp-credit {
   margin: 0;
   color: var(--soft);
 }
@@ -172,4 +173,11 @@ body {
 }
 .pp-problem p {
   margin: 0 0 4px;
+}
+
+.pp-credit {
+  font-size: 12px;
+}
+.pp-credit a {
+  color: inherit;
 }

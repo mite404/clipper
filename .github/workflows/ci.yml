@@ -34,6 +34,8 @@ jobs:
           path: public/models
           key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
       - run: npm run fetch:whisper
+      # The post preview's font packs: @xeet/core's open faces plus pinned open substitutes.
+      - run: npm run fetch:xeet-fonts
       - run: npm run format:check
       - run: npm run lint
       - run: npm run lint:typed

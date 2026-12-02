@@ -8,12 +8,19 @@ browser. No source media is uploaded and no account is required.
 ```bash
 npm ci
 npm run fetch:whisper
+npm run fetch:xeet-fonts
 npm run dev
 ```
 
 `npm run fetch:whisper` downloads the pinned Whisper `tiny.en` files (about 42 MB) into the
 git-ignored `public/models/` and checks each one's SHA-256. Clipper serves them itself, so
 transcription never downloads anything at runtime.
+
+`npm run fetch:xeet-fonts` builds the post preview's font packs into the git-ignored
+`vendor/xeet/fonts/`. They are @xeet/core's open-licence faces, with Twemoji and Noto Sans JP in
+place of Apple Color Emoji and Hiragino Sans, each checked against a pinned SHA-256. The committed
+`vendor/xeet` wasm has Inter and Arimo in place of Chirp and Arial; `scripts/build-xeet-wasm.sh`
+rebuilds it. Credits are in `vendor/xeet/FONTS.txt`. Run it before `npm run build:share` too.
 
 `npm run dev` serves on port 5173 and exits with a port-in-use error if it is taken, rather than
 moving to another port. In an Amp orb, run `amp orb services ensure` for supervised editor and
