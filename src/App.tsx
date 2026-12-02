@@ -3222,14 +3222,6 @@ export function App() {
         >
           <ArrowDownToLine size={14} /> Save project
         </button>
-        <button
-          className="save-button"
-          onClick={() => void saveRange()}
-          disabled={projectActionsBlocked || !range}
-          title={range ? undefined : 'Set In and Out first'}
-        >
-          <Clapperboard size={14} /> Save range
-        </button>
         <label className="save-button project-open">
           <FolderOpen size={14} /> Open project
           <input
@@ -3246,6 +3238,14 @@ export function App() {
           />
         </label>
         <div className="header-actions">
+          <button
+            className="save-button"
+            onClick={() => void saveRange()}
+            disabled={projectActionsBlocked || !range}
+            title={range ? undefined : 'Set In and Out first'}
+          >
+            <Clapperboard size={14} /> Save range
+          </button>
           {session ? (
             <PresenceChip
               name={session.name}
