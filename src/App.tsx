@@ -21,6 +21,7 @@ import {
   ArrowRight,
   Check,
   CircleHelp,
+  Captions,
   Clapperboard,
   CornerUpLeft,
   Copy,
@@ -127,6 +128,8 @@ import { BackdropControls } from './BackdropControls';
 import type { FrameRange } from './derive';
 import { rangeOfPoints, teaserOf, usedAssets } from './derive-project';
 import { TeaserTray } from './TeaserTray';
+import { createCaptions, followCaptions, withCaptionItems } from './caption-edit';
+import { moveCaption, resizeCaption, splitCaptionAt } from './captions';
 import { Mixer, gesture, type Scrub } from './Mixer';
 import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
@@ -1890,7 +1893,8 @@ export function App() {
   // clip edits only, so zoom and layout edits always succeed: undo, open and demo loading
   // replace the edit without passing through here.
   const change = useCallback(
-    (proposed: Edit, discrete = false): boolean => {
+    (wanted: Edit, discrete = false): boolean => {
+      const proposed = followCaptions(edit, wanted); // → captions ride with their voice clips
       const refused = lockedChange(edit.clips, proposed.clips, locked); // → Track | undefined
       if (refused) {
         setMessage(`${labelOf(edit.tracks, refused)} is locked.`);
@@ -2882,7 +2886,7 @@ export function App() {
     }
   };
   // The In/Out range of the timeline, null until both make one.
-  const range = rangeOfPoints(points, duration);
+  const range = useMemo(() => rangeOfPoints(points, duration), [points, duration]);
   // The teaser's ranges in the order added: tray state only, outside undo and the saved project.
   const [teaser, setTeaser] = useState<FrameRange[]>([]);
   // Saves `ranges` joined as a project of its own with only the media they use. This project, its
@@ -2907,6 +2911,21 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+  // Builds captions from the dialogue of the audible voice tracks, in the In/Out range when there
+  // is one, as one undo step.
+  const captionsMade = useMemo(
+    () => createCaptions(edit, muted, solo, assets, range),
+    [edit, muted, solo, assets, range],
+  );
+  const makeCaptions = () => {
+    if (!captionsMade.count)
+      return announce(setMessage, 'No dialogue to caption. Transcribe a voice source first.', true);
+    if (change(captionsMade.edit, true))
+      announce(
+        setMessage,
+        `Created ${captionsMade.count} caption${captionsMade.count === 1 ? '' : 's'}.`,
+      );
   };
   const saveRange = () =>
     range &&
@@ -3373,6 +3392,12 @@ export function App() {
                 run: () => void saveProject(),
               },
               {
+                id: 'create-captions',
+                label: 'Create captions',
+                disabled: !captionsMade.count,
+                run: makeCaptions,
+              },
+              {
                 id: 'save-range',
                 label: 'Save range',
                 disabled: projectActionsBlocked || !range,
@@ -3758,6 +3783,14 @@ export function App() {
               >
                 <ZoomIn size={15} /> Add zoom <kbd>B</kbd>
               </button>
+              <button
+                className="text-button"
+                title="Build captions from the transcript of the voice tracks"
+                disabled={!captionsMade.count}
+                onClick={makeCaptions}
+              >
+                <Captions size={15} /> Create captions
+              </button>
             </div>
             {/* The recording gain's timeline surface, under the transport's meter; the mixer's
                 master strip takes over when the pane is swapped. */}
@@ -3822,6 +3855,32 @@ export function App() {
                   ruler={{ chapters, points }}
                   onTrim={putClip}
                   razor={tool === 'razor' ? { cut: razor, hover: razorHover } : undefined}
+                  captions={
+                    edit.captions && {
+                      items: edit.captions.items,
+                      edits: {
+                        move: (id, start) =>
+                          change(
+                            withCaptionItems(
+                              edit,
+                              moveCaption(edit.captions!.items, id, start, duration),
+                            ),
+                          ),
+                        resize: (id, edge, frame) =>
+                          change(
+                            withCaptionItems(
+                              edit,
+                              resizeCaption(edit.captions!.items, id, edge, frame, duration),
+                            ),
+                          ),
+                        split: (id, frame) =>
+                          change(
+                            withCaptionItems(edit, splitCaptionAt(edit.captions!.items, id, frame)),
+                            true,
+                          ),
+                      },
+                    }
+                  }
                   zoomEdits={{
                     move: (id, start) =>
                       change({ ...edit, zooms: moveZoom(edit.zooms, id, start, duration) }),
