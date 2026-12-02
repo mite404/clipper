@@ -248,8 +248,22 @@ Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where t
   button, review fixes) got an integrated review LAND on `113d644` and were accepted on `c0c1c9e`
   with identical patches; the acceptance sweep failed all 7 publish specs because verify-clipper
   never started the post-page server, fixed by `d5721d6` (a `publish` journey) and, after reviewer
-  CHANGES on a shared dist-share race, `e2fdc86` (a per-run share build); the Netlify deploy waits
-  on the open-font swap (PUB-1 unit 5).
+  CHANGES on a shared dist-share race, `e2fdc86` (a per-run share build); the sweep on `535ec4d`
+  missed only `clip-link.spec.ts:181`, which fails on main under load because `openLinked` returned
+  before Open landed (light lane, 4/12 on `c0c1c9e`); test-only fix `6be7456` reviewer LAND (tree
+  `94cac13`, 24/24 under load), queued for acceptance after PUB; full gates and sweep 449/450 (only
+  that flake) on `535ec4d`, delivered at `535ec4d` 2026-12-02, exact-SHA CI46777771711 green,
+  promoted 2026-12-02 (rollback `c0c1c9e`); Mite 2026-12-02 (via the Space): finish preview links
+  (font swap, then the `clipper-share` Netlify deploy from accepted main), then pause all work;
+  batches 2 (`69fc34a`) and 3 (`3fe6f7b`) and the caption wiring stay local and unpushed (wiring
+  `051b87b` on `3fe6f7b`, ref `candidate/clip-33-wire-051b87b`, unreviewed: lane row height fix, App
+  wiring with Create captions, 320 px toolbar fix; units 1043/1043, new app spec 7/7); PUB-1 unit 5
+  open fonts `940ba77` on `535ec4d` (vendored xeet wasm with Inter and Arimo, fetched Twemoji and
+  Noto CJK packs pinned by sha256, FONTS.txt attribution; name-table scan 0 proprietary faces of
+  94); reviewer CHANGES (tiny-skia BSD notices missing from both builds, wasm rebuild not
+  reproducible, orb setup lacked the font fetch), fixed by `fdb8be4` (generated THIRD-PARTY.txt for
+  81 linked crates, pinned toolchain and inputs, remapped paths, asserted wasm hash); its acceptance
+  and review gate the `clipper-share` Netlify deploy.
 - High priority next, in this order: [CLIP-33](#clip-33) and [CLIP-34](#clip-34),
   [CLIP-27](#clip-27) and [CLIP-28](#clip-28) (no longer deferred; unit 1 `sliceEdit` accepted
   2026-12-01 as `a7580d1`, reviewer LAND on `b00172f`, tree `e65a3c4`; unit 1b caption rebasing,
@@ -259,17 +273,27 @@ Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where t
   portrait splits in halves or thirds (CLIP-21 unit 1 vertical stage, reviewer LAND on `5f3959b`,
   and unit 2 vertical export, LAND on `235ab0f`, queued behind the PUB acceptance; unit 3 must give
   App a 1080×1920 output preset for export, copy and Publish), safe zones, title cards and theme
-  music skipped for now; light lane scoping 2026-12-01: U1 pure `src/derive-project.ts` granted
-  after the timecode fixes, inclusive Out by default; U2 Save Range and U3b teaser wiring wait for
-  the App.tsx slot, Save Range first; U3a teaser tray waits on Mite's picking choice),
-  [CLIP-26](#clip-26) (owner 2026-12-01: select audio and video clips on the open timeline,
+  music skipped for now; light lane scoping 2026-12-01: U1 pure `src/derive-project.ts` at
+  `ab31979`, inclusive Out by default, reviewer CHANGES (a trailing gap in the last range is lost on
+  reopen; negative or fractional frames must refuse); round 2 `3fa9eff` refuses a last range ending
+  in a gap with a numbered reason, reviewer LAND on tree `447063a`, ref
+  `candidate/clip-27-u1-3fa9eff`, queued for acceptance after PUB; Save Range must keep the user's
+  points and show that reason; U2 Save Range `2ec174e` on `535ec4d` reviewer LAND but the acceptance
+  sweep failed `focused-controls.spec.ts:261` (REF-43: nothing between Save and Open project), so U2
+  left batch 2 and moves Save range into the right-hand header group; U3 teaser tray `982b4ed` (fade
+  edges at narrow widths) and CLIP-33 2d1 `7ecb776` (S splits only unmodified) reviewer LAND, queued
+  for batch 3; U3b teaser wiring waits for the App.tsx slot; U3a teaser tray waits on Mite's picking
+  choice), [CLIP-26](#clip-26) (owner 2026-12-01: select audio and video clips on the open timeline,
   right-click Sync with timecode, from embedded timecode metadata, or Sync with audio waveforms;
   auto-apply as one Undo when confident, else nothing moves; timecode reads MOV/MP4 `tmcd` and WAV
   `bext` first, H.264/H.265 SEI and audio LTC are later options, MXF and RAW are not importable;
   cameras vary, so files without readable timecode fall back to audio sync; unit 2 `readTimecode`
   `7af242b` got reviewer CHANGES 2026-12-01: refuse tmcd samples outside local mdat, a shared
-  traversal budget, presented-sample edit lists, near-midnight NDF labels, sharper tests; fix with
-  the light lane), [CLIP-49](#clip-49) (the autodetect hold stays until Mite lifts it).
+  traversal budget, presented-sample edit lists, near-midnight NDF labels, sharper tests; rounds 2
+  `81eb7d2` and 3 `536e095` (MOV sample map, description and local data reference, RIFF container
+  end, one scan per mdat); reviewer LAND on `536e095`, tree `520f5fa`, ref
+  `candidate/clip-26-tc-536e095`, queued for acceptance after PUB), [CLIP-49](#clip-49) (the
+  autodetect hold stays until Mite lifts it).
 - Deferred: [CLIP-37](#clip-37), [CLIP-35](#clip-35).
 - Lower priority: [CLIP-45](#clip-45).
 
