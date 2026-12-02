@@ -4,5 +4,9 @@
   "printWidth": 100,
   "proseWrap": "always",
   "sortPackageJson": false,
-  "ignorePatterns": [".fallow-health-baseline.json", ".agents/skills/ui-sdk/**", "vendor/**"]
+  "ignorePatterns": [
+    ".fallow-health-baseline.json",
+    ".agents/skills/ui-sdk/**",
+    "vendor/xeet/xeet_wasm.js"
+  ]
 }

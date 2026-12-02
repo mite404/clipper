@@ -47,6 +47,7 @@ echo 'Installing locked dependencies and Git hooks'
 npm ci --no-audit --no-fund
 echo "Dependencies ready after ${SECONDS}s"
 npm run fetch:whisper
+npm run fetch:xeet-fonts
 
 echo 'Installing and checking Playwright Chromium'
 npx --no-install playwright install chromium

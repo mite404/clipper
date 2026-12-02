@@ -27,6 +27,7 @@ import {
 } from './post-preview';
 import { encodePoster, measurePost, renderPost, type Measure, type Poster } from './xeet';
 import fontNotice from '../vendor/xeet/FONTS.txt?url';
+import codeNotice from '../vendor/xeet/THIRD-PARTY.txt?url';
 import './publish-dialog.css';
 
 type Attachment = 'video' | 'frame' | 'none';
@@ -516,6 +517,9 @@ function PreviewPanel({ drawing, post }: { drawing: boolean; post: SharedPost })
         time and link card text are placeholders.{' '}
         <a href={fontNotice} target="_blank" rel="noreferrer">
           Font credits ↗
+        </a>{' '}
+        <a href={codeNotice} target="_blank" rel="noreferrer">
+          Code licences ↗
         </a>
       </p>
     </aside>

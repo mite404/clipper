@@ -20,7 +20,9 @@ transcription never downloads anything at runtime.
 `vendor/xeet/fonts/`. They are @xeet/core's open-licence faces, with Twemoji and Noto Sans JP in
 place of Apple Color Emoji and Hiragino Sans, each checked against a pinned SHA-256. The committed
 `vendor/xeet` wasm has Inter and Arimo in place of Chirp and Arial; `scripts/build-xeet-wasm.sh`
-rebuilds it. Credits are in `vendor/xeet/FONTS.txt`. Run it before `npm run build:share` too.
+rebuilds it. Credits are in `vendor/xeet/FONTS.txt`, and the licence notices of every Rust crate in
+the wasm, which the script generates, in `vendor/xeet/THIRD-PARTY.txt`. Run it before
+`npm run build:share` too.
 
 `npm run dev` serves on port 5173 and exits with a port-in-use error if it is taken, rather than
 moving to another port. In an Amp orb, run `amp orb services ensure` for supervised editor and

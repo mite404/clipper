@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["vendor/**"],
+  "ignorePatterns": ["vendor/xeet/xeet_wasm.js"],
   "plugins": ["typescript", "react", "vitest"],
   "rules": {
     "vitest/no-focused-tests": "error"
