@@ -14,7 +14,7 @@ FONTTOOLS=4.69.1
 BROTLI=1.2.1
 INTER=https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
 ARIMO=https://github.com/googlefonts/Arimo/raw/22e482e2ce0ebb2e6f88ba49d029d60f558d5d67/fonts/ttf
-WASM_SHA256=3657a2b8a0557826f1dfdd02207ab874aefa61c7d2f7f39dfc0dadc28c2adb1b
+WASM_SHA256=0c7b71bace00380df1ac4fe0b0fadee8a634b264eb5fd67730aa0ea715ca577b
 GLUE_SHA256=ebcc756b5cdc4da5f98060afa796af4e17a3c3e96063b2b158a681191eb689ff
 OUT=$(cd "$(dirname "$0")/.." && pwd)/vendor/xeet
 WORK=$(mktemp -d)
@@ -42,9 +42,13 @@ fetch "https://github.com/rustwasm/wasm-bindgen/releases/download/$BINDGEN/wasm-
   "$WORK/bindgen.tgz" 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
 tar xzf "$WORK/bindgen.tgz" -C "$WORK" --strip-components=1
 
+# X's icon sprite and default avatar are not ours to ship: vendor/xeet/assets holds Material
+# Symbols icons (Apache-2.0) under the sprite's names and a generated avatar of the same size.
+VENDOR="$WORK/xeet/assets/vendor"
+cp "$OUT/assets/icons.json" "$OUT/assets/default-avatar.png" "$VENDOR/"
+
 # Each core face is subset from its substitute to the manifest's unicode range, so it covers what
 # the original covered. Faces outside core are lazy and only need to exist by name.
-VENDOR="$WORK/xeet/assets/vendor"
 "$WORK/py/bin/python" -I - "$VENDOR/fonts/manifest.json" > "$WORK/core.tsv" <<'EOF'
 import json, sys
 for f in json.load(open(sys.argv[1])):

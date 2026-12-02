@@ -2,7 +2,7 @@ Fonts and code in Clipper's post preview
 ========================================
 
 The post preview is drawn by xeet (https://github.com/rauchg/xeet, Apache-2.0), built from commit
-095ba15 with its embedded fonts replaced; see scripts/build-xeet-wasm.sh and
+095ba15 with its embedded fonts, icons and avatar replaced; see scripts/build-xeet-wasm.sh and
 scripts/fetch-xeet-fonts.mjs. Every font below is used unmodified except for subsetting.
 
 - Inter 4.1 by The Inter Project Authors, SIL OFL 1.1. Stands in for X's TwitterChirp.
@@ -11,6 +11,10 @@ scripts/fetch-xeet-fonts.mjs. Every font below is used unmodified except for sub
 - Twemoji Mozilla 0.7.0 by Mozilla, emoji art from Twemoji by Twitter, Inc and other
   contributors, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Stands in for Apple
   Color Emoji.
+- Icons: Material Symbols Rounded by Google (google/material-design-icons at 10ecc14),
+  Apache-2.0, in vendor/xeet/assets/icons.json. They stand in for X's icon sprite.
+- The default avatar (vendor/xeet/assets/default-avatar.png) is a plain shape drawn for Clipper
+  with ImageMagick. It stands in for X's default profile image.
 - Noto Sans, Noto Sans Arabic, Hebrew, KR, SC, Math, Symbols and Symbols 2 by Google, and STIX Two
   Math by the STIX Fonts project, SIL OFL 1.1, as shipped in @xeet/core 0.1.2.
 
