@@ -156,3 +156,67 @@ test('a last range that ends in a gap is refused, naming its number, and the tra
   const teaser = await download(page, () => saveTeaser(page).click());
   expect(length(teaser.json)).toBe(10);
 });
+
+// Whether the chip list runs past either edge of its box, read from the layout.
+const clipping = (page: Page) =>
+  tray(page)
+    .getByRole('list')
+    .evaluate((el) => ({
+      start: el.scrollLeft > 1,
+      end: el.scrollWidth - el.clientWidth - el.scrollLeft > 1,
+      marked: { start: el.hasAttribute('data-clip-start'), end: el.hasAttribute('data-clip-end') },
+    }));
+
+test('a chip that runs past the edge of the tray is always signalled, at either end', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 900 });
+  await openEditor(page);
+  for (const [from, to] of [
+    [90, 239],
+    [0, 59],
+    [300, 359],
+    [120, 179],
+  ]) {
+    await setPoints(page, from, to);
+    await addRange(page).click();
+  }
+  const list = tray(page).getByRole('list');
+  // The marks catch up with the layout within a frame of it changing, and are exactly its facts:
+  // a chip is cut off on that side, or none is.
+  const check = (start: boolean, end: boolean) =>
+    expect
+      .poll(async () => {
+        const seen = await clipping(page);
+        return [seen.start, seen.end, seen.marked.start, seen.marked.end];
+      })
+      .toEqual([start, end, start, end]);
+  await check(false, true);
+  await list.evaluate((el) => (el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2));
+  await check(true, true);
+  await list.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  await check(true, false);
+  // Tabbing to a chip that is out of view still scrolls it in, and the marks follow.
+  await list.evaluate((el) => (el.scrollLeft = 0));
+  await tray(page).getByRole('button', { name: 'Remove range 4', exact: true }).focus();
+  await expect(
+    tray(page).getByRole('button', { name: 'Remove range 4', exact: true }),
+  ).toBeInViewport();
+  await check(true, false);
+
+  // Fewer chips fit: nothing is cut off and nothing is marked. So does a wider window.
+  for (const index of [4, 3, 2])
+    await tray(page)
+      .getByRole('button', { name: `Remove range ${index}`, exact: true })
+      .click();
+  await check(false, false);
+  await tray(page).getByRole('button', { name: 'Remove range 1', exact: true }).click();
+  await expect(tray(page)).toContainText('No ranges yet');
+  await setPoints(page, 90, 239);
+  for (let i = 0; i < 4; i++) await addRange(page).click();
+  await check(false, true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect
+    .poll(async () => (await clipping(page)).marked)
+    .toEqual({ start: false, end: false });
+});

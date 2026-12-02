@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { FrameRange } from './derive';
 import { FPS } from './timeline-model';
@@ -5,8 +6,33 @@ import './teaser-tray.css';
 
 const seconds = (frame: number) => (frame / FPS).toFixed(1);
 
-// The ranges as removable chips, or a hint while there are none.
-function Parts({
+// Whether the list runs past its left or right edge, so a cut-off chip is marked, not just hidden.
+function useClipped(ranges: number) {
+  const ref = useRef<HTMLOListElement>(null);
+  const [clip, setClip] = useState({ start: false, end: false });
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const next = {
+      start: el.scrollLeft > 1,
+      end: el.scrollWidth - el.clientWidth - el.scrollLeft > 1,
+    };
+    setClip((was) => (was.start === next.start && was.end === next.end ? was : next));
+  };
+  // Chips come and go, and the box resizes with the window.
+  useLayoutEffect(() => {
+    measure();
+    const el = ref.current;
+    if (!el) return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ranges]);
+  return { ref, clip, measure };
+}
+
+// The chips of the ranges, each removable; a fade at an edge says more are scrolled out of view.
+function RangeList({
   ranges,
   busy,
   onRemove,
@@ -15,9 +41,15 @@ function Parts({
   busy: boolean;
   onRemove: (index: number) => void;
 }) {
-  if (!ranges.length) return <span className="teaser-empty">No ranges yet</span>;
+  const { ref, clip, measure } = useClipped(ranges.length);
   return (
-    <ol className="teaser-ranges">
+    <ol
+      ref={ref}
+      className="teaser-ranges"
+      onScroll={measure}
+      data-clip-start={clip.start || undefined}
+      data-clip-end={clip.end || undefined}
+    >
       {ranges.map((range, i) => (
         <li key={i}>
           <span>
@@ -35,6 +67,12 @@ function Parts({
       ))}
     </ol>
   );
+}
+
+// The ranges as removable chips, or a hint while there are none.
+function Parts(props: { ranges: FrameRange[]; busy: boolean; onRemove: (index: number) => void }) {
+  if (!props.ranges.length) return <span className="teaser-empty">No ranges yet</span>;
+  return <RangeList {...props} />;
 }
 
 /**
