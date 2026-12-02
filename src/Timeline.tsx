@@ -75,6 +75,7 @@ import {
   type Zoom,
 } from './timeline-model';
 import { ASSET_DRAG, IconButton, Waveform } from './components';
+import './caption-lane.css';
 
 /** Per-track toggle lists a project saves. */
 export type TrackToggles = Record<'muted' | 'solo' | 'locked' | 'selected', Track[]>;
@@ -1305,7 +1306,7 @@ function CaptionRow({
   const { items, edits } = captions;
   return (
     <>
-      <div className="track-label zoom-label">
+      <div className="track-label zoom-label caption-label">
         <CaptionsIcon size={14} />
         <span>Captions</span>
       </div>

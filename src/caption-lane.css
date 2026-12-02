@@ -1,0 +1,18 @@
+/* The caption lane's row is as tall as the zoom lane's: the grid only sizes the ruler and zoom rows,
+   and the blocks are absolutely placed, so without a height the lane would have none. */
+.timeline-grid .zoom-label.caption-label,
+.timeline-grid .caption-lane {
+  height: 32px;
+}
+@media (min-width: 1650px) {
+  .timeline-grid .zoom-label.caption-label,
+  .timeline-grid .caption-lane {
+    height: 36px;
+  }
+}
+@media (min-width: 961px) and (max-height: 1069px) {
+  .timeline-grid .zoom-label.caption-label,
+  .timeline-grid .caption-lane {
+    height: 29px;
+  }
+}
