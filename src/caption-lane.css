@@ -16,3 +16,17 @@
     height: 29px;
   }
 }
+/* Create captions keeps its icon alone where the toolbar has no room for a label, and Add zoom
+   drops its key hint, which a window this narrow has no keyboard for. */
+@media (max-width: 620px) {
+  .caption-action-label {
+    display: none;
+  }
+  .edit-tools .zoom-action kbd {
+    display: none;
+  }
+  .edit-tools .text-button.caption-action {
+    gap: 0;
+    padding-inline: 0;
+  }
+}

@@ -158,3 +158,14 @@ test('the caption lane has its own row: its blocks sit above the New screen trac
   await lane(page).first().click(); // a real pointer reaches it: nothing covers it
   await expect(lane(page).first()).toHaveAttribute('class', /selected/);
 });
+
+test('the Create captions button leaves the page no wider than a 320 px window', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page.setViewportSize({ width: 320, height: 1000 });
+  await expect(create(page)).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(320);
+});

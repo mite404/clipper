@@ -3784,12 +3784,13 @@ export function App() {
                 <ZoomIn size={15} /> Add zoom <kbd>B</kbd>
               </button>
               <button
-                className="text-button"
+                className="text-button caption-action"
+                aria-label="Create captions"
                 title="Build captions from the transcript of the voice tracks"
                 disabled={!captionsMade.count}
                 onClick={makeCaptions}
               >
-                <Captions size={15} /> Create captions
+                <Captions size={15} /> <span className="caption-action-label">Create captions</span>
               </button>
             </div>
             {/* The recording gain's timeline surface, under the transport's meter; the mixer's
