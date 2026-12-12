@@ -139,6 +139,7 @@ import { BackgroundImageControl } from './BackgroundImage';
 import { classifyChange, isCursorStep, sameCursor, type Gesture, type UndoStep } from './history';
 import { PREVIEW_DIVISORS, savePreviewQuality, savedPreviewQuality } from './preview-quality';
 import type { StepRange } from '@ui-sdk/core/number';
+import { CameraRadius } from './CameraRadius';
 import { scrub } from './scrub';
 import {
   librarySizeWarning,
@@ -162,6 +163,7 @@ import {
   DEFAULT_SCREEN_SHARE,
   defaultMaskRect,
   maskRect,
+  panelRadius,
   OUTPUT_SIZES,
   VERTICAL_OUTPUT,
   PADDING_MAX,
@@ -1289,6 +1291,7 @@ export function Inspector({
             onChange={(e) => onLayout({ ...layout, radius: Number(e.target.value) })}
           />
         </label>
+        <CameraRadius layout={layout} onLayout={onLayout} drag={drag} />
         <StageGeometry layout={layout} onLayout={onLayout} drag={drag} />
         <BackdropControls layout={layout} onLayout={onLayout} />
         {background}
@@ -3558,6 +3561,7 @@ export function App() {
                     <div className="pip-corners" role="group" aria-label="Camera corner">
                       {CORNERS.map((corner) => {
                         const slot = maskRect('camera', { ...edit.layout, corner }); // → stage rect
+                        const radius = panelRadius('camera', edit.layout);
                         const current = (edit.layout.corner ?? 'bottom-right') === corner;
                         return (
                           <button
@@ -3570,7 +3574,7 @@ export function App() {
                               top: `${(slot.y / stageGeometry.height) * 100}%`,
                               width: `${(slot.width / stageGeometry.width) * 100}%`,
                               height: `${(slot.height / stageGeometry.height) * 100}%`,
-                              borderRadius: `${(edit.layout.radius / slot.width) * 100}% / ${(edit.layout.radius / slot.height) * 100}%`,
+                              borderRadius: `${(radius / slot.width) * 100}% / ${(radius / slot.height) * 100}%`,
                             }}
                             onClick={() => {
                               if (current) return;
