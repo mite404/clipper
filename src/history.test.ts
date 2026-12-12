@@ -171,6 +171,32 @@ it('makes a chapter added, renamed or removed its own step, even mid-drag, and i
   expect(run(base, [[0, (edit) => ({ ...edit, chapters: [] })]])).toEqual(['none']);
 });
 
+it('makes a mask added, edited or removed its own step, and ignores no change', () => {
+  const mask = {
+    id: 'm',
+    kind: 'solid',
+    start: 0,
+    duration: 90,
+    x: 0.1,
+    y: 0.1,
+    width: 0.3,
+    height: 0.2,
+    opacity: 1,
+  } as const;
+  expect(
+    run(base, [
+      [0, (edit) => ({ ...edit, masks: [mask] })],
+      [10, (edit) => ({ ...edit, masks: [{ ...mask, x: 0.2 }] })],
+      [20, (edit) => ({ ...edit, masks: undefined })],
+    ]),
+  ).toEqual(['push', 'push', 'push']);
+  // Absent and empty are the same list: no change, so nothing enters history.
+  expect(run(base, [[0, (edit) => ({ ...edit, masks: [] })]])).toEqual(['none']);
+  // The same masks as new objects are no change either.
+  const masked = { ...base, masks: [mask] };
+  expect(run(masked, [[0, (edit) => ({ ...edit, masks: [{ ...mask }] })]])).toEqual(['none']);
+});
+
 it('treats cursor tracks as one undo value only for equal recording, offset and settings', () => {
   const recording = { version: 2 } as unknown as CursorTrack['recording'];
   const track: CursorTrack = {
