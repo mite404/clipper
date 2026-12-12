@@ -43,6 +43,7 @@ import {
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
 import { WAVE_RATE, stillAt, type Asset } from './media';
+import { extractStream, listStreams, type SourceStream } from './stream-extract';
 import type { Transcript } from './transcribe';
 import type { MeterState } from './audio-meter';
 import { FPS, clock } from './timeline-model';
@@ -574,6 +575,77 @@ const compactMeta = (asset: Asset) =>
       ? 'Still image'
       : clock(asset.duration);
 
+// The selected local source's streams, each saved as its own file when the source holds more than
+// one. Nothing here touches the edit; a stream that cannot be copied as it is says why.
+function StreamExtract({ asset }: { asset: Asset }) {
+  const [streams, setStreams] = useState<SourceStream[]>([]);
+  const [message, setMessage] = useState('');
+  const [working, setWorking] = useState(false);
+  useEffect(() => {
+    let current = true; // → false once another source is selected
+    void fetch(asset.url)
+      .then((response) => response.blob())
+      .then(listStreams)
+      .then(
+        (found) => current && setStreams(found),
+        () => current && setStreams([]),
+      );
+    return () => {
+      current = false;
+    };
+  }, [asset.url]);
+  const save = async (stream: SourceStream) => {
+    setWorking(true);
+    setMessage('');
+    try {
+      const file = await extractStream(await (await fetch(asset.url)).blob(), asset.name, stream);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = file.name;
+      link.click();
+      // ponytail: a fixed delay before revoking; the download has started long before.
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setWorking(false);
+    }
+  };
+  if (!streams.length) return null;
+  return (
+    // ponytail: inline layout, as styles.css is outside this grant; move it there when touched
+    <div
+      role="group"
+      aria-label="Extract streams"
+      style={{ fontSize: 9, color: 'var(--muted-foreground)', margin: '9px 0 0', minWidth: 0 }}
+    >
+      <span>Save one stream</span>
+      <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+        {streams.map((stream) => (
+          <button
+            key={stream.label}
+            type="button"
+            className="text-button"
+            // A long unbroken track name wraps instead of widening the library; its name stays whole.
+            style={{
+              minWidth: 0,
+              maxWidth: '100%',
+              whiteSpace: 'normal',
+              overflowWrap: 'anywhere',
+              textAlign: 'start',
+            }}
+            disabled={working}
+            onClick={() => void save(stream)}
+          >
+            {stream.label}
+          </button>
+        ))}
+      </span>
+      {message && <span role="status">{message}</span>}
+    </div>
+  );
+}
+
 /** Media library with local-file import, source selection and drags onto the timeline. */
 export function MediaLibrary({
   assets,
@@ -653,6 +725,7 @@ export function MediaLibrary({
           </a>
         )}
       </div>
+      {original?.url.startsWith('blob:') && <StreamExtract key={original.id} asset={original} />}
       <div className="library-note">Files stay on your device</div>
       <div className="asset-list">
         {assets.map((asset, index) => (
