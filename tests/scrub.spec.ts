@@ -46,7 +46,7 @@ test('dragging a label changes the value, 2 px a step, Shift ten times and Alt a
   await page.keyboard.up('Alt');
   await expect(radius).toHaveValue('41');
   // A label press leaves the value where the drag put it, on the radius's whole-number grid.
-  await expect(page.getByText('41px')).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Corner radius' })).toHaveText('41px');
 });
 
 test('one drag is one undo step however long it pauses, and a second drag is another', async ({

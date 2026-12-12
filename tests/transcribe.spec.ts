@@ -2,6 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 const status = (page: Page) => page.locator('.app-footer [role="status"]');
+// The preview draws in its own long-lived worker, so count only transcription workers.
+const transcribers = (page: Page) =>
+  page.workers().filter((worker) => worker.url().includes('transcribe')).length;
 const fixture = (name: string) => ({
   name,
   mimeType: 'audio/mp4',
@@ -97,7 +100,7 @@ test('transcribes a public-domain speech locally, keeps playback moving and save
   expect(prompts).toHaveLength(1);
   // Opening a project over a running job stops it, so its result never lands in the new project.
   await panel.getByRole('button', { name: 'Transcribe again' }).click();
-  await expect.poll(() => page.workers().length).toBe(1);
+  await expect.poll(() => transcribers(page)).toBe(1);
   page.removeAllListeners('dialog');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByLabel('Open local project').setInputFiles({
@@ -107,7 +110,7 @@ test('transcribes a public-domain speech locally, keeps playback moving and save
   });
   const reopened = 'Project reopened. Embedded media restored locally; no relinking or upload.';
   await expect(status(page)).toHaveText(reopened);
-  await expect.poll(() => page.workers().length).toBe(0);
+  await expect.poll(() => transcribers(page)).toBe(0);
   await page.waitForTimeout(5000);
   await expect(status(page)).toHaveText(reopened);
   expect(outside).toEqual([]);
@@ -126,13 +129,13 @@ test('cancels without a result, reruns, and reports silence and a source with no
   await panel.getByRole('button', { name: 'Transcribe', exact: true }).click();
   // Cancel once the worker runs, so cancelling has to stop it.
   await expect(panel.getByText(/^(Loading transcription model|Transcribing)/)).toBeVisible();
-  await expect.poll(() => page.workers().length).toBe(1);
+  await expect.poll(() => transcribers(page)).toBe(1);
   // A running transcription is work in progress, so opening a project asks first.
   await tryOpen(page);
   await expect.poll(() => prompts).toHaveLength(1);
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(status(page)).toHaveText('Transcription cancelled.');
-  await expect.poll(() => page.workers().length).toBe(0);
+  await expect.poll(() => transcribers(page)).toBe(0);
   await expect(panel.getByRole('listitem')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Transcribe', exact: true }).click();
   await expect(status(page)).toHaveText('Transcribed jfk.m4a.', { timeout: 60000 });
