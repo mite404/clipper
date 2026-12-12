@@ -1036,3 +1036,32 @@ test('every header control stays inside the header from 961 to 1250 px', async (
     }
   }
 });
+
+// Below 961 px the header and the Teaser bar squeeze; a control another one lies over takes no
+// click. Each control's centre must hit that control.
+test('no header or Teaser bar control is covered by another from 320 to 960 px', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click({ timeout: 2000 });
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  for (const width of [960, 820, 768, 700, 625, 620, 540, 480, 430, 390, 375, 360, 340, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const covered = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.app-header :is(button, select, label), .workspace-bar :is(button, select, label)',
+        ),
+      ].flatMap((el) => {
+        const box = el.getBoundingClientRect();
+        if (!box.width || !box.height) return [];
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return hit && el.contains(hit) ? [] : [`${el.textContent!.trim()} under ${hit?.className}`];
+      }),
+    );
+    expect(covered, `covered controls at ${width}px`).toEqual([]);
+  }
+});

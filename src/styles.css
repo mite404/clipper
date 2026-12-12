@@ -2794,6 +2794,19 @@ p {
     padding: 22px;
   }
 }
+/* Below about 548px an empty Teaser tray no longer fits beside Shortcuts and Search, and its
+   buttons would paint over theirs: the tray takes the first row and the two buttons the second. */
+@media (max-width: 560px) {
+  .workspace-bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    height: auto;
+    padding-block: 4px;
+  }
+  .workspace-bar > .teaser-tray {
+    flex-basis: 100%;
+  }
+}
 
 .export-dialog {
   width: min(440px, calc(100vw - 32px));
