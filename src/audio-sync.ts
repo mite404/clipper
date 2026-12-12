@@ -82,8 +82,10 @@ function fft(re: Float64Array, im: Float64Array, inverse = false): void {
 
 // Σ a[i + lag]·b[i] for every lag sharing at least `overlap` samples, by FFT. → the scores from
 // the lowest such lag up, and that lag
-// ponytail: memory is four float64 arrays of the next power of two past both lengths, 64 MB for a
-// three-hour pair at 100 Hz; split long takes into windows if day-long sources become common.
+// ponytail: scratch memory for a pair of 3 h sources: these four FFT arrays, 128 MiB at 100 Hz,
+// then the two full-rate onset arrays `refine` reads, 165 MiB; the inputs, `Asset.peaks` at about
+// 41 MiB per 3 h source, are resident already. Refine over a window, or split long takes, if
+// multi-hour sources become common.
 function correlate(a: Float64Array, b: Float64Array, overlap: number) {
   let n = 1;
   while (n < a.length + b.length) n <<= 1;
@@ -108,17 +110,22 @@ function correlate(a: Float64Array, b: Float64Array, overlap: number) {
 function best({ scores, first }: ReturnType<typeof correlate>, apart: number) {
   let at = 0;
   for (let i = 1; i < scores.length; i++) if (scores[i] > scores[at]) at = i;
-  let next = 0;
+  let next = -Infinity;
   for (let i = 0; i < scores.length; i++)
     if (Math.abs(i - at) >= apart) next = Math.max(next, scores[i]);
   const top = scores[at] ?? 0;
-  return { lag: first + at, confidence: top <= 0 ? 0 : top / next };
+  // No lag to compare against is thin evidence, so 0; a runner-up at or below zero caps the ratio
+  // at 1000, keeping Infinity for clips of the same file.
+  const confidence = top <= 0 || next === -Infinity ? 0 : top / Math.max(next, top / 1000);
+  return { lag: first + at, confidence };
 }
 
-// The full-rate lag within REFINE ms of `around`, by direct products.
-function refine(a: Float64Array, b: Float64Array, around: number): number {
+// The full-rate lag within REFINE ms of `around` that still shares `overlap` samples, by direct
+// products.
+function refine(a: Float64Array, b: Float64Array, around: number, overlap: number): number {
   let [lag, top] = [around, -Infinity];
-  for (let at = around - REFINE; at <= around + REFINE; at++) {
+  const last = Math.min(around + REFINE, a.length - overlap);
+  for (let at = Math.max(around - REFINE, overlap - b.length); at <= last; at++) {
     let sum = 0;
     for (let i = Math.max(0, at); i < Math.min(a.length, b.length + at); i++)
       sum += a[i] * b[i - at];
@@ -147,6 +154,7 @@ function match(
     onsets(reference, from, to, WAVE_RATE),
     onsets(other, 0, other.length, WAVE_RATE),
     coarse.lag * scale,
+    MIN_OVERLAP * WAVE_RATE,
   );
   return { seconds: (from + lag) / WAVE_RATE, confidence: coarse.confidence };
 }
@@ -194,7 +202,7 @@ export function planAudioSync(input: {
   for (const [asset, found] of matches)
     if (typeof found !== 'string') timecodes[asset] = startsAt(found.seconds);
 
-  const plan = planTimecodeSync({ ...input, timecodes });
+  const plan = planTimecodeSync({ ...input, timecodes, clock: 'relative' });
   const sureness = (c: Clip) => {
     const found = matches.get(c.assetId);
     return c.assetId === ref.assetId

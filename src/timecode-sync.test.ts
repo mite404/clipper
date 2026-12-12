@@ -217,4 +217,21 @@ describe('planTimecodeSync', () => {
       ],
     });
   });
+
+  it('wraps round midnight only for times of day, not for times relative to one recording', () => {
+    // Thirteen hours on: as a time of day that is the short way back, 11 hours before the start.
+    const later = clip('later');
+    expect(plan([REF, later], { later: tmcd(TEN + 13 * 3600) }).unplaced).toEqual([
+      { clipId: 'later', reason: 'before-start' },
+    ]);
+    const relative = planTimecodeSync({
+      clips: [REF, later],
+      selected: ['cam', 'later'],
+      reference: 'cam',
+      timecodes: { cam: tmcd(0), later: tmcd(13 * 3600) },
+      locked: [],
+      clock: 'relative',
+    });
+    expect(relative.moves).toEqual([{ clipId: 'later', start: 1_404_600, residual: 0 }]);
+  });
 });

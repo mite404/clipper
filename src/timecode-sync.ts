@@ -130,8 +130,15 @@ export function planTimecodeSync(input: {
   /** What `readTimecode` returned for each source, by asset ID. */
   timecodes: Record<string, TimecodeResult>;
   locked: Track[];
+  /**
+   * `time-of-day` (the default) takes the short way round midnight, as timecode labels wrap.
+   * `relative` is for start times measured against one recording, such as an audio match, which
+   * never wrap.
+   */
+  clock?: 'time-of-day' | 'relative';
 }): SyncPlan {
   const { clips, reference, timecodes, locked } = input;
+  const wrap = input.clock === 'relative' ? (frames: number) => frames : around;
   const ref = clips.find((c) => c.id === reference);
   if (!ref) throw new RangeError(`The reference clip ${reference} is not on the timeline.`);
   const selected = input.selected.flatMap((id) => clips.filter((c) => c.id === id && c !== ref));
@@ -147,7 +154,7 @@ export function planTimecodeSync(input: {
   const refused = new Map<string, Reason>();
   for (const clip of selected) {
     const own = recorded(clip, timecodes);
-    if (typeof own === 'number') at.set(clip.id, ref.start + around(own - anchor));
+    if (typeof own === 'number') at.set(clip.id, ref.start + wrap(own - anchor));
     else refused.set(clip.id, own);
   }
   const picked = new Set(selected.map((c) => c.id));

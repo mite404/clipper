@@ -123,4 +123,43 @@ describe('planAudioSync', () => {
     ]);
     expect(moves[1].confidence).toBe(moves[0].confidence);
   });
+
+  it('is sure of a clear match on a smoothed envelope, as a scratch mic gives', () => {
+    // A one-pole low-pass of about 100 ms on the recorder's peaks blurs every onset. Loudness
+    // alone then lands a frame early, and neighbouring lags, counted as the runner-up, would make
+    // this clear match look uncertain.
+    let held = 0;
+    const rec = heard(world, 30_000, 200_000, 0.5, 0.02).map((v) => (held += (v - held) / 100));
+    const [move] = plan([REF, clip('rec')], { cam, rec }).moves;
+    expect(move).toMatchObject({ clipId: 'rec', start: 900, uncertain: false });
+  });
+
+  it('keeps the fine search to lags sharing the 10 s minimum', () => {
+    // Two 10 s recordings: only lag 0 shares all 10 s, so a true 7 ms shift cannot be taken.
+    const ref = clip('cam', { start: 600 });
+    const [move] = plan([ref, clip('rec')], {
+      cam: world.slice(50_000, 60_000),
+      rec: world.slice(50_007, 60_007),
+    }).moves;
+    expect(move).toMatchObject({ clipId: 'rec', start: 600, residual: 0 });
+  });
+
+  it('is unsure when no other lag is there to compare, and sure only of the same file', () => {
+    // Two 10 s recordings leave one lag to try, so even a good fit there has nothing to beat.
+    const ref = clip('cam', { start: 600 });
+    const same = world.slice(50_000, 60_000);
+    const [move] = plan([ref, clip('rec')], {
+      cam: same,
+      rec: heard(same, 0, 10_000, 0.5, 0.05),
+    }).moves;
+    expect(move).toMatchObject({ uncertain: true });
+    expect(Number.isFinite(move.confidence)).toBe(true);
+  });
+
+  it('places a part of the same file 13 hours on without wrapping round midnight', () => {
+    const later = clip('later', { assetId: 'cam', offset: 13 * 3600 * 30 });
+    expect(plan([REF, later], { cam }).moves).toEqual([
+      { clipId: 'later', start: 1_404_600, residual: 0, confidence: Infinity, uncertain: false },
+    ]);
+  });
 });
