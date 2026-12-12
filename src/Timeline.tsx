@@ -37,6 +37,7 @@ import {
 } from 'react';
 import { bindDrag, createAutoScroll } from '@ui-sdk/core';
 import { Menu, MenuContent, MenuContextTrigger, MenuItem } from '@ui-sdk/react/menu';
+import type { FrameRange } from './derive';
 import { stillAt, type Asset } from './media';
 import { AgentClip } from './clip-primitive';
 import { moveZoom, resizeZoom } from './zoom-generation';
@@ -1441,6 +1442,21 @@ function RangePoints({
   });
 }
 
+// The suggested cuts as bands on the ruler, so where they fall reads at a glance. Not interactive.
+function CutBands({ cuts = [], duration }: { cuts?: FrameRange[]; duration: number }) {
+  return cuts.map((cut) => (
+    <div
+      key={`${cut.start}-${cut.end}`}
+      className="cut-band"
+      aria-hidden="true"
+      style={{
+        left: `${(cut.start / duration) * 100}%`,
+        width: `${((cut.end - cut.start) / duration) * 100}%`,
+      }}
+    />
+  ));
+}
+
 // The source frame at a video region's in-point, at one fixed size under its title band. Until
 // that frame decodes it shows the frame it showed before, so a trim never flashes empty.
 function ClipStill({ asset, frame }: { asset: Asset; frame: number }) {
@@ -1500,11 +1516,15 @@ export function Timeline({
   captions?: CaptionLane;
   /** Filled with the keyboard scale step while clips exist, for the editor's `-` and `=` keys. */
   zoomRef?: { current: ((command: 1 | -1 | 'fit') => void) | null };
-  /** What the ruler draws besides its marks: chapter flags, and the timeline's in/out points,
-   * which nothing consumes yet. */
-  ruler?: { chapters?: Chapter[]; points?: { in: number | null; out: number | null } };
+  /** What the ruler draws besides its marks: chapter flags, the timeline's in/out points, which
+   * nothing consumes yet, and bands over the suggested cuts. */
+  ruler?: {
+    chapters?: Chapter[];
+    points?: { in: number | null; out: number | null };
+    cuts?: FrameRange[];
+  };
 }) {
-  const { chapters, points } = ruler;
+  const { chapters, points, cuts } = ruler;
   const { registry, tracks, onToggleTrack, onMoveTrack, link, targets, onTarget, onHideTrack } =
     headers;
   const { cut: onRazor, hover: onRazorHover } = razor;
@@ -1734,6 +1754,7 @@ export function Timeline({
               onSeek={onSeek}
               onSelect={onSelect}
             />
+            <CutBands cuts={cuts} duration={duration} />
             <RangePoints points={points} duration={duration} />
             <div
               className="ruler-playhead"

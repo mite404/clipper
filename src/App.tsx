@@ -126,7 +126,10 @@ import {
 } from './timeline-model';
 import { BackdropControls } from './BackdropControls';
 import type { FrameRange } from './derive';
+import { suggestedCuts } from './edit-suggestions';
+import { rippleRemove } from './ripple-cuts';
 import { rangeOfPoints, teaserOf, usedAssets } from './derive-project';
+import { SuggestedCuts } from './SuggestedCuts';
 import { TeaserTray } from './TeaserTray';
 import { createCaptions, followCaptions, withCaptionItems } from './caption-edit';
 import { moveCaption, resizeCaption, splitCaptionAt } from './captions';
@@ -1204,6 +1207,7 @@ export function Inspector({
   onScrubEnd,
   onScrubMove,
   background,
+  cuts,
   children,
 }: {
   zoom?: Zoom;
@@ -1219,6 +1223,8 @@ export function Inspector({
   onScrubMove?: (apply: () => void, owner: Element, pointerId: number) => void;
   /** The background image control, shown under the backdrop colours. */
   background?: ReactNode;
+  /** The suggested cuts section, shown under the selected clip's controls. */
+  cuts?: ReactNode;
   children?: ReactNode;
 }) {
   // Props that make a field's label draggable, from the field's value, bounds and setter.
@@ -1238,6 +1244,7 @@ export function Inspector({
         <Crop size={15} />
       </div>
       {children}
+      {cuts}
       <div className="inspector-heading">
         <span className="mini-icon">
           <Clapperboard size={17} />
@@ -2942,6 +2949,21 @@ export function App() {
         `Created ${captionsMade.count} caption${captionsMade.count === 1 ? '' : 's'}.`,
       );
   };
+  // The fillers and silences of the audible dialogue, derived live from the edit and transcripts.
+  const suggested = useMemo(
+    () => suggestedCuts(edit.clips, edit.tracks, muted, solo, assets),
+    [edit.clips, edit.tracks, muted, solo, assets],
+  );
+  // Takes the given cuts out of every track as one undo step; a locked track refuses it whole.
+  const applyCuts = (cuts: FrameRange[]) => {
+    if (!cuts.length) return;
+    const frames = cuts.reduce((sum, { start, end }) => sum + end - start, 0);
+    if (change(rippleRemove(edit, cuts), true))
+      announce(
+        setMessage,
+        `Removed ${cuts.length} cut${cuts.length === 1 ? '' : 's'}, ${frames} frames.`,
+      );
+  };
   const saveRange = () =>
     range &&
     saveDerived(
@@ -3416,6 +3438,12 @@ export function App() {
                 run: makeCaptions,
               },
               {
+                id: 'apply-cuts',
+                label: 'Apply all suggested cuts',
+                disabled: !suggested.cuts.length,
+                run: () => applyCuts(suggested.cuts),
+              },
+              {
                 id: 'save-range',
                 label: 'Save range',
                 disabled: projectActionsBlocked || !range,
@@ -3875,7 +3903,7 @@ export function App() {
                   }}
                   onSeek={seek}
                   zoomRef={timelineZoom}
-                  ruler={{ chapters, points }}
+                  ruler={{ chapters, points, cuts: suggested.cuts }}
                   onTrim={putClip}
                   razor={tool === 'razor' ? { cut: razor, hover: razorHover } : undefined}
                   captions={
@@ -3947,6 +3975,15 @@ export function App() {
               busy={busy}
               onChoose={(file) => void chooseBackground(file)}
               onRemove={removeBackground}
+            />
+          }
+          cuts={
+            <SuggestedCuts
+              cuts={suggested.cuts}
+              state={suggested.state}
+              onSeek={seek}
+              onApply={(index) => applyCuts([suggested.cuts[index]])}
+              onApplyAll={() => applyCuts(suggested.cuts)}
             />
           }
           onRemoveZoom={removeSelected}

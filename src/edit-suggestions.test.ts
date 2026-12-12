@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { suggestCuts, timelineCuts, type Suggestion } from './edit-suggestions';
-import type { Clip } from './timeline-model';
+import {
+  suggestCuts,
+  timelineCuts,
+  suggestedCuts,
+  voiceCuts,
+  type Suggestion,
+} from './edit-suggestions';
+import { DEFAULT_TRACKS, type Clip, type TrackDef } from './timeline-model';
 
 const seg = (start: number, end: number, text = 'word') => ({ start, end, text });
 // Rounded to the millisecond so padding arithmetic reads cleanly: [start, end, ...reasons].
@@ -292,5 +298,79 @@ describe('timelineCuts', () => {
       { clipId: 'a', start: 33, end: 87, reasons: ['silence'] },
       { clipId: 'b', start: 503, end: 530, reasons: ['silence'] },
     ]);
+  });
+});
+
+describe('voiceCuts', () => {
+  const talk = { segments: [seg(0, 1, 'hello'), seg(3, 4, 'world')] }; // silence: frames 33 to 87
+  const other = { segments: [seg(0, 2, 'one'), seg(3.5, 4, 'two')] }; // silence: frames 63 to 102
+  const sources = [
+    { id: 'talk', transcript: talk },
+    { id: 'other', transcript: other },
+  ];
+  const voice2: TrackDef = { id: 'voice2', label: 'Voice 2', kind: 'audio', gain: 1, voice: true };
+  const tracks = [...DEFAULT_TRACKS, voice2];
+  const clip = (id: string, track: string, assetId: string): Clip => ({
+    id,
+    assetId,
+    track,
+    start: 0,
+    duration: 150,
+    offset: 0,
+  });
+  const found = (clips: Clip[], muted: string[] = []) =>
+    voiceCuts(clips, tracks, muted, [], sources).map((c) => [c.start, c.end, ...c.reasons]);
+
+  it('suggests a voice clip its own cuts, and nothing from a muted or non-voice track', () => {
+    expect(found([clip('a', 'voice', 'talk')])).toEqual([[33, 87, 'silence']]);
+    expect(found([clip('a', 'voice', 'talk')], ['voice'])).toEqual([]);
+    expect(found([clip('a', 'audio', 'talk')])).toEqual([]);
+  });
+
+  it('merges the same cut from two voice tracks into one', () => {
+    expect(found([clip('a', 'voice', 'talk'), clip('b', 'voice2', 'talk')])).toEqual([
+      [33, 87, 'silence'],
+    ]);
+  });
+
+  it('suggests only where every voice clip over a frame is quiet, never over speech', () => {
+    // Frames 33 to 63 are quiet in the first clip but the second is speaking; 87 on is the reverse.
+    expect(found([clip('a', 'voice', 'talk'), clip('b', 'voice2', 'other')])).toEqual([
+      [63, 87, 'silence'],
+    ]);
+  });
+
+  it('is empty without a transcript', () => {
+    expect(voiceCuts([clip('a', 'voice', 'talk')], tracks, [], [], [{ id: 'talk' }])).toEqual([]);
+  });
+});
+
+describe('suggestedCuts', () => {
+  const clips: Clip[] = [
+    { id: 'a', assetId: 'talk', track: 'voice', start: 0, duration: 150, offset: 0 },
+  ];
+  const run = (sources: Parameters<typeof suggestedCuts>[4]) =>
+    suggestedCuts(clips, DEFAULT_TRACKS, [], [], sources);
+
+  it('says why the list is empty: untranscribed, or a transcript it cannot read', () => {
+    expect(run([{ id: 'talk' }])).toEqual({ cuts: [], state: 'untranscribed' });
+    expect(
+      run([{ id: 'talk', transcript: { segments: [{ start: 3, end: 1, text: 'x' }] } }]),
+    ).toEqual({
+      cuts: [],
+      state: 'unreadable',
+    });
+  });
+
+  it('is ready with its cuts, or ready and empty for a transcript with nothing to cut', () => {
+    const talk = { segments: [seg(0, 1, 'hello'), seg(3, 4, 'world')] };
+    expect(run([{ id: 'talk', transcript: talk }])).toEqual({
+      cuts: [{ start: 33, end: 87, reasons: ['silence'] }],
+      state: 'ready',
+    });
+    expect(run([{ id: 'talk', transcript: { segments: [seg(0, 4, 'hello')] } }])).toEqual({
+      cuts: [],
+      state: 'ready',
+    });
   });
 });

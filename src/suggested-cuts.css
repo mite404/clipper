@@ -1,0 +1,65 @@
+.suggested-cuts-empty {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.suggested-cuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+.suggested-cuts-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.suggested-cut-seek {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.suggested-cut-seek span {
+  font-family: 'IBM Plex Mono', monospace;
+  white-space: nowrap;
+}
+.suggested-cut-seek small {
+  max-width: 100%;
+  color: var(--muted-foreground);
+  font-size: 9px;
+}
+.suggested-cut-apply,
+.suggested-cuts-all {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 10px;
+  cursor: pointer;
+}
+.suggested-cuts-all {
+  width: 100%;
+}
+.suggested-cut-seek:hover,
+.suggested-cut-apply:hover,
+.suggested-cuts-all:hover {
+  background: var(--secondary);
+}

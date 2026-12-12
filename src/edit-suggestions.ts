@@ -1,5 +1,6 @@
 import { outPoint, timelineAt } from './retime';
-import { FPS, type Clip } from './timeline-model';
+import { voiceUses } from './subtitles';
+import { FPS, type Clip, type Track, type TrackDef } from './timeline-model';
 
 /** A transcript segment, in source seconds: the shape of the transcriber's `TranscriptSegment`. */
 type Segment = { start: number; end: number; text: string };
@@ -102,6 +103,14 @@ function without(run: Run, blockers: Span[]): Run[] {
     .map((piece) => ({ ...piece, reasons: run.reasons }));
 }
 
+// The runs as suggestions, each with its reasons in REASONS order.
+const listed = (runs: Run[]): Suggestion[] =>
+  runs.map(({ start, end, reasons }) => ({
+    start,
+    end,
+    reasons: REASONS.filter((reason) => reasons.has(reason)),
+  }));
+
 /**
  * The cuts a transcript objectively suggests, in source seconds and time order: a silence is a gap
  * between segments longer than `minSilence`, and a filler is a segment of only "um", "uh", "erm"
@@ -129,13 +138,7 @@ export function suggestCuts(segments: Segment[], options: Options = {}): Suggest
     .filter(({ text }) => !isFiller(text))
     .map(({ start, end }) => ({ start: start - padding, end: end + padding }));
   // Each reason is cut down by the speech before merging, so a piece keeps only reasons it overlaps.
-  return merge(candidates(sorted, minSilence).flatMap((run) => without(run, blockers))).map(
-    ({ start, end, reasons }) => ({
-      start,
-      end,
-      reasons: REASONS.filter((reason) => reasons.has(reason)),
-    }),
-  );
+  return listed(merge(candidates(sorted, minSilence).flatMap((run) => without(run, blockers))));
 }
 
 /** A suggested cut on the timeline: whole frames `[start, end)` of one clip, with why. */
@@ -168,4 +171,56 @@ export function timelineCuts(
         : [];
     }),
   );
+}
+
+/** A cut on the timeline, in whole frames `[start, end)`, with every reason that found it. */
+export type VoiceCut = { start: number; end: number; reasons: Reason[] };
+
+/**
+ * The cuts to offer for the dialogue on the audible voice tracks: each voice clip's `timelineCuts`,
+ * merged where they overlap or touch. A frame where another voice clip is speaking is never
+ * offered, so a cut takes only what every voice clip over it agrees is quiet. Clips on other
+ * tracks, muted tracks and sources without a transcript contribute nothing.
+ * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad transcript.
+ */
+export function voiceCuts(
+  clips: Clip[],
+  tracks: TrackDef[],
+  muted: Track[],
+  solo: Track[],
+  sources: { id: string; transcript?: { segments: Segment[] } }[],
+): VoiceCut[] {
+  const voice = voiceUses(clips, tracks, muted, solo, sources).map(({ clip }) => clip);
+  const found = timelineCuts(voice, sources);
+
+  // Speech: each clip's span less its own cuts. Frames are whole, so only a real overlap blocks.
+  const speech = voice.flatMap((clip) =>
+    without(
+      { start: clip.start, end: clip.start + clip.duration, reasons: new Set() },
+      found.filter((cut) => cut.clipId === clip.id),
+    ),
+  );
+  const offered = merge(found.map((cut) => ({ ...cut, reasons: new Set(cut.reasons) })));
+  return listed(offered.flatMap((run) => without(run, speech)));
+}
+
+/** What the dialogue offers: cuts, nothing yet (no audible transcribed voice), or a bad transcript. */
+export type CutsState = 'ready' | 'untranscribed' | 'unreadable';
+
+/**
+ * `voiceCuts` for the Inspector: the cuts with the state that explains an empty list. A transcript
+ * `suggestCuts` refuses is `unreadable` and offers nothing, so the render that calls this never throws.
+ */
+export function suggestedCuts(...args: Parameters<typeof voiceCuts>): {
+  cuts: VoiceCut[];
+  state: CutsState;
+} {
+  try {
+    const [clips, tracks, muted, solo, sources] = args;
+    if (!voiceUses(clips, tracks, muted, solo, sources).length)
+      return { cuts: [], state: 'untranscribed' };
+    return { cuts: voiceCuts(...args), state: 'ready' };
+  } catch {
+    return { cuts: [], state: 'unreadable' };
+  }
 }

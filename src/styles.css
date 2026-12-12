@@ -3667,6 +3667,16 @@ html[data-panel-drag='row'] * {
   margin-left: -5px;
   clip-path: polygon(100% 0, 0 50%, 100% 100%);
 }
+.cut-band {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  height: 3px;
+  min-width: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklch, var(--destructive) 70%, transparent);
+  pointer-events: none;
+}
 .chapter-title {
   display: flex;
   flex: 1 1 100%;
