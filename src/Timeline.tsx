@@ -621,20 +621,23 @@ function commitTrim(
   if (next.start !== clip.start || next.duration !== clip.duration) onTrim?.(next);
 }
 
-function useTimelineScale(seconds: number) {
+export function useTimelineScale(seconds: number, fps = FPS, initial: number | 'fit' = 40) {
   const viewport = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLDivElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ width: 0, label: 152 });
-  const [chosenScale, setScale] = useState(40);
-  const minScale = dimensions.width ? (dimensions.width - dimensions.label) / seconds : 20;
-  const maxScale = maxTimelineScale(seconds, minScale);
-  const scale = Math.max(minScale, Math.min(maxScale, chosenScale));
-  if (scale !== chosenScale) setScale(scale);
+  const [chosenScale, setScale] = useState(initial);
+  const minScale = dimensions.width
+    ? Math.max(1, dimensions.width - dimensions.label) / seconds
+    : 20;
+  const maxScale = maxTimelineScale(seconds, minScale, fps);
+  const scale =
+    chosenScale === 'fit' ? minScale : Math.max(minScale, Math.min(maxScale, chosenScale));
+  if (chosenScale !== 'fit' && scale !== chosenScale) setScale(scale);
   // Where the playhead sits in the viewport, in px, which a key step keeps through the new scale.
   const playheadAt = useRef<number | null>(null);
   const playheadX = () =>
-    viewport.current!.querySelector('.playhead')!.getBoundingClientRect().left -
-    viewport.current!.getBoundingClientRect().left;
+    playhead.current!.getBoundingClientRect().left - viewport.current!.getBoundingClientRect().left;
   // One keyboard step of the display scale, √2 per step, clamped like the slider. The playhead
   // stays where it is on screen, or moves to the middle of the lanes when it was out of view.
   const zoom = (command: 1 | -1 | 'fit') => {
@@ -679,15 +682,16 @@ function useTimelineScale(seconds: number) {
     return () => scroll.removeEventListener('scroll', follow);
   }, []);
   const visible = {
-    from: Math.max(0, ((scrollLeft - dimensions.label - dimensions.width) / scale) * FPS),
+    from: Math.max(0, ((scrollLeft - dimensions.label - dimensions.width) / scale) * fps),
     to: Math.min(
-      seconds * FPS,
-      ((scrollLeft - dimensions.label + 2 * dimensions.width) / scale) * FPS,
+      seconds * fps,
+      ((scrollLeft - dimensions.label + 2 * dimensions.width) / scale) * fps,
     ),
   };
   return {
     viewport,
     label,
+    playhead,
     minScale,
     maxScale,
     scale,
@@ -696,6 +700,61 @@ function useTimelineScale(seconds: number) {
     visible,
     width: dimensions.label + seconds * scale,
   };
+}
+
+/** A layout-dependent character, never a browser chord or text entered into an editor. */
+export function runTimelineZoomKey(
+  event: globalThis.KeyboardEvent,
+  zoom: ReturnType<typeof useTimelineScale>['zoom'] | null,
+) {
+  if (event.key !== '=' && event.key !== '-' && event.key !== '\\') return false;
+  if (
+    !zoom ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  )
+    return false;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (
+    target?.isContentEditable ||
+    target?.closest(
+      'textarea, select, input:not([type="range"]), [role="textbox"], [role="dialog"], dialog, [role="menu"], [data-slot="select-content"], [data-slot="select-trigger"]',
+    )
+  )
+    return false;
+  event.preventDefault();
+  zoom(event.key === '=' ? 1 : event.key === '-' ? -1 : 'fit');
+  return true;
+}
+
+export function TimelineScale({
+  minScale,
+  maxScale,
+  scale,
+  setScale,
+  disabled,
+}: Pick<ReturnType<typeof useTimelineScale>, 'minScale' | 'maxScale' | 'scale' | 'setScale'> & {
+  disabled?: boolean;
+}) {
+  return (
+    <label className="timeline-scale">
+      Timeline scale
+      <input
+        aria-label="Timeline scale"
+        type="range"
+        min={minScale}
+        max={maxScale}
+        step="any"
+        value={scale}
+        disabled={disabled}
+        aria-valuetext={`${(scale / minScale).toFixed(1)} times fit`}
+        onChange={(event) => setScale(Number(event.target.value))}
+      />
+    </label>
+  );
 }
 
 // Pixels a press may travel and still be a click that only selects.
@@ -1602,8 +1661,8 @@ export function Timeline({
     headers;
   const { cut: onRazor, hover: onRazorHover } = razor;
   const seconds = duration / FPS;
-  const { viewport, label, minScale, maxScale, scale, setScale, zoom, visible, width } =
-    useTimelineScale(seconds);
+  const display = useTimelineScale(seconds);
+  const { viewport, label, playhead, scale, zoom, visible, width } = display;
   const zoomable = clips.length > 0;
   useZoomRef(zoomRef, zoomable, zoom);
   // A drag names its clip by ID and trims the clip as it is now, so a split, undo or delete made
@@ -1769,20 +1828,7 @@ export function Timeline({
   };
   return (
     <>
-      <label className="timeline-scale">
-        Timeline scale
-        <input
-          aria-label="Timeline scale"
-          type="range"
-          min={minScale}
-          max={maxScale}
-          step="any"
-          value={scale}
-          disabled={!clips.length}
-          aria-valuetext={`${(scale / minScale).toFixed(1)} times fit`}
-          onChange={(event) => setScale(Number(event.target.value))}
-        />
-      </label>
+      <TimelineScale {...display} disabled={!clips.length} />
       <div
         className="timeline-scroll"
         ref={viewport}
@@ -1875,7 +1921,11 @@ export function Timeline({
           {audioRows(registry).map(laneRow)}
           {createRow('audio')}
           <div className="playhead-area">
-            <div className="playhead" style={{ left: `${(frame / duration) * 100}%` }} />
+            <div
+              ref={playhead}
+              className="playhead"
+              style={{ left: `${(frame / duration) * 100}%` }}
+            />
           </div>
         </div>
       </div>

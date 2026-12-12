@@ -50,12 +50,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { CommandMenu } from './CommandMenu';
+import { useSlides } from './slides';
+import { Segmented } from './Segmented';
 import { Composition } from './Composition';
 import {
   Choice,
   FileDrop,
   IconButton,
   MediaLibrary,
+  SlideCard,
   MeterLeds,
   PresenceChip,
   TranscriptPanel,
@@ -1852,6 +1855,9 @@ function assertImageClipboard(): void {
     throw new Error('This browser cannot copy images to the clipboard.');
 }
 
+const Infographics = lazy(() =>
+  import('./Infographics').then(({ Infographics }) => ({ default: Infographics })),
+);
 // PUB-1: the Publish dialog and its xeet renderer load only when the owner opens it.
 const PublishDialog = lazy(() =>
   import('./PublishDialog').then(({ PublishDialog }) => ({ default: PublishDialog })),
@@ -1990,6 +1996,10 @@ const PlayheadMaskControls = withFrame(MaskControls);
 
 /** Local-first video editing workspace. The Remotion player is the single forward playback clock. */
 export function App() {
+  // Video stays mounted when switching modes so the edit and playhead survive the trip.
+  const [mode, setMode] = useState<'video' | 'infographics'>('video');
+  const deck = useSlides();
+  const { open: openInDeck, remove: removeSlide } = deck;
   const [assets, setAssets] = useState<Asset[]>([]);
   const [busy, setBusy] = useState(true);
   const [sourceId, setSourceId] = useState('landscape');
@@ -3181,9 +3191,11 @@ export function App() {
       if (key === 'v' && !event.shiftKey) setTool('select');
       if (deletion) removeSelected();
     };
+    if (mode !== 'video') return; // Video's shortcuts must not edit a hidden timeline
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   }, [
+    mode,
     duration,
     seek,
     splitAll,
@@ -3595,6 +3607,15 @@ export function App() {
     (id: Track) => change({ ...edit, tracks: toggleTrackHidden(edit.tracks, id) }, true),
     [change, edit],
   );
+  // A double-click on a pool slide: Infographics opens on it, and the video edit stays as it is.
+  const openSlide = useCallback(
+    (id: string) => {
+      openInDeck(id);
+      setSpeed(0);
+      setMode('infographics');
+    },
+    [openInDeck],
+  );
   const libraryView = useMemo(
     () => (
       <MediaLibrary
@@ -3609,6 +3630,17 @@ export function App() {
           if (seconds !== undefined && chosen) setSourceSeek({ url: chosen.url, time: seconds });
         }}
         onImport={importFiles}
+        renderSlides={(thumbnail) =>
+          deck.slides.map((slide) => (
+            <SlideCard
+              key={slide.id}
+              slide={slide}
+              thumbnail={thumbnail}
+              onOpen={() => openSlide(slide.id)}
+              onRemove={() => removeSlide(slide)}
+            />
+          ))
+        }
         onDrag={setDragAsset}
         onSidecar={(id, files) =>
           dropSidecar(
@@ -3618,17 +3650,32 @@ export function App() {
         }
         busy={busy}
       >
-        <PlaceOnTimeline
-          asset={asset}
-          tracks={edit.tracks}
-          lane={sourceLane}
-          onPlace={(target, seconds) =>
-            place(sourceId, target, seconds === null ? frameRef.current : seconds * FPS)
-          }
-        />
+        {mode === 'video' && (
+          <PlaceOnTimeline
+            asset={asset}
+            tracks={edit.tracks}
+            lane={sourceLane}
+            onPlace={(target, seconds) =>
+              place(sourceId, target, seconds === null ? frameRef.current : seconds * FPS)
+            }
+          />
+        )}
       </MediaLibrary>
     ),
-    [assets, asset, sourceId, busy, edit.tracks, place, sourceLane, importFiles],
+    [
+      assets,
+      asset,
+      sourceId,
+      busy,
+      edit.tracks,
+      place,
+      sourceLane,
+      importFiles,
+      mode,
+      deck.slides,
+      openSlide,
+      removeSlide,
+    ],
   );
   const sourceView = useMemo(
     () => (
@@ -3689,8 +3736,22 @@ export function App() {
   };
 
   return (
-    <main className="editor">
+    <main className="editor" data-mode={mode}>
       <header className="app-header">
+        <div className="mode-switch">
+          <Segmented
+            label="Mode"
+            value={mode}
+            onValueChange={(next) => {
+              setSpeed(0);
+              setMode(next);
+            }}
+            items={[
+              { value: 'video', label: 'Video' },
+              { value: 'infographics', label: 'Infographics' },
+            ]}
+          />
+        </div>
         <button
           ref={mediaToggle}
           className="text-button media-toggle"
@@ -3811,6 +3872,11 @@ export function App() {
           </div>
         </div>
       </header>
+      {mode === 'infographics' && (
+        <Suspense fallback={null}>
+          <Infographics deck={deck} library={libraryView} />
+        </Suspense>
+      )}
       <div className="workspace-bar">
         <TeaserTray
           ranges={teaser}
@@ -3990,7 +4056,7 @@ export function App() {
           inert={mediaMode === 'closed'}
           aria-hidden={mediaMode === 'closed'}
         >
-          {libraryView}
+          {mode === 'video' && libraryView}
         </div>
         <section className="editing-area">
           <div className="monitors">

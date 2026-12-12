@@ -22,7 +22,9 @@ import {
   List,
   Music2,
   Plus,
+  Presentation,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import {
@@ -46,6 +48,8 @@ import { WAVE_RATE, stillAt, type Asset } from './media';
 import { extractStream, listStreams, type SourceStream } from './stream-extract';
 import type { Transcript } from './transcribe';
 import type { MeterState } from './audio-meter';
+import { parseScene } from './scene-stage';
+import type { Slide } from './slides';
 import { FPS, clock } from './timeline-model';
 
 /** The twelve LEDs of a level reading; layout decides whether they run across or up. */
@@ -646,6 +650,49 @@ function StreamExtract({ asset }: { asset: Asset }) {
   );
 }
 
+/** A slide in the media pool. Double-click its thumbnail or activate its name to edit it. */
+export function SlideCard({
+  slide,
+  thumbnail,
+  onOpen,
+  onRemove,
+}: {
+  slide: Slide;
+  thumbnail: boolean;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const { frames, fps } = useMemo(() => parseScene(slide.html), [slide.html]);
+  return (
+    <div className={`asset slide-card ${thumbnail ? '' : 'compact'}`} onDoubleClick={onOpen}>
+      {thumbnail && (
+        <div className="asset-image">
+          <iframe sandbox="" srcDoc={slide.html} title="" tabIndex={-1} aria-hidden="true" />
+        </div>
+      )}
+      <div className="asset-name">
+        <Presentation size={13} />
+        {/* A mouse click only focuses, so a double-click is the one pointer way in; Enter and
+            Space arrive as a click with no pointer detail. */}
+        <button
+          className="slide-open"
+          aria-label={`Edit slide ${slide.name}`}
+          title="Double-click to edit in Infographics"
+          onClick={(event) => event.detail === 0 && onOpen()}
+        >
+          {slide.name}
+        </button>
+        <IconButton label={`Remove slide ${slide.name}`} onClick={onRemove}>
+          <Trash2 size={12} aria-hidden="true" />
+        </IconButton>
+      </div>
+      <div className="asset-meta">
+        Slide · {frames} frames · {clock(frames, Math.round(fps))}
+      </div>
+    </div>
+  );
+}
+
 /** Media library with local-file import, source selection and drags onto the timeline. */
 export function MediaLibrary({
   assets,
@@ -654,6 +701,7 @@ export function MediaLibrary({
   onImport,
   onDrag,
   onSidecar,
+  renderSlides,
   busy,
   children,
 }: {
@@ -666,6 +714,8 @@ export function MediaLibrary({
   onDrag?: (id: string | null) => void;
   /** A desktop file dropped on a card: a cursor sidecar, if the card is a video recording. */
   onSidecar?: (id: string, files: File[]) => void;
+  /** The project's Infographics slides, listed after the footage. */
+  renderSlides?: (thumbnail: boolean) => ReactNode;
   busy: boolean;
   /** Controls for the selected source, below the list. */
   children?: ReactNode;
@@ -774,6 +824,7 @@ export function MediaLibrary({
             </div>
           </button>
         ))}
+        {renderSlides?.(view === 'thumbnails')}
       </div>
       {children}
       <div className="library-footer">

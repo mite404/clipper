@@ -1,0 +1,1110 @@
+/* Infographics mode takes the editor's whole body: Video's panels and header tools step aside. */
+.editor[data-mode='infographics'] {
+  height: 100dvh;
+}
+.editor[data-mode='infographics'] > :not(.app-header, .infographics),
+.editor[data-mode='infographics'] > .app-header > :not(.mode-switch) {
+  display: none;
+}
+
+/* Outranks the editor's no-shrink rule for its rows, so the mode fits the window. */
+.editor[data-mode='infographics'] > .infographics {
+  flex: 1 1 0;
+}
+
+.infographics {
+  --ig-panel: #252423;
+  --ig-track: #2a2928;
+  --ig-field: #33312f;
+  --ig-edge: #171615;
+  --ig-text: oklab(0.82 0.009 0.022);
+  --ig-label: oklab(0.75 0.008 0.02);
+  --ig-accent: oklab(0.745 0.05 0.138);
+  --ig-accent-dim: oklab(0.382 0.013 0.036);
+  --ig-on-accent: oklab(0.277 0.003 0.007);
+  --ig-playhead: #ff3141;
+  --ig-selector: #f0561d;
+  --ig-row: 23px;
+  --ig-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --ig-rail-width: 240px;
+  --ig-inspector-width: 270px;
+  position: relative;
+  min-height: 0;
+  display: grid;
+  grid-template: 'side stage inspector' minmax(0, 1fr) 'timeline timeline inspector' var(
+      --timeline-height,
+      262px
+    ) / var(--ig-rail-width) minmax(0, 1fr) var(--ig-inspector-width);
+  background: var(--ig-edge);
+  gap: 1px;
+  color: var(--ig-text);
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+}
+.ig-unsupported {
+  display: grid;
+  place-items: center;
+  color: var(--ig-label);
+}
+.ig-side {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  background: var(--ig-panel);
+}
+.ig-inspector {
+  grid-area: inspector;
+  padding: 0;
+  gap: 0;
+}
+.infographics h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #ffeedd;
+}
+.ig-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ig-label);
+}
+.ig-inspector > .ig-note {
+  padding: 12px;
+}
+.ig-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ig-empty {
+  grid-area: stage;
+  justify-self: center;
+  align-self: center;
+  width: 240px;
+  display: grid;
+  gap: 4px;
+}
+.ig-empty .ig-section {
+  padding: 8px 0;
+  border: 0;
+}
+.ig-empty h3 {
+  display: none;
+}
+.ig-prompt {
+  display: grid;
+  gap: 6px;
+}
+.ig-rail {
+  grid-area: side;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ig-panel);
+}
+.ig-rail-title,
+.ig-chat-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ig-edge);
+}
+.ig-rail-title {
+  justify-content: space-between;
+  min-height: 42px;
+}
+.ig-chat-toggle,
+.ig-chat-title button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--ig-field);
+  color: var(--ig-text);
+  border: 0;
+  border-radius: 5px;
+  min-height: 28px;
+  cursor: pointer;
+}
+.ig-chat-toggle {
+  padding: 0 9px;
+}
+.ig-chat-toggle[aria-expanded='true'] {
+  color: var(--ig-accent);
+}
+.ig-pool-slot {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+}
+.ig-pool-slot .icon-button-tooltip {
+  pointer-events: none; /* Pool hints can overlap the Chat button above the pool. */
+}
+.ig-library {
+  height: 100%;
+  overflow: auto;
+}
+.ig-library .library {
+  min-height: 100%;
+}
+.ig-chat:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.ig-chat:not([data-docked]) {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 38;
+  transform: translate(
+    clamp(8px, var(--chat-x, 260px), calc(100vw - 100% - 8px)),
+    clamp(8px, var(--chat-y, 58dvh), calc(100dvh - 100% - 8px))
+  );
+  width: var(--chat-width, 338px);
+  height: var(--chat-height, 350px);
+  min-width: min(224px, 95vw);
+  min-height: min(180px, 90dvh);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  border: 1px solid #645f58;
+  border-radius: 10px;
+  box-shadow: 0 10px 38px #0007;
+}
+.ig-chat {
+  background: var(--ig-panel);
+}
+.ig-chat[data-docked] {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.ig-chat-grip {
+  position: absolute;
+  inset: -3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+}
+.ig-chat-grip[data-grip*='top'] {
+  bottom: auto;
+  height: 9px;
+  cursor: ns-resize;
+}
+.ig-chat-grip[data-grip*='bottom'] {
+  top: auto;
+  height: 9px;
+  cursor: ns-resize;
+}
+.ig-chat-grip[data-grip*='left'] {
+  right: auto;
+  width: 9px;
+  cursor: ew-resize;
+}
+.ig-chat-grip[data-grip*='right'] {
+  left: auto;
+  width: 9px;
+  cursor: ew-resize;
+}
+.ig-chat-grip[data-grip*='-'] {
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+.ig-chat-grip:is([data-grip='top-right'], [data-grip='bottom-left']) {
+  cursor: nesw-resize;
+}
+.ig-chat-title {
+  padding: 6px 8px;
+}
+.ig-chat-title span {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  align-self: stretch;
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ig-chat-title span:active {
+  cursor: grabbing;
+}
+.ig-chat-title button {
+  width: 28px;
+}
+.ig-chat-body {
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+.ig-chat-body .ig-prompt h3 {
+  display: none;
+}
+.ig-dock-target {
+  position: absolute;
+  inset: 3px;
+  z-index: 39;
+  border: 2px dashed var(--ig-accent);
+  border-radius: 6px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ig-panel) 86%, transparent);
+  color: var(--ig-accent);
+  display: grid;
+  place-items: center;
+  font-weight: 650;
+}
+.infographics .panel-resize-timeline {
+  left: 0;
+  right: var(--ig-inspector-width);
+}
+.ig-unsupported {
+  grid-template: 1fr / 1fr;
+  text-align: center;
+}
+@media (max-width: 960px) {
+  .infographics {
+    --ig-rail-width: 170px;
+    --ig-inspector-width: 220px;
+  }
+}
+@media (max-width: 620px) {
+  .infographics:has(.ig-empty) {
+    grid-template: 'stage' auto 'side' minmax(0, 1fr) / 1fr;
+  }
+  .ig-empty {
+    padding: 16px 0;
+  }
+  .ig-rail {
+    max-height: 60dvh;
+    min-height: 220px;
+  }
+}
+
+/* Stage */
+.ig-stage {
+  position: relative;
+  grid-area: stage;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px;
+  display: grid;
+  place-items: center;
+  overflow: clip;
+  container-type: size;
+  background: #1c1b1a;
+}
+.ig-stage canvas {
+  width: min(100cqw, 100cqh * 16 / 9);
+  aspect-ratio: 16 / 9;
+  outline: 1px solid #ffffff14;
+  cursor: default;
+}
+/* Alpha on: a checkerboard shows through wherever the scene drew nothing. */
+.ig-stage[data-picking='true'] canvas {
+  cursor: crosshair;
+}
+.ig-guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--ig-selector);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 6;
+}
+.ig-target {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid var(--ig-selector);
+  background: rgb(240 86 29 / 14%);
+  box-shadow: 0 0 0 1px #ffffff99;
+}
+.ig-target[data-picked='false'] {
+  transition:
+    left 120ms cubic-bezier(0.23, 1, 0.32, 1),
+    top 120ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 120ms cubic-bezier(0.23, 1, 0.32, 1),
+    height 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ig-target[data-picked='true'] {
+  background: rgb(240 86 29 / 20%);
+}
+.ig-target[data-picked='true'] span {
+  display: none;
+}
+.ig-target span {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: #f0561d;
+  color: white;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.ig-pick-dock,
+.ig-pick-actions,
+.ig-pick-hint {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 0.5px #0002,
+    0 8px 24px #0003;
+  background: white;
+  color: #222;
+}
+.ig-pick-dock {
+  bottom: 16px;
+  right: 16px;
+  gap: 2px;
+  padding: 4px;
+}
+.ig-pick-dock button,
+.ig-pick-actions button,
+.ig-ref-chip button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ig-pick-dock button {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  transition: scale 120ms ease-out;
+}
+.ig-pick-dock button:hover {
+  background: #f2f2f2;
+}
+.ig-pick-dock button:active {
+  scale: 0.96;
+}
+.ig-pick-dock button:is([aria-pressed='true'], [aria-expanded='true']),
+.ig-pick-actions button:first-of-type {
+  background: #0d99ff;
+  color: white;
+}
+.ig-pick-dock button[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.ig-pick-actions {
+  gap: 6px;
+  padding: 6px;
+  max-width: calc(100% - 8px);
+  z-index: 1;
+}
+.ig-pick-actions span,
+.ig-ref-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ig-pick-actions button {
+  flex: none;
+  height: 24px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  padding: 0 8px;
+  font: inherit;
+}
+.ig-pick-hint {
+  right: 100px;
+  bottom: 20px;
+  padding: 6px 10px;
+  background: #252525;
+  color: white;
+  max-width: calc(100% - 110px);
+  pointer-events: none;
+}
+.ig-ref-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid #f0561d;
+  border-radius: 5px;
+  padding: 3px 6px;
+  background: #f0561d20;
+}
+.ig-review,
+.ig-action-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.ig-review[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ig-target[data-picked='false'],
+  .ig-pick-dock button {
+    transition: none;
+  }
+}
+.ig-stage[data-alpha='true'] canvas {
+  background: repeating-conic-gradient(#2f2d2b 0 25%, #1f1e1d 0 50%) 0 0 / 24px 24px;
+}
+
+/* Inspector: a label on the left, a 21px field on the right. */
+.ig-section {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid var(--ig-edge);
+}
+.ig-param {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 21px;
+}
+.ig-param-label {
+  color: var(--ig-label);
+  user-select: none;
+}
+.ig-param-label[data-slot='number-input-scrub-area'] {
+  cursor: ew-resize;
+}
+.ig-param-field,
+.ig-param-field.select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 21px;
+  min-height: 21px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--ig-field);
+  color: var(--ig-text);
+  font:
+    11px/21px var(--ig-mono),
+    monospace;
+}
+.ig-param-field input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.ig-param-field > i {
+  color: var(--ig-label);
+  font-style: normal;
+}
+.ig-param-field:focus-within,
+.ig-param-field:focus-visible {
+  outline: 1px solid var(--ig-accent);
+}
+/* Opacity: the field itself is the slider, filled up to its value. */
+.ig-param-field[data-slot='slider-control'] {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  cursor: ew-resize;
+}
+.ig-param-field [data-slot='slider-track'] {
+  position: absolute;
+  inset: 0;
+}
+.ig-param-field [data-slot='slider-indicator'] {
+  top: 0;
+  bottom: 0;
+  background: #ffffff1c;
+}
+.ig-param-field [data-slot='slider-thumb'] {
+  width: 2px;
+  height: 100%;
+  background: var(--ig-accent);
+}
+.ig-param-field [data-slot='slider-value'] {
+  position: relative;
+  padding: 0 6px;
+  pointer-events: none;
+}
+.ig-colour {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.ig-colour [data-slot='color-picker-swatch'] {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  outline: 1px solid #ffffff33;
+  background: var(--color-picker-color);
+}
+.ig-palette {
+  width: 226px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  padding: 0;
+  background: #faf9f7;
+  color: #262523;
+  border: 1px solid #0002;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0004;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+}
+.ig-palette header,
+.ig-colour-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ig-palette header {
+  padding: 9px 10px 9px 14px;
+  border-bottom: 1px solid #0001;
+}
+.ig-palette header [data-slot='popover-title'] {
+  margin: 0 auto 0 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: inherit;
+}
+.ig-palette header button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+}
+.ig-palette header button:hover {
+  background: #0001;
+}
+.ig-colour-tools,
+.ig-swatches {
+  padding: 12px 14px;
+  display: grid;
+  gap: 9px;
+}
+.ig-swatches {
+  border-top: 1px solid #0001;
+}
+.ig-swatches strong {
+  font-size: 11px;
+  font-weight: 600;
+}
+.ig-swatches small {
+  color: #696560;
+}
+.ig-swatches [role='listbox'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ig-swatches [data-slot='color-picker-swatch-item'] {
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid #0002;
+  border-radius: 5px;
+  background: var(--color-picker-color);
+}
+.ig-swatches [data-selected] {
+  outline: 1.5px solid #373431;
+  outline-offset: 1px;
+}
+.ig-colour-tools input {
+  width: 100%;
+  background: #eeedeb;
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 8px;
+  color: inherit;
+  font:
+    12px var(--ig-mono),
+    monospace;
+}
+.ig-palette [data-slot='color-picker-area'] {
+  grid-column: 1 / -1;
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  background: var(--color-area-background);
+}
+.ig-palette [data-slot='color-picker-slider'] {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 12px;
+  border-radius: 8px;
+  background: var(--color-slider-background);
+}
+.ig-palette [data-slot='color-picker-area-thumb'],
+.ig-palette [data-slot='color-picker-slider-thumb'] {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #0009;
+  background: var(--color-picker-color);
+  translate: -50% -50%;
+}
+.ig-palette [data-slot='color-picker-slider-thumb'] {
+  top: 50%;
+}
+.ig-rule {
+  margin: 0;
+  padding: 8px;
+  max-height: 150px;
+  overflow: auto;
+  border-radius: 3px;
+  background: var(--ig-field);
+  font:
+    10px/1.5 var(--ig-mono),
+    monospace;
+  color: var(--ig-label);
+  white-space: pre;
+}
+.ig-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--ig-field);
+  color: var(--ig-text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ig-button:hover:not(:disabled) {
+  background: #403d3a;
+}
+.ig-button[data-primary] {
+  background: var(--ig-accent);
+  color: var(--ig-on-accent);
+  font-weight: 600;
+}
+.ig-button[data-primary]:hover:not(:disabled) {
+  background: oklab(0.8 0.05 0.138);
+}
+.ig-button:disabled {
+  opacity: 0.45;
+}
+.ig-button i {
+  font-style: normal;
+  font-family: var(--ig-mono), monospace;
+}
+.infographics [data-slot='switch'] {
+  justify-self: start;
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--ig-field);
+  display: inline-flex;
+  transition: background 120ms;
+}
+.infographics [data-slot='switch'][data-checked] {
+  background: var(--ig-accent);
+}
+.infographics [data-slot='switch-thumb'] {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 120ms;
+}
+.infographics [data-slot='switch'][data-checked] [data-slot='switch-thumb'] {
+  translate: 13px 0;
+}
+
+/* Timeline: layer names on the left, their bars on a shared frame ruler on the right. */
+.ig-timeline {
+  grid-area: timeline;
+  display: grid;
+  grid-template-rows: 24px minmax(0, 1fr);
+  min-width: 0;
+  background: var(--ig-track);
+}
+.ig-timeline .timeline-scale {
+  padding-block: 0;
+}
+.ig-timeline-scroll {
+  display: grid;
+  --ig-gutter: 250px;
+  grid-template-columns: var(--ig-gutter) var(--ig-track-width);
+  grid-template-rows: 42px auto;
+  min-width: 0;
+  padding-right: 14px;
+  align-content: start;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ig-transport,
+.ig-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--ig-panel);
+  border-bottom: 1px solid var(--ig-edge);
+}
+.ig-transport {
+  left: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+}
+.ig-transport [data-slot='button'] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  background: var(--ig-field);
+}
+.ig-transport button:disabled {
+  opacity: 0.4;
+}
+.ig-play {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 19px;
+  border-radius: 3px;
+  background: var(--ig-field);
+  color: var(--ig-text);
+}
+.ig-play[data-pressed] {
+  background: var(--ig-accent);
+  color: var(--ig-on-accent);
+}
+.ig-timecode {
+  color: var(--ig-label);
+  font:
+    11px var(--ig-mono),
+    monospace;
+}
+.ig-transport output {
+  min-width: 62px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #1f2a1c;
+  color: #a9d18e;
+  font:
+    11px/19px var(--ig-mono),
+    monospace;
+  display: flex;
+  justify-content: space-between;
+}
+.ig-transport output i {
+  font-style: normal;
+  opacity: 0.7;
+}
+.ig-ruler {
+  box-shadow: 14px 0 0 var(--ig-panel);
+}
+.ig-tracks {
+  position: relative;
+}
+.ig-duration {
+  position: sticky;
+  left: var(--ig-gutter);
+  display: block;
+  width: max-content;
+  padding-top: 3px;
+  font-size: 11px;
+}
+.ig-tick {
+  position: absolute;
+  bottom: 0;
+  white-space: nowrap;
+  padding-bottom: 6px;
+  font:
+    10px/1.3 var(--ig-mono),
+    monospace;
+}
+.ig-tick::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 5px;
+  border-left: 1px solid #ffffff60;
+}
+.ig-tick[data-end] {
+  translate: -100%;
+}
+.ig-tick[data-end]::after {
+  left: 100%;
+}
+.ig-clock {
+  position: absolute;
+  inset: 20px 0 0;
+}
+.ig-clock [data-slot='slider-control'],
+.ig-clock [data-slot='slider-track'] {
+  position: relative;
+  height: 100%;
+  cursor: ew-resize;
+}
+.ig-clock [data-slot='slider-thumb'] {
+  width: 11px;
+  height: 100%;
+  background: var(--ig-playhead);
+  clip-path: polygon(0 calc(100% - 5px), 100% calc(100% - 5px), 50% 100%);
+}
+.ig-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--ig-now) * 100%);
+  width: 1px;
+  background: var(--ig-playhead);
+  pointer-events: none;
+  z-index: 3;
+}
+.ig-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--ig-panel);
+}
+.ig-disclosures {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ig-disclosures button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: var(--ig-row);
+  color: var(--ig-label);
+  background: transparent;
+  pointer-events: auto;
+}
+.ig-disclosures button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.ig-disclosures button:hover,
+.ig-keyframe-marker:hover {
+  color: white;
+}
+.ig-property-name,
+.ig-property-lane {
+  background: #201f1e;
+}
+.ig-property-name {
+  display: flex;
+  align-items: center;
+  text-transform: capitalize;
+  height: var(--ig-row);
+  padding-left: 8px;
+  font:
+    11px/var(--ig-row) var(--ig-mono),
+    monospace;
+  color: var(--ig-label);
+  border-bottom: 1px solid #0003;
+}
+.ig-property-name button[aria-pressed='true'] {
+  color: var(--ig-accent);
+}
+.ig-keyframe-marker {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  translate: -50% -50%;
+  height: 100%;
+  padding: 0 3px;
+  background: transparent;
+  color: #d4cebf;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.ig-keyframe-marker[aria-current='time'] {
+  color: var(--ig-accent);
+}
+.ig-layers {
+  display: block;
+  padding: 0;
+  outline: 0;
+  background: var(--ig-panel);
+}
+.ig-layers [data-slot='listbox-item'] {
+  height: var(--ig-row);
+  padding: 0 8px 0 22px;
+  border-inline-start: 3px solid;
+  border-bottom: 1px solid #00000026;
+  color: var(--ig-label);
+  font-size: 11px;
+  line-height: var(--ig-row);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.ig-layers [data-open] {
+  margin-bottom: calc(3 * var(--ig-row));
+}
+.ig-layers [data-slot='listbox-item'] code {
+  margin-right: 6px;
+  color: var(--ig-accent);
+  font:
+    11px var(--ig-mono),
+    monospace;
+}
+.ig-layers [data-slot='listbox-item']:hover {
+  background: #ffffff0a;
+}
+.ig-layers [data-slot='listbox-item'][data-selected] {
+  background: var(--ig-accent-dim);
+  color: #ffeedd;
+}
+.ig-layers:focus-visible [data-slot='listbox-item'][data-highlighted] {
+  outline: 1px solid var(--ig-accent);
+  outline-offset: -1px;
+}
+.ig-track {
+  position: relative;
+  height: var(--ig-row);
+  border-bottom: 1px solid #00000026;
+}
+.ig-track[data-selected] {
+  background: #ffffff0a;
+}
+.ig-bar {
+  position: absolute;
+  inset: 0;
+}
+.ig-bar [data-slot='slider-control'] {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  pointer-events: none;
+}
+.ig-bar [data-slot='slider-track'] {
+  position: relative;
+  width: 100%;
+  height: 17px;
+}
+.ig-bar [data-slot='slider-indicator'] {
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ig-clip) 38%, #151515);
+}
+.ig-track[data-selected] .ig-bar [data-slot='slider-indicator'] {
+  background: var(--ig-clip);
+  outline: 1px solid #fff9;
+}
+/* A bar's ends. The slider centres a thumb on its value; each is nudged inside its own edge. */
+.ig-bar [data-slot='slider-thumb'] {
+  width: 9px;
+  height: 100%;
+  z-index: 2;
+  transform: translateX(50%);
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.ig-bar [data-slot='slider-thumb'][data-index='1'] {
+  transform: translateX(-50%);
+}
+.ig-bar [data-slot='slider-thumb']::after {
+  content: '';
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: #ffeedd;
+  opacity: 0;
+}
+.ig-track[data-selected] [data-slot='slider-thumb']::after,
+.ig-bar [data-slot='slider-thumb']:has(:focus-visible)::after {
+  opacity: 1;
+}
+.ig-bar-grip {
+  position: absolute;
+  top: 3px;
+  height: 17px;
+  z-index: 1;
+  padding: 0 12px;
+  overflow: hidden;
+  color: #fff;
+  font:
+    11px/17px var(--ig-mono),
+    monospace;
+  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.ig-bar-grip:active {
+  cursor: grabbing;
+}
+.ig-track[data-selected] .ig-bar-grip {
+  color: contrast-color(var(--ig-clip));
+}
+
+/* A slide in the media pool: its scene file plays in the thumbnail, at any size. */
+.slide-card .asset-image iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
+.slide-card .asset-name {
+  gap: 6px;
+}
+.slide-open {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slide-card .icon-button {
+  width: 20px;
+  height: 20px;
+  margin: -4px 0;
+  opacity: 0;
+}
+.slide-card:is(:hover, :focus-within) .icon-button {
+  opacity: 1;
+}

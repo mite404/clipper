@@ -9,11 +9,7 @@ import {
 } from '@ui-sdk/react/dialog';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from '@ui-sdk/react/segmented-control';
+import { Segmented } from './Segmented';
 import { Textarea } from '@ui-sdk/react/textarea';
 import {
   LIMITS,
@@ -59,39 +55,6 @@ const time = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-function Segmented<T extends string>({
-  label,
-  value,
-  onValueChange,
-  items,
-}: {
-  label: string;
-  value: T;
-  onValueChange: (value: T) => void;
-  items: { value: T; label: string; disabled?: boolean }[];
-}) {
-  return (
-    <SegmentedControl
-      className="pd-seg"
-      aria-label={label}
-      value={value}
-      onValueChange={(next) => next !== null && onValueChange(next)}
-    >
-      <SegmentedControlIndicator className="pd-seg-indicator" />
-      {items.map((item) => (
-        <SegmentedControlItem
-          key={item.value}
-          className="pd-seg-item"
-          value={item.value}
-          disabled={item.disabled}
-        >
-          {item.label}
-        </SegmentedControlItem>
-      ))}
-    </SegmentedControl>
-  );
-}
 
 const ringColor = (left: number) => (left < 0 ? '#f08a8a' : left <= 20 ? '#e8c46c' : '#b2a0ed');
 const UNMEASURED: Measure = { weighted: 0, limit: 280, link: false };

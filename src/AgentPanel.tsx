@@ -27,7 +27,7 @@ import {
   type ToolRunner,
 } from './agent';
 
-type Preset = keyof typeof PRESETS;
+export type Preset = keyof typeof PRESETS;
 type Entry = { kind: 'you' | 'model' | 'error'; text: string } | { kind: 'step'; step: Progress };
 type Step = { ref: string; action: string; args?: unknown[] };
 type Outcome = { ok?: boolean; error?: { message?: string } };
@@ -106,8 +106,8 @@ function useAgentRun(lines: () => TimelineLine[]) {
   return { log, running, run };
 }
 
-// The model server, the model id, and the OpenRouter key, held only in memory.
-function ModelFields({
+/** The model server, the model id, and the OpenRouter key, held only in memory. */
+export function ModelFields({
   preset,
   model,
   apiKey,
@@ -203,7 +203,8 @@ function TranscriptOptIn({
 
 // Enter sends and Shift+Enter breaks the line; typing never reaches the editor's shortcuts, but
 // Escape does reach the drawer, which closes on it.
-function composeKey(event: KeyboardEvent, send: () => void) {
+/** Enter sends and Shift+Enter breaks the line; no key but Escape leaves the box. */
+export function composeKey(event: KeyboardEvent, send: () => void) {
   if (event.key === 'Escape') return;
   event.stopPropagation();
   if (event.key !== 'Enter' || event.shiftKey) return;

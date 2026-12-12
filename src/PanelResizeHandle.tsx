@@ -237,6 +237,7 @@ function panelRanges(
   left: number,
   right: number,
   timeline: number,
+  minTimeline: number,
 ) {
   const budget = width - 480;
   const leftMax = Math.min(480, Math.floor(width * 0.35), budget - 210);
@@ -251,15 +252,19 @@ function panelRanges(
       value: r,
     },
     timeline: {
-      min: 320,
-      max: Math.max(320, height - 240),
-      value: clamp(timeline, 320, Math.max(320, height - 240)),
+      min: minTimeline,
+      max: Math.max(minTimeline, height - 240),
+      value: clamp(timeline, minTimeline, Math.max(minTimeline, height - 240)),
     },
   };
 }
 
 /** Visit-only pane geometry. No project/history state or persistent storage is changed. */
-export function usePanelLayout(pinned: boolean, blocked: boolean) {
+export function usePanelLayout(
+  pinned: boolean,
+  blocked: boolean,
+  timeline?: { initial: number; min: number },
+) {
   const workspace = useRef<HTMLDivElement>(null);
   const preview = useRef<Partial<Record<Panel, number>>>({});
   const [dimensions, setDimensions] = useState({ width: 1440, height: 800, viewport: 1440 });
@@ -270,7 +275,8 @@ export function usePanelLayout(pinned: boolean, blocked: boolean) {
   const [height, setHeight] = useState<TimelineHeight>({ mode: 'default', remembered: null });
   const [open, setOpen] = useState(true);
   const desktop = dimensions.viewport > 960;
-  const compact = dimensions.height < 560;
+  const minTimeline = timeline?.min ?? 320;
+  const compact = dimensions.height < 240 + minTimeline;
   const defaults = defaultWidths(dimensions.viewport);
   const ranges = panelRanges(
     dimensions.width,
@@ -278,7 +284,8 @@ export function usePanelLayout(pinned: boolean, blocked: boolean) {
     pinned,
     widths.left ?? defaults.left,
     widths.right ?? defaults.right,
-    timelineHeight(height, Math.round(dimensions.height * 0.6)),
+    timelineHeight(height, timeline?.initial ?? Math.round(dimensions.height * 0.6)),
+    minTimeline,
   );
   useLayoutEffect(() => {
     const element = workspace.current;

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { CircleAlert, CircleCheck, X } from 'lucide-react';
-import { Toast, ToastClose, ToastRegion, ToastTitle } from '@ui-sdk/react/toast';
+import { Toast, ToastAction, ToastClose, ToastRegion, ToastTitle } from '@ui-sdk/react/toast';
 import { App } from './App';
 import { agent } from './agent';
 
@@ -22,6 +22,8 @@ if (root)
               <CircleCheck size={14} aria-hidden="true" />
             )}
             <ToastTitle />
+            {/* Shows only on a toast that offers an action, such as Undo. */}
+            <ToastAction className="toast-action" />
             {/* Errors stay until dismissed, so they need a way out besides Escape and swipe. */}
             {type === 'error' && (
               <ToastClose className="toast-close" aria-label="Dismiss">

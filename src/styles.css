@@ -3945,6 +3945,18 @@ body:has(dialog:modal, [data-slot$='dialog-content']:popover-open) [data-slot='t
 .toast[data-type='error'] > svg {
   color: var(--destructive);
 }
+.toast-action {
+  flex: none;
+  margin: -3px -4px -3px auto;
+  padding: 3px 8px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 11px;
+}
+.toast-action:hover {
+  background: var(--accent);
+}
 .toast-close {
   flex: none;
   display: grid;

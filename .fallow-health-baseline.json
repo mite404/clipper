@@ -26,9 +26,6 @@
     "src/Timeline.tsx": {
       "crap_critical": {
         "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
       }
     },
     "src/export.ts": {
@@ -91,9 +88,6 @@
     "src/Timeline.tsx\u0000<arrow>": {
       "crap_critical": {
         "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
       }
     },
     "src/export.ts\u0000renderVideo": {
@@ -111,5 +105,8 @@
     }
   },
   "runtime_coverage_findings": [],
-  "target_keys": ["src/export.ts:complexity", "src/App.tsx:complexity"]
+  "target_keys": [
+    "src/export.ts:complexity",
+    "src/App.tsx:complexity"
+  ]
 }

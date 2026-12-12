@@ -1,0 +1,589 @@
+// Infographics mode (prototype): a slide is one HTML and CSS scene file, drawn into a canvas with
+// Chromium's HTML-in-Canvas API, edited from a timeline, an inspector and a prompt, and exported
+// as ProRes. The file's text is the slide's only state; see scene.ts for its conventions.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { SceneWorkspace, type ChatSlot } from './SceneWorkspace';
+import { SendHorizontal, Undo2, X } from 'lucide-react';
+import { Button } from '@ui-sdk/react/button';
+import { ModelFields, composeKey, type Preset } from './AgentPanel';
+import { OPENROUTER_MODELS, PRESETS, SCENE_CONTROLS, complete, errorMessage } from './agent';
+import { IconButton } from './components';
+import { MobilePreview } from './MobilePreview';
+import { clampPan } from './framing';
+import { SceneActions } from './SceneActions';
+import { ExportControls, LayerInspector, SlideFiles } from './SceneInspector';
+import { ScenePicker } from './ScenePicker';
+import { timecode } from './timeline-model';
+import { SceneTimeline } from './SceneTimeline';
+import {
+  SCENE,
+  SCENE_PROMPT,
+  frameTime,
+  getDecl,
+  getRule,
+  getText,
+  setText,
+  setDecl,
+  misnamed,
+  offVocabulary,
+  sceneFromReply,
+  type SceneRate,
+} from './scene';
+import {
+  cleanScene,
+  download,
+  layerAt,
+  layerOf,
+  packScene,
+  parseScene,
+  setSceneRate,
+  supportsHtmlInCanvas,
+  usePlayback,
+  useStage,
+} from './scene-stage';
+import type { Slide, Slides } from './slides';
+import './infographics.css';
+
+type Model = { baseUrl: string; model: string; key: string };
+type Reference = { uid: string; id: string; name: string; frame: number; fps: number };
+// The model the prompt box talks to. The key is held only in memory.
+type Choice = { preset: Preset; model: string; key: string };
+
+const MODELS = { openrouter: OPENROUTER_MODELS[0], ollama: 'llama3.2' } as const; // each server's first model
+const DEFAULT_SCENE = `${import.meta.env.BASE_URL}scenes/agent-flow.html`;
+
+// Apply only inspector values to the attached layer. The model never chooses a selector.
+async function draftLayer(
+  model: Model,
+  request: string,
+  html: string,
+  ref: Reference,
+  signal: AbortSignal,
+) {
+  const selector = `#${ref.id}`;
+  const parsed = parseScene(html);
+  if (parsed.fps !== ref.fps || !parsed.layers.some((l) => l.uid === ref.uid && l.id === ref.id))
+    throw new Error('Reference changed. Pick the layer again.');
+  const reply = await complete(
+    model,
+    [
+      {
+        role: 'system',
+        content:
+          'Edit the attached graphic layer. Return only a JSON object with the changed fields: text (plain string), color (#rrggbb), durationFrames or delayFrames (whole frames), easing (linear, ease-in, ease-out, or ease-in-out). On connectors with --return-head, returnArrow (boolean) shows or hides the reply direction. Frame is the author’s time reference; change the delay only if requested.',
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          request,
+          reference: ref,
+          frames: parsed.frames,
+          rule: getRule(html, selector),
+          text: getText(html, ref.id),
+        }),
+      },
+    ],
+    [],
+    signal,
+  );
+  const patch: unknown = JSON.parse((reply.content ?? '').replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  if (!patch || typeof patch !== 'object' || !Object.keys(patch).length)
+    throw new Error('No layer edit returned.');
+  const unsupported = (): never => {
+    throw new Error('Unsupported layer edit. Try text, colour, timing or easing.');
+  };
+  const seconds = (v: unknown) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= parsed.frames
+      ? frameTime(v, ref.fps)
+      : unsupported();
+  const fields: Record<string, (scene: string, v: unknown) => string> = {
+    text: (s, v) =>
+      typeof v === 'string' && getText(s, ref.id) !== undefined
+        ? setText(s, ref.id, v)
+        : unsupported(),
+    color: (s, v) =>
+      typeof v === 'string' && /^#[\da-f]{6}$/i.test(v)
+        ? setDecl(s, selector, 'color', v)
+        : unsupported(),
+    returnArrow: (s, v) =>
+      typeof v === 'boolean' && getDecl(s, selector, '--return-head') !== undefined
+        ? setDecl(s, selector, '--return-head', v ? '1' : '0')
+        : unsupported(),
+    easing: (s, v) =>
+      typeof v === 'string' && ['linear', 'ease-in', 'ease-out', 'ease-in-out'].includes(v)
+        ? setDecl(s, selector, 'animation-timing-function', v)
+        : unsupported(),
+    durationFrames: (s, v) => setDecl(s, selector, 'animation-duration', seconds(v)),
+    delayFrames: (s, v) => setDecl(s, selector, 'animation-delay', seconds(v)),
+  };
+  return Object.entries(patch).reduce(
+    (s, [k, v]) => (Object.hasOwn(fields, k) ? fields[k]!(s, v) : unsupported()),
+    html,
+  );
+}
+
+// One plain completion that returns the whole scene file.
+async function draftScene(model: Model, request: string, html: string, signal: AbortSignal) {
+  const reply = await complete(
+    model,
+    [
+      { role: 'system', content: SCENE_PROMPT },
+      { role: 'user', content: `${request}\n\nCurrent scene file:\n\`\`\`html\n${html}\n\`\`\`` },
+    ],
+    [],
+    signal,
+  );
+  return sceneFromReply(reply.content ?? ''); // → validated scene text
+}
+
+// The prompt box: a request and the scene file go out, a whole scene file comes back.
+function ScenePrompt({
+  html,
+  selectedUid,
+  reference,
+  onRemove,
+  choice,
+  onChoice,
+  onScene,
+  onPreview,
+}: {
+  html: string;
+  selectedUid: string | null;
+  reference: Reference | null;
+  onRemove: () => void;
+  choice: Choice;
+  onChoice: (next: Choice) => void;
+  onScene: (next: string) => void;
+  onPreview: (next: string) => void;
+}) {
+  const { preset, model, key } = choice;
+  const [draft, setDraft] = useState('');
+  const [note, setNote] = useState('');
+  const [running, setRunning] = useState<AbortController | null>(null);
+
+  const send = async () => {
+    const request = draft.trim();
+    if (!request || running) return;
+    const controller = new AbortController();
+    setRunning(controller);
+    setNote('Drafting…');
+    const provider = { baseUrl: PRESETS[preset].baseUrl, model, key };
+    await (
+      reference
+        ? draftLayer(provider, request, html, reference, controller.signal)
+        : draftScene(
+            provider,
+            selectedUid ? `${request}\n\nSelected layer (data-layer-id): ${selectedUid}` : request,
+            html,
+            controller.signal,
+          )
+    )
+      .then((scene) => {
+        if (reference) {
+          onPreview(scene);
+          setNote('Review this layer edit on the stage.');
+          return;
+        }
+        onScene(scene);
+        setDraft('');
+        // The reply's names, checked against the shared vocabulary.
+        const flags = [
+          ['Named as the wrong kind', misnamed(scene)] as const,
+          ['Not in the vocabulary', offVocabulary(scene)] as const,
+        ].flatMap(([label, names]) => (names.length ? [` ${label}: ${names.join(', ')}.`] : []));
+        setNote(`Scene updated. Undo restores the one before.${flags.join('')}`);
+      })
+      .catch((error: unknown) =>
+        setNote(controller.signal.aborted ? 'Stopped.' : errorMessage(error)),
+      );
+    setRunning(null);
+  };
+
+  return (
+    <section className="ig-prompt" aria-label="Scene prompt">
+      <h3>Prompt</h3>
+      <ModelFields
+        preset={preset}
+        model={model}
+        apiKey={key}
+        onPreset={(next) => {
+          onChoice({ ...choice, preset: next, model: MODELS[next] });
+          setNote('');
+        }}
+        onModel={(next) => onChoice({ ...choice, model: next })}
+        onKey={(next) => onChoice({ ...choice, key: next })}
+      />
+      {reference && (
+        <div className="ig-ref-chip">
+          <span>
+            {reference.name} · {timecode(reference.frame, Math.round(reference.fps))}
+          </span>
+          <Button aria-label="Remove reference" onClick={onRemove}>
+            <X size={12} />
+          </Button>
+        </div>
+      )}
+      <form
+        className="assistant-compose"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <textarea
+          aria-label="Describe the scene or a change"
+          placeholder="Draft a scene, or ask for a change"
+          rows={4}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => composeKey(event, () => void send())}
+        />
+        {running ? (
+          <IconButton label="Stop" onClick={() => running.abort()}>
+            <X size={14} aria-hidden="true" />
+          </IconButton>
+        ) : (
+          <IconButton label="Send prompt" disabled={!draft.trim()} onClick={() => void send()}>
+            <SendHorizontal size={14} aria-hidden="true" />
+          </IconButton>
+        )}
+      </form>
+      <p className="ig-note" role="status">
+        {note ||
+          `Sends your request and ${reference ? 'the referenced layer' : 'the scene file'} to ${PRESETS[preset].label}.`}
+      </p>
+    </section>
+  );
+}
+
+// The slide's file controls. A new slide starts from the example scene.
+function Files({
+  deck,
+  slide,
+  rate = deck.lastRate,
+}: {
+  deck: Slides;
+  slide?: Slide;
+  rate?: SceneRate;
+}) {
+  const create = () =>
+    fetch(DEFAULT_SCENE)
+      .then((response) => response.text())
+      .then((html) => deck.add(`Slide ${deck.slides.length + 1}`, html));
+  return (
+    <SlideFiles
+      rate={rate}
+      onRate={(value) => deck.setRate(value, slide)}
+      onDownload={
+        slide &&
+        (async () =>
+          download(
+            new Blob([await packScene(slide.html)], { type: 'text/html' }),
+            `${slide.name}.html`,
+          ))
+      }
+      onNew={create}
+    />
+  );
+}
+
+// Zoom the displayed canvas about the pointer without touching the scene or its render dimensions.
+function previewWheelZoom(panel: HTMLDivElement | null) {
+  if (!panel) return;
+  const canvas = panel.querySelector('canvas')!;
+  let scale = 1,
+    x = 0,
+    y = 0;
+  const wheel = (event: WheelEvent) => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    const unit = [1, 16, panel.clientHeight][event.deltaMode] ?? 1;
+    const next = Math.max(0.25, Math.min(8, scale * 2 ** ((-event.deltaY * unit) / 500)));
+    const box = canvas.getBoundingClientRect();
+    const shift = (scale - next) * 100;
+    x = clampPan(x + ((event.clientX - box.left) / box.width - 0.5) * shift, next, 0, 100);
+    y = clampPan(y + ((event.clientY - box.top) / box.height - 0.5) * shift, next, 0, 100);
+    canvas.style.transform = `translate(${x}%, ${y}%) scale(${next})`;
+    scale = next;
+  };
+  panel.addEventListener('wheel', wheel, { passive: false });
+  return () => panel.removeEventListener('wheel', wheel);
+}
+
+function useLayerReview(
+  html: string,
+  reference: Reference | null,
+  picked: string | null,
+  edit: (change: (scene: string) => string) => void,
+) {
+  const [proposal, setProposal] = useState<{
+    base: string;
+    next: string;
+    ref: Reference | null;
+  } | null>(null);
+  const pending = proposal?.base === html && proposal.ref === reference ? proposal.next : null;
+  return {
+    pending,
+    shown: pending ?? html,
+    preview: (next: string) => setProposal({ base: html, next, ref: reference }),
+    discard: () => setProposal(null),
+    inspect:
+      proposal && pending && picked === reference?.uid
+        ? (change: (scene: string) => string) => setProposal({ ...proposal, next: change(pending) })
+        : edit,
+  };
+}
+
+function useSceneHistory(
+  html: string,
+  scene: ReturnType<typeof parseScene>,
+  edit: (change: (s: string) => string) => void,
+) {
+  const [past, setPast] = useState<{ html: string; label: string }[]>([]);
+  const latest = useRef(html);
+  useEffect(() => {
+    latest.current = html;
+  }, [html]);
+  const requireCurrent = () => {
+    if (latest.current !== html) throw new Error('The slide changed. Send the request again.');
+  };
+  const before = past.at(-1);
+  return {
+    requireCurrent,
+    undoLabel: before?.label ?? SCENE_CONTROLS.undo,
+    canUndo: !!before,
+    replace: (next: string, label: string = SCENE_CONTROLS.undo) => {
+      requireCurrent();
+      const updated = cleanScene(next, scene.layers, scene.rate);
+      setPast((p) => [...p, { html, label }]);
+      edit(() => updated);
+    },
+    undo: () => {
+      if (!before) return;
+      setPast((p) => p.slice(0, -1));
+      edit(() => setSceneRate(before.html, scene.rate));
+    },
+  };
+}
+
+// Dropping a layer from a draft also drops its selection. Picking hides only the canvas outline.
+function selection(scene: ReturnType<typeof parseScene>, picked: string | null, picking: boolean) {
+  const selected = scene.layers.find((layer) => layer.uid === picked);
+  return { selected, uid: selected?.uid ?? null, outline: picking ? null : (selected?.id ?? null) };
+}
+
+function Editor({
+  slide,
+  deck,
+  choice,
+  onChoice,
+  chat,
+}: {
+  slide: Slide;
+  deck: Slides;
+  choice: Choice;
+  onChoice: (next: Choice) => void;
+  chat: ChatSlot;
+}) {
+  const { html } = slide;
+  const [reference, setReference] = useState<Reference | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [time, setTime] = useState(Number.MAX_SAFE_INTEGER); // frames; clamped, so it opens on the end
+  const [playing, setPlaying] = useState(false);
+  const [alpha, setAlpha] = useState(false);
+
+  const edit = (change: (html: string) => string) => deck.edit(slide.id, change);
+  const { pending, shown, preview, discard, inspect } = useLayerReview(
+    html,
+    reference,
+    picked,
+    edit,
+  );
+  const scene = useMemo(() => parseScene(shown), [shown]);
+  const now = Math.min(Math.floor(time), scene.frames - 1);
+  const { selected, uid, outline } = selection(scene, picked, picking);
+  const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now);
+  usePlayback(playing, scene.frames, scene.fps, setTime);
+
+  const { requireCurrent, replace, undo, undoLabel, canUndo } = useSceneHistory(html, scene, edit);
+
+  const attach = (el: Element) => {
+    const target = layerOf(el);
+    setPicked(target.uid);
+    setReference({
+      ...target,
+      name: target.name || target.preview,
+      frame: now,
+      fps: scene.fps,
+    });
+    chat.show();
+  };
+
+  return (
+    <>
+      {createPortal(
+        <>
+          <ScenePrompt
+            html={html}
+            selectedUid={uid}
+            reference={reference}
+            onRemove={() => setReference(null)}
+            choice={choice}
+            onChoice={onChoice}
+            onScene={replace}
+            onPreview={(next) => {
+              requireCurrent();
+              preview(next);
+              setPicked(reference!.uid);
+              setTime(reference!.frame);
+              setPlaying(false);
+            }}
+          />
+          <div className="ig-review" hidden={!pending}>
+            <Button
+              className="ig-button"
+              data-primary=""
+              onClick={() => {
+                replace(pending!);
+                discard();
+              }}
+            >
+              Accept edit
+            </Button>
+            <Button className="ig-button" onClick={discard}>
+              Discard preview
+            </Button>
+          </div>
+        </>,
+        chat.host,
+      )}
+
+      <MobilePreview playing={playing} onPlay={() => setPlaying(!playing)}>
+        <div ref={previewWheelZoom} className="ig-stage" data-picking={picking} data-alpha={alpha}>
+          <canvas
+            ref={canvasRef}
+            width={SCENE.width}
+            height={SCENE.height}
+            content="drawable"
+            aria-label="Scene"
+            onClick={(event) => setPicked(layerAt(event.nativeEvent, hostRef.current))}
+          >
+            <div
+              ref={hostRef}
+              {...{ drawable: '' }}
+              style={{ width: SCENE.width, height: SCENE.height }}
+            />
+          </canvas>
+          <ScenePicker
+            host={hostRef}
+            active={picking}
+            onActive={(active) => {
+              setPicking(active);
+              setPlaying(false);
+            }}
+            chatOpen={chat.open}
+            onToggleChat={chat.toggle}
+            onAttach={attach}
+          />
+        </div>
+      </MobilePreview>
+
+      <aside className="ig-side ig-inspector" aria-label="Inspector">
+        <Button className="ig-button" disabled={!canUndo} onClick={undo}>
+          <Undo2 size={12} aria-hidden="true" /> {undoLabel}
+        </Button>
+        {selected && !pending && !picking && progress === null && (
+          <SceneActions
+            key={selected.uid}
+            html={html}
+            source={selected}
+            layers={scene.layers}
+            frame={now}
+            frames={scene.frames}
+            fps={scene.fps}
+            onTime={setTime}
+            host={hostRef}
+            onPause={() => setPlaying(false)}
+            onCommit={(next) => replace(next, SCENE_CONTROLS.undoLayer)}
+          />
+        )}
+        <LayerInspector
+          html={shown}
+          host={hostRef}
+          selected={selected}
+          now={now}
+          frames={scene.frames}
+          fps={scene.fps}
+          onEdit={inspect}
+        />
+        <ExportControls
+          slide={slide}
+          alpha={alpha}
+          previewing={!!pending}
+          onAlpha={setAlpha}
+          progress={progress}
+          onExport={(withAlpha, signal) => {
+            setPlaying(false);
+            return exportMov(withAlpha, signal);
+          }}
+        />
+        <Files deck={deck} slide={slide} rate={scene.rate} />
+      </aside>
+
+      <SceneTimeline
+        html={html}
+        layers={scene.layers}
+        selected={uid}
+        frames={scene.frames}
+        fps={scene.fps}
+        now={now}
+        playing={playing}
+        onSelect={setPicked}
+        onPlaying={setPlaying}
+        onTime={setTime}
+        onEdit={edit}
+      />
+    </>
+  );
+}
+
+/** The Infographics mode: stage, timeline, prompt, inspector and export for the open slide. */
+export function Infographics({ deck, library }: { deck: Slides; library: React.ReactNode }) {
+  const [supported] = useState(supportsHtmlInCanvas);
+  // Above the slide's editor, so the model stays chosen from one slide to the next.
+  const [choice, setChoice] = useState<Choice>({
+    preset: 'openrouter',
+    model: MODELS.openrouter,
+    key: '',
+  });
+  const slide = deck.current;
+  if (!supported)
+    return (
+      <section className="infographics ig-unsupported">
+        Infographics needs a browser with HTML-in-Canvas: Chrome or Edge 157 or later.
+      </section>
+    );
+  return (
+    <SceneWorkspace library={library} name={slide?.name}>
+      {(chat) =>
+        slide ? (
+          <Editor
+            key={slide.id}
+            slide={slide}
+            deck={deck}
+            choice={choice}
+            onChoice={setChoice}
+            chat={chat}
+          />
+        ) : (
+          <div className="ig-empty">
+            <p className="ig-note">This project has no slides yet.</p>
+            <Files deck={deck} />
+          </div>
+        )
+      }
+    </SceneWorkspace>
+  );
+}
