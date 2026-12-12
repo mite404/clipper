@@ -28,7 +28,7 @@ test('Add zoom creates a four-second playhead region without cursor metadata and
   await expect(page.getByLabel('Zoom level', { exact: true })).toHaveValue('1.8');
   await playhead.fill('90');
   await expect(page.getByTestId('screen-content')).toHaveCSS('transform', /matrix\(1\.8,/);
-  await page.getByRole('button', { name: 'Add zoom', exact: true }).click();
+  await page.getByRole('button', { name: 'Add zoom at playhead', exact: true }).first().click();
   await expect(page.locator('.app-footer [role="status"]')).toContainText('Zooms cannot overlap');
   await expect(regions).toHaveCount(1);
   await expect(page.getByLabel('Zoom start seconds', { exact: true })).toHaveValue('1.5');
@@ -120,7 +120,8 @@ test('dragging a zoom draws it over its neighbours and overwrites them on releas
   page,
 }) => {
   const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
-  const add = page.getByRole('button', { name: 'Add zoom', exact: true });
+  // A selected zoom has the Inspector's editor, not its Add zoom, so the toolbar adds the next.
+  const add = page.getByRole('button', { name: 'Add zoom at playhead', exact: true }).first();
   const regions = page.getByRole('button', { name: 'Select zoom', exact: true });
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const start = page.getByLabel('Zoom start seconds', { exact: true });
@@ -241,7 +242,8 @@ test('a zoom dropped inside another splits it, and the right piece keeps its loo
   page,
 }, testInfo) => {
   const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
-  const add = page.getByRole('button', { name: 'Add zoom', exact: true });
+  // A selected zoom has the Inspector's editor, not its Add zoom, so the toolbar adds the next.
+  const add = page.getByRole('button', { name: 'Add zoom at playhead', exact: true }).first();
   const regions = page.getByRole('button', { name: 'Select zoom', exact: true });
   const field = (label: string) => page.getByLabel(label, { exact: true });
   // A: 0..8 s at 2.5× on 30%, 70% with smooth follow. B: 8..12 s at the default look.
@@ -295,7 +297,8 @@ test('dragging either edge of a zoom draws over its neighbours and overwrites th
   page,
 }) => {
   const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
-  const add = page.getByRole('button', { name: 'Add zoom', exact: true });
+  // A selected zoom has the Inspector's editor, not its Add zoom, so the toolbar adds the next.
+  const add = page.getByRole('button', { name: 'Add zoom at playhead', exact: true }).first();
   const regions = page.getByRole('button', { name: 'Select zoom', exact: true });
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const start = page.getByLabel('Zoom start seconds', { exact: true });

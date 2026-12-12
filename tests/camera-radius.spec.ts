@@ -83,6 +83,7 @@ for (const mode of ['side', 'pip'] as const) {
         buffer,
       });
       await expect(status).toContainText('Project reopened');
+      await page.locator('[data-clip="camera"]').click(); // the Inspector shows its radius
     };
     const save = async () => {
       const saving = page.waitForEvent('download');
@@ -212,6 +213,7 @@ test('the DOM fallback stage rounds the camera by its own radius and the screen 
     buffer: Buffer.from(file),
   });
   await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
+  await page.locator('[data-clip="camera"]').click(); // the Inspector shows its radius
   const corner = (id: string) =>
     page.getByTestId(id).evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
   const radius = page.getByRole('slider', { name: 'Camera radius' });

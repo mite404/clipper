@@ -69,6 +69,7 @@ test('mask bounds edit by number, keyboard and label drag, clamped on stage, one
 }) => {
   await page.goto('/');
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByRole('button', { name: /^Select Flower study/ }).click(); // nothing selected: both masks
   const { x, y, width, height, cameraX } = fields(page);
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const mask = page.getByTestId('screen-mask');
@@ -156,6 +157,7 @@ test('mask bounds survive save and reopen; a legacy file saves byte-identical', 
 }) => {
   await page.goto('/');
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  await page.getByRole('button', { name: /^Select Flower study/ }).click(); // nothing selected: both masks
   const { x, width, cameraX } = fields(page);
 
   // Commit custom bounds on both masks. The camera mask is 362 wide, so 950 clamps to 918.
@@ -180,6 +182,7 @@ test('mask bounds survive save and reopen; a legacy file saves byte-identical', 
     buffer: Buffer.from(JSON.stringify(saved)),
   });
   await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
+  await page.getByRole('button', { name: /^Select Flower study/ }).click(); // nothing selected: both masks
   await expect(x).toHaveValue('200');
   await expect(width).toHaveValue('880');
   await expect(cameraX).toHaveValue('918');
@@ -194,6 +197,7 @@ test('mask bounds survive save and reopen; a legacy file saves byte-identical', 
     buffer: Buffer.from(JSON.stringify(legacy)),
   });
   await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
+  await page.getByRole('button', { name: /^Select Flower study/ }).click(); // nothing selected: both masks
   await expect(x).toHaveValue('10');
   await expect(cameraX).toHaveValue('908');
   expect(await saveProject(page)).toBe(JSON.stringify(legacy));

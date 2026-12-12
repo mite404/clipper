@@ -588,6 +588,7 @@ test('splice, scrub, play, rewind and animate a real media composition', async (
   await expect(page.getByTestId('screen-content')).toHaveCSS('transform', /matrix\(2,/);
   const screenVideo = page.locator('[data-testid="screen-mask"] video:visible');
   const beforeCrop = await screenVideo.boundingBox();
+  await page.getByTestId('track-screen').getByRole('button').first().click(); // its crop
   await page.getByLabel('screen horizontal crop').fill('25');
   // 960×540 covers 880×700. A 25-point crop shift reveals one quarter of its horizontal overflow.
   await expect

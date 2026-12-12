@@ -47,7 +47,11 @@ async function withTranscript(page: Page, tweak?: (file: Saved) => void) {
     buffer: Buffer.from(JSON.stringify(file)),
   });
   await expect(status(page)).toContainText('Project reopened');
+  await selectVoice(page);
 }
+
+// The Inspector offers the cuts with a voice clip selected, or with nothing but a source picked.
+const selectVoice = (page: Page) => page.locator('[data-clip="a1"]').click();
 
 const voiceFrames = async (page: Page) =>
   (await save(page)).clips.filter((c) => c.track === 'voice').reduce((n, c) => n + c.duration, 0);
@@ -58,6 +62,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('says to transcribe first, then lists the cuts with bands on the ruler', async ({ page }) => {
+  await selectVoice(page);
   await expect(section(page)).toContainText('Transcribe a voice source');
   await expect(page.locator('.cut-band')).toHaveCount(0);
   await withTranscript(page);

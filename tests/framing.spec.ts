@@ -62,6 +62,7 @@ for (const mode of ['side', 'pip'] as const) {
         buffer,
       });
       await expect(status).toContainText('Project reopened');
+      await page.locator('[data-clip="camera"]').click(); // the Inspector shows its Mirror camera
     };
     const save = async () => {
       const saving = page.waitForEvent('download');
