@@ -148,6 +148,7 @@ import {
   type Edit,
 } from './project';
 import { ChapterControls } from './ChapterControls';
+import { MaskControls } from './MaskControls';
 import { ClipGain } from './ClipGain';
 import { CursorControls, pickSidecar, readSidecar, showingClip } from './CursorControls';
 import type { CursorTrack } from './cursor';
@@ -4047,6 +4048,15 @@ export function App() {
               setChapters(retitleChapter(edit.chapters ?? [], frame, title))
             }
             onCopy={copyChapters}
+          />
+          <MaskControls
+            masks={edit.masks ?? []}
+            frame={frame}
+            timelineFrames={duration}
+            onMasks={(masks) => inspect({ ...edit, masks })}
+            onScrubStart={scrubStart}
+            onScrubEnd={scrubEnd}
+            onScrubMove={scrubMove}
           />
           <CursorControls
             key={cursorAsset?.id}
