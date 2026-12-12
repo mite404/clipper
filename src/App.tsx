@@ -4175,7 +4175,7 @@ export function App() {
               <button
                 className="text-button zoom-action"
                 aria-label="Add zoom at playhead"
-                title="Create a 4-second cursor zoom at the playhead (B)"
+                title={`Create a 4-second cursor zoom at the playhead (${keyName(bindings.zoom)})`}
                 onClick={addZoom}
               >
                 <ZoomIn size={15} /> Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
@@ -4453,7 +4453,7 @@ export function App() {
               <button
                 className="secondary-button"
                 aria-label="Add zoom"
-                title="Create a 4-second cursor zoom at the playhead (B)"
+                title={`Create a 4-second cursor zoom at the playhead (${keyName(bindings.zoom)})`}
                 onClick={addZoom}
               >
                 Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
