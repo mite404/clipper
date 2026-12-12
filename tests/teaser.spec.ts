@@ -220,3 +220,39 @@ test('a chip that runs past the edge of the tray is always signalled, at either 
     .poll(async () => (await clipping(page)).marked)
     .toEqual({ start: false, end: false });
 });
+
+test("the command menu adds a range and saves the teaser, under the tray buttons' rules", async ({
+  page,
+}) => {
+  await openEditor(page);
+  const menu = page.getByRole('dialog', { name: 'Command menu' });
+  const row = (name: string) => menu.getByRole('option', { name, exact: true });
+  const run = async (name: string) => {
+    await page.getByRole('button', { name: 'Search commands' }).click();
+    await row(name).click();
+    await expect(menu).toBeHidden();
+  };
+  // Nothing marked and nothing in the tray: both are off, as the tray's buttons are.
+  await page.getByRole('button', { name: 'Search commands' }).click();
+  await expect(row('Add range to teaser')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row('Save teaser')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+
+  await setPoints(page, 90, 239);
+  await run('Add range to teaser');
+  await expect(parts(page)).toHaveCount(1);
+  await expect(parts(page).nth(0)).toContainText('3.0–8.0 s');
+  // In after Out leaves no range: Add is off again, Save teaser is on.
+  await playhead(page).fill('50');
+  await page.keyboard.press('o');
+  await page.getByRole('button', { name: 'Search commands' }).click();
+  await expect(row('Add range to teaser')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row('Save teaser')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+
+  const teaser = await download(page, () => run('Save teaser'));
+  await expect(status(page)).toContainText('Teaser saved: 1 range, 150 frames');
+  expect(length(teaser.json)).toBe(150);
+  await expect(parts(page)).toHaveCount(1);
+  await expect(undo(page)).toBeDisabled();
+});

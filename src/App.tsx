@@ -3520,6 +3520,18 @@ export function App() {
                 run: () => void saveRange(),
               },
               {
+                id: 'teaser-add',
+                label: 'Add range to teaser',
+                disabled: projectActionsBlocked || !range,
+                run: () => range && setTeaser([...teaser, range]),
+              },
+              {
+                id: 'teaser-save',
+                label: 'Save teaser',
+                disabled: projectActionsBlocked || !teaser.length,
+                run: () => void saveTeaser(),
+              },
+              {
                 id: 'open',
                 label: 'Open project',
                 disabled: projectActionsBlocked,
