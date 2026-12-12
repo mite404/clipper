@@ -23,3 +23,12 @@ export function applySync(clips: Clip[], plan: SyncPlan): Clip[] {
   });
   return moved.some((c, i) => c !== clips[i]) ? moved : clips;
 }
+
+/**
+ * `applySync` for a plan made against `planned`, only while `now` is still those clips. Any change
+ * since, such as a clip added where a move lands, makes the plan unsafe, so it is refused whole
+ * rather than applied over what is there now.
+ */
+export function applyIfCurrent(planned: Clip[], plan: SyncPlan, now: Clip[]): Clip[] | undefined {
+  return now === planned ? applySync(planned, plan) : undefined;
+}

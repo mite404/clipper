@@ -70,6 +70,8 @@ import {
   unreadableNamesake,
 } from './media';
 import { ClipHideMenu, CREATE, Timeline } from './Timeline';
+import { SyncDialog } from './SyncDialog';
+import { useTimecodeSync } from './useTimecodeSync';
 import { ClipEditContext } from './clip-primitive';
 import { transcribe, type Transcript } from './transcribe';
 import {
@@ -3022,6 +3024,16 @@ export function App() {
         `Removed ${cuts.length} cut${cuts.length === 1 ? '' : 's'}, ${frames} frames.`,
       );
   };
+  const sync = useTimecodeSync({
+    selected,
+    edit,
+    editRef,
+    assets,
+    locked,
+    change,
+    setMessage,
+    announce: (text, failed) => announce(setMessage, text, failed),
+  });
   const saveRange = () =>
     range &&
     saveDerived(
@@ -3932,7 +3944,7 @@ export function App() {
             />
           ) : (
             <ClipEditContext value={agentEdit}>
-              <ClipHideMenu onToggle={toggleHidden}>
+              <ClipHideMenu onToggle={toggleHidden} onSync={(id) => void sync.start(id)}>
                 <PlayheadTimeline
                   headers={{
                     registry: edit.tracks,
@@ -3959,7 +3971,9 @@ export function App() {
                   selected={selected}
                   onSelect={(id) => {
                     setSelected(id);
+                    sync.clearPicks();
                   }}
+                  multi={sync.multi}
                   onSeek={seek}
                   zoomRef={timelineZoom}
                   ruler={{ chapters, points, cuts: suggested.cuts }}
@@ -4239,6 +4253,7 @@ export function App() {
           </button>
         </form>
       </dialog>
+      <SyncDialog {...sync.dialog} assets={assets} tracks={edit.tracks} />
       <dialog
         ref={helpDialog}
         aria-label="Keyboard shortcuts"

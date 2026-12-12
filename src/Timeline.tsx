@@ -1342,18 +1342,58 @@ const NO_RAZOR: Razor = {};
 const clipLabel = (clip: Clip, name = 'Missing media') =>
   `${name} at ${(clip.start / FPS).toFixed(1)} seconds${clip.hidden ? ', hidden' : ''}`;
 
-// What a clip's context menu acts on; one menu serves every clip.
-type ClipMenu = { id: string; hidden: boolean; locked: boolean };
+// What a clip's context menu acts on; one menu serves every clip. `sync` is whether the clip is
+// among the two or more clips picked for Sync with timecode.
+type ClipMenu = { id: string; hidden: boolean; locked: boolean; sync: boolean };
+
+/** The clips picked for Sync with timecode, and the gesture that toggles a clip into them. */
+type Multi = { ids: string[]; onToggle: (id: string) => void };
+
+/** The one place that says which press toggles a clip into the sync selection: Shift, Ctrl or Cmd. */
+const isPick = (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) =>
+  event.shiftKey || event.ctrlKey || event.metaKey;
+
+const picked = (multi: Multi | undefined, id: string) => !!multi?.ids.includes(id);
+// Drawn selected: the primary selection, or a clip picked for sync.
+const chosen = (selected: string, multi: Multi | undefined, id: string) =>
+  selected === id || picked(multi, id);
+// Whether the clip's menu may sync: two or more clips are picked and this one is among them.
+const syncable = (multi: Multi | undefined, id: string) =>
+  (multi?.ids.length ?? 0) > 1 && picked(multi, id);
+// A Shift, Ctrl or Cmd press picks the clip instead of selecting it; Razor keeps its click.
+function pickClick(
+  multi: Multi | undefined,
+  razor: boolean,
+  event: Parameters<typeof isPick>[0],
+  id: string,
+) {
+  if (!multi || razor || !isPick(event)) return false;
+  multi.onToggle(id);
+  return true;
+}
+// A click that is not a cut selects the clip, unless it picks it for sync.
+function selectOrPick(
+  multi: Multi | undefined,
+  razor: boolean,
+  event: Parameters<typeof isPick>[0],
+  id: string,
+  onSelect: (id: string) => void,
+) {
+  if (!pickClick(multi, razor, event, id)) onSelect(id);
+}
 
 /**
- * Wraps a Timeline so each clip opens a context menu (right-click or Shift+F10) whose one item
- * hides or shows that clip, disabled on a locked lane. A Timeline outside it has no clip menu.
+ * Wraps a Timeline so each clip opens a context menu (right-click or Shift+F10): hide or show
+ * that clip, disabled on a locked lane, and with `onSync`, Sync with timecode, which needs two
+ * or more clips picked, the clicked one among them. A Timeline outside it has no clip menu.
  */
 export function ClipHideMenu({
   onToggle,
+  onSync,
   children,
 }: {
   onToggle: (id: string) => void;
+  onSync?: (id: string) => void;
   children: ReactNode;
 }) {
   return (
@@ -1362,9 +1402,16 @@ export function ClipHideMenu({
       <MenuContent<ClipMenu> className="select-menu clip-menu" collisionPadding={8}>
         {({ payload }) =>
           payload && (
-            <MenuItem disabled={payload.locked} onSelect={() => onToggle(payload.id)}>
-              {payload.hidden ? 'Show clip' : 'Hide clip'}
-            </MenuItem>
+            <>
+              <MenuItem disabled={payload.locked} onSelect={() => onToggle(payload.id)}>
+                {payload.hidden ? 'Show clip' : 'Hide clip'}
+              </MenuItem>
+              {onSync && (
+                <MenuItem disabled={!payload.sync} onSelect={() => onSync(payload.id)}>
+                  Sync with timecode
+                </MenuItem>
+              )}
+            </>
           )
         }
       </MenuContent>
@@ -1523,6 +1570,9 @@ export function Timeline({
     points?: { in: number | null; out: number | null };
     cuts?: FrameRange[];
   };
+  /** The clips picked for Sync with timecode, drawn as selected beside the primary selection;
+   * Shift, Ctrl or Cmd with a click toggles one in. */
+  multi?: Multi;
 }) {
   const { chapters, points, cuts } = ruler;
   const { registry, tracks, onToggleTrack, onMoveTrack, link, targets, onTarget, onHideTrack } =
@@ -1607,6 +1657,7 @@ export function Timeline({
                     id: clip.id,
                     hidden: !!clip.hidden,
                     locked: tracks.locked.includes(id),
+                    sync: syncable(rest.multi, clip.id),
                   }}
                   className="clip-menu-area"
                 >
@@ -1616,10 +1667,10 @@ export function Timeline({
                     start={clip.start}
                     duration={clip.duration}
                     offset={clip.offset}
-                    className={`timeline-clip ${selected === clip.id ? 'selected' : ''}`}
+                    className={`timeline-clip ${chosen(selected, rest.multi, clip.id) ? 'selected' : ''}`}
                     data-hidden={clip.hidden}
                     aria-label={clipLabel(clip, asset?.name)}
-                    aria-pressed={selected === clip.id}
+                    aria-pressed={chosen(selected, rest.multi, clip.id)}
                     data-clip={clip.id}
                     onPointerDown={(event) => {
                       pressX.current = event.clientX;
@@ -1643,7 +1694,8 @@ export function Timeline({
                       const at = onRazor
                         ? razorFrame(event, pressX.current, snapTargets, duration)
                         : null;
-                      if (at === null) onSelect(clip.id);
+                      if (at === null)
+                        selectOrPick(rest.multi, !!onRazor, event, clip.id, onSelect);
                       else onRazor?.(clip.id, at);
                     }}
                     style={{

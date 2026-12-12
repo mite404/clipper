@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TimecodeResult } from './timecode';
 import { planTimecodeSync, type SyncPlan } from './timecode-sync';
-import { applySync } from './sync-apply';
+import { applyIfCurrent, applySync } from './sync-apply';
 import type { Clip } from './timeline-model';
 
 const clip = (id: string, fields: Partial<Clip> = {}): Clip => ({
@@ -59,6 +59,25 @@ describe('applySync', () => {
     expect(applySync(clips, plan())).toBe(clips);
     expect(applySync(clips, plan(['a', 5]))).toBe(clips);
     expect(() => applySync(clips, plan(['gone', 9]))).toThrow(RangeError);
+  });
+});
+
+describe('applyIfCurrent', () => {
+  it('refuses a plan once a clip was added where a move lands, and changes nothing', () => {
+    const planned = [clip('a', { start: 0 }), clip('b', { start: 300, track: 'voice' })];
+    const moves = plan(['a', 100]);
+    // A blocker on a's lane at frame 100, added after the plan was made: applying anyway overlaps.
+    const now = [...planned, clip('x', { start: 100 })];
+    const overlapped = applySync(now, moves);
+    expect(overlapped.filter((c) => c.track === 'screen').map((c) => c.start)).toEqual([100, 100]);
+    expect(applyIfCurrent(planned, moves, now)).toBeUndefined();
+    expect(now).toHaveLength(3);
+    expect(now[0].start).toBe(0);
+  });
+
+  it('applies while the clips are the ones it was planned against', () => {
+    const planned = [clip('a', { start: 0 })];
+    expect(applyIfCurrent(planned, plan(['a', 100]), planned)?.[0].start).toBe(100);
   });
 });
 
