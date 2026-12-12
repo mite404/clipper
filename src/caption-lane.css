@@ -16,9 +16,9 @@
     height: 29px;
   }
 }
-/* Create captions keeps its icon alone where the toolbar has no room for a label, and Add zoom
-   drops its key hint, which a window this narrow has no keyboard for. */
-@media (max-width: 620px) {
+/* Below about 740 px the toolbar has no room for Create captions' label or Add zoom's key hint:
+   without them it neither scrolls the page nor wraps the sequence name. The rest is slack. */
+@media (max-width: 760px) {
   .caption-action-label {
     display: none;
   }
