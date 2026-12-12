@@ -85,6 +85,7 @@ export const ZOOM_CURVES = {
   'Ease out': [0, 0, 0.58, 1],
   'S-curve': [0.65, 0, 0.35, 1],
   'Fast then settle': [0.16, 1, 0.3, 1],
+  Linear: [0, 0, 1, 1],
 } satisfies Record<string, ZoomCurve>;
 export const FPS = 30;
 /** No clip or zoom may end later than this: 24 hours of timeline. */
@@ -116,22 +117,22 @@ const two = (n: number) => String(n).padStart(2, '0');
 
 // Minutes and seconds, then frames when asked. From one hour up the hours lead, unpadded, so a
 // reading never carries more than two minute digits and a long sequence cannot be misread.
-function format(frame: number, withFrames: boolean): string {
-  const seconds = Math.floor(frame / FPS);
+function format(frame: number, withFrames: boolean, nominalFps: number): string {
+  const seconds = Math.floor(frame / nominalFps);
   const hours = Math.floor(seconds / 3600);
   const fields = [Math.floor(seconds / 60) % 60, seconds % 60];
-  if (withFrames) fields.push(Math.floor(frame) % FPS);
+  if (withFrames) fields.push(Math.floor(frame) % nominalFps);
   return [...(hours ? [String(hours)] : []), ...fields.map(two)].join(':');
 }
 
-/** A composition frame as mm:ss:ff at 30fps, or h:mm:ss:ff from one hour up. */
-export function timecode(frame: number): string {
-  return format(frame, true);
+/** Non-drop composition timecode at its nominal (integer) rate. */
+export function timecode(frame: number, nominalFps: number = FPS): string {
+  return format(frame, true, nominalFps);
 }
 
 /** The same frame to the second: mm:ss, or h:mm:ss from one hour up. */
-export function clock(frame: number): string {
-  return format(frame, false);
+export function clock(frame: number, nominalFps: number = FPS): string {
+  return format(frame, false, nominalFps);
 }
 
 /** The clip gain range and step, in dB. */
@@ -638,8 +639,9 @@ export function zoomsOverlap(
 }
 
 // A cubic-bezier curve's progress at `x`, 0..1; its x(u) only rises, so bisection finds u.
-function curveAt([x1, y1, x2, y2]: ZoomCurve, x: number): number {
+export function curveAt([x1, y1, x2, y2]: ZoomCurve, x: number): number {
   if (x <= 0 || x >= 1) return x <= 0 ? 0 : 1;
+  if (x1 === y1 && x2 === y2) return x;
   const at = (a: number, b: number, u: number) =>
     3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
   let [lo, hi] = [0, 1];
@@ -919,12 +921,10 @@ const RULER_MAX_MARKS = 9;
  */
 const RULER_SPARSE_PIXELS = 320;
 const RULER_REFINED_PIXELS = 160;
-const RULER_FRAME_STEPS = [1, 2, 3, 5, 10, 15];
+const RULER_FRAME_STEPS = { 24: [1, 2, 3, 4, 6, 8, 12], 30: [1, 2, 3, 5, 10, 15] };
 /** A last mark nearer the end than this is dropped: its label would overhang the ruler padding. */
 const RULER_END_PIXELS = 20;
 
-/** The scale at which the ruler's one-frame step engages: its refined gap at the frame rate. */
-const FRAME_SCALE = FPS * RULER_REFINED_PIXELS;
 /** Widest a timeline may lay out: Chromium clamps element width at 33,554,428 px (measured). */
 const MAX_TRACK_PIXELS = 33_000_000;
 
@@ -935,9 +935,10 @@ const MAX_TRACK_PIXELS = 33_000_000;
  * to ~12.7 px per frame.
  * @param seconds Sequence length in seconds.
  * @param minScale The fit scale: one sequence exactly fills the viewport.
+ * @param fps The timeline's frame rate, used to resolve individual frames.
  */
-export function maxTimelineScale(seconds: number, minScale: number): number {
-  return Math.max(minScale * 32, Math.min(FRAME_SCALE, MAX_TRACK_PIXELS / seconds));
+export function maxTimelineScale(seconds: number, minScale: number, fps = FPS): number {
+  return Math.max(minScale * 32, Math.min(fps * RULER_REFINED_PIXELS, MAX_TRACK_PIXELS / seconds));
 }
 
 /**
@@ -973,18 +974,20 @@ export function rulerMarks(
   duration: number,
   scale: number,
   visible?: { from: number; to: number },
+  nominalFps: keyof typeof RULER_FRAME_STEPS = FPS,
 ): number[] {
   const step =
     RULER_STEPS.find(
       (seconds) =>
-        seconds * scale >= RULER_GAP_PIXELS && duration / (seconds * FPS) < RULER_MAX_MARKS,
+        seconds * scale >= RULER_GAP_PIXELS && duration / (seconds * nominalFps) < RULER_MAX_MARKS,
     ) ?? RULER_STEPS.at(-1)!; // → seconds between marks
   const sparse = step * scale > RULER_SPARSE_PIXELS;
   const frames = sparse
-    ? [...RULER_FRAME_STEPS, ...RULER_STEPS.map((seconds) => seconds * FPS)].find(
-        (candidate) => (candidate / FPS) * scale >= RULER_REFINED_PIXELS,
-      )! // → frames between marks; the whole-second step above always qualifies
-    : step * FPS;
+    ? [
+        ...RULER_FRAME_STEPS[nominalFps],
+        ...RULER_STEPS.map((seconds) => seconds * nominalFps),
+      ].find((candidate) => (candidate / nominalFps) * scale >= RULER_REFINED_PIXELS)! // → frames between marks; the whole-second step above always qualifies
+    : step * nominalFps;
   const last = Math.floor(duration / frames); // → highest mark index on the sequence
   const first = visible ? Math.max(0, Math.ceil(visible.from / frames)) : 0;
   const end = visible ? Math.min(last, Math.floor(visible.to / frames)) : last;
@@ -999,7 +1002,9 @@ export function rulerMarks(
   // scroll, so a last mark that is not the end and sits close to it is left out.
   return marks.filter(
     (mark) =>
-      mark === 0 || mark === duration || ((duration - mark) / FPS) * scale >= RULER_END_PIXELS,
+      mark === 0 ||
+      mark === duration ||
+      ((duration - mark) / nominalFps) * scale >= RULER_END_PIXELS,
   );
 }
 

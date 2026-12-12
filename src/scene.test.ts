@@ -1,0 +1,155 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  fontsIn,
+  getDecl,
+  getRule,
+  getText,
+  getTiming,
+  localCss,
+  misnamed,
+  offVocabulary,
+  SCENE_PROMPT,
+  sceneFromReply,
+  setDecl,
+  setText,
+  setTiming,
+  toNumber,
+} from './scene';
+
+const scene = readFileSync('public/scenes/agent-flow.html', 'utf8');
+
+describe('scene text edits', () => {
+  it('reads a layer rule, not a longer selector or a longer property', () => {
+    expect(getDecl(scene, '#shape-box-1', 'animation-delay')).toBe('1.2s');
+    expect(getDecl(scene, '#shape-box-1', 'left')).toBe('280px');
+    expect(getDecl(scene, '#shape-box-1', 'color')).toBe('#b9e4c0');
+    expect(getDecl(scene, '#shape-box-1', 'width')).toBeUndefined();
+  });
+
+  it('changes exactly one line when the rule declares the property', () => {
+    const next = setDecl(scene, '#shape-box-2', 'animation-delay', '5.5s');
+    const before = scene.split('\n');
+    const changed = next.split('\n').filter((line, i) => line !== before[i]);
+    expect(changed).toEqual(['        animation-delay: 5.5s;']);
+    expect(getDecl(next, '#shape-box-2', 'animation-delay')).toBe('5.5s');
+    expect(getDecl(next, '#shape-box-1', 'animation-delay')).toBe('1.2s');
+  });
+
+  it('adds a missing declaration, and a missing rule', () => {
+    const added = setDecl(scene, '#shape-box-1', 'rotate', '4deg');
+    expect(getDecl(added, '#shape-box-1', 'rotate')).toBe('4deg');
+    expect(getDecl(added, '#shape-box-1', 'left')).toBe('280px');
+    expect(added.split('\n').length).toBe(scene.split('\n').length + 1);
+    expect(getDecl(setDecl(scene, '#new', 'opacity', '0.5'), '#new', 'opacity')).toBe('0.5');
+  });
+});
+
+describe('scene css stays local', () => {
+  it('drops remote urls and imports, keeps data and fragment urls', () => {
+    const css = `@import url("https://x.test/a.css");
+a { background: url(https://x.test/p.png); mask: url('#m'); cursor: url(data:image/png;base64,AA); }`;
+    expect(localCss(css)).toBe(
+      `\na { background: none; mask: url('#m'); cursor: url(data:image/png;base64,AA); }`,
+    );
+  });
+
+  it('shows a layer rule as written', () => {
+    expect(getRule(scene, '#shape-box-1')).toMatch(
+      /^#shape-box-1 \{\n {2}left: 280px;\n[\s\S]*;\n\}$/,
+    );
+    expect(getRule(scene, '#nope')).toBeUndefined();
+  });
+});
+
+describe('model replies', () => {
+  it('takes the fenced file and refuses a reply without a scene', () => {
+    expect(sceneFromReply(`Here you go:\n\`\`\`html\n${scene}\`\`\`\nDone.`)).toBe(scene.trim());
+    expect(() => sceneFromReply('Sorry, I cannot help with that.')).toThrow(/scene file/);
+  });
+});
+
+describe('scene text a model might write', () => {
+  const wrap = (css: string) => `<style>${css}</style><main class="scene"></main>`;
+
+  it('leaves a grouped rule alone and gives the layer a rule of its own', () => {
+    const next = setDecl(wrap('#a, #b { opacity: 0.3; }'), '#b', 'opacity', '0.8');
+    expect(next).toContain('#a, #b { opacity: 0.3; }');
+    expect(getDecl(next, '#b', 'opacity')).toBe('0.8');
+    expect(getDecl(next, '#a', 'opacity')).toBeUndefined();
+  });
+
+  it('skips a commented-out rule and a commented-out declaration', () => {
+    const scene = wrap('/* #a { } #b { opacity: 0; } */\n#b { /* opacity: 0.1; */ opacity: 0.3; }');
+    expect(getDecl(scene, '#b', 'opacity')).toBe('0.3');
+    expect(setDecl(scene, '#b', 'opacity', '0.8')).toBe(
+      wrap('/* #a { } #b { opacity: 0; } */\n#b { /* opacity: 0.1; */ opacity: 0.8; }'),
+    );
+  });
+
+  it('edits a minified first rule, and the last rule when a layer has two', () => {
+    expect(setDecl(wrap('#b{opacity:.3}'), '#b', 'opacity', '0.8')).toBe(wrap('#b{opacity:0.8}'));
+    const twice = wrap('#b { left: 1px; }\n#b { left: 2px; }');
+    expect(getDecl(twice, '#b', 'left')).toBe('2px');
+    expect(setDecl(twice, '#b', 'left', '9px')).toBe(wrap('#b { left: 1px; }\n#b { left: 9px; }'));
+    expect(setDecl(wrap('#b {}'), '#b', 'left', '9px')).toBe(wrap('#b { left: 9px; }'));
+  });
+
+  it('refuses a reply whose only scene is part of a longer class name', () => {
+    expect(() => sceneFromReply(wrap('').replace('"scene"', '"scene-title"'))).toThrow(
+      /scene file/,
+    );
+    expect(sceneFromReply('<style></style><main class="dark scene wide"></main>')).toContain(
+      'dark',
+    );
+  });
+
+  it('reads and writes a layer bar in frames, as a delay and duration that land on them', () => {
+    expect(getTiming(scene, 'shape-box-1')).toEqual({ start: 36, end: 54 }); // 1.2s + 0.6s at 30 fps
+    expect(toNumber('600ms', 0)).toBe(0.6);
+    expect(getTiming(wrap('#b { left: 1px; }'), 'b')).toBeUndefined();
+    const moved = setTiming(scene, 'shape-box-1', 10, 31);
+    expect(getDecl(moved, '#shape-box-1', 'animation-delay')).toBe('0.3333s');
+    expect(getDecl(moved, '#shape-box-1', 'animation-duration')).toBe('0.7s');
+    expect(getTiming(moved, 'shape-box-1')).toEqual({ start: 10, end: 31 });
+    expect(getTiming(moved, 'shape-box-2')).toEqual(getTiming(scene, 'shape-box-2'));
+  });
+
+  it('edits the text of a text layer only, and writes markup as text', () => {
+    expect(getText(scene, 'text-step-1')).toBe('Understand');
+    expect(getText(scene, 'line-arrow-1')).toBeUndefined();
+    const next = setText(scene, 'text-step-1', 'Read & <b>plan</b> ');
+    expect(next).toContain(
+      '<p id="text-step-1" class="step">Read &amp; &lt;b&gt;plan&lt;/b&gt; </p>',
+    );
+    expect(getText(next, 'text-step-1')).toBe('Read & <b>plan</b> ');
+    expect(getText(next, 'text-step-2')).toBe('Act');
+    expect(setText(scene, 'line-arrow-1', 'x')).toBe(scene);
+  });
+
+  it('names every layer by its kind, and finds the names the vocabulary does not list', () => {
+    expect(misnamed(scene)).toEqual([]);
+    expect(offVocabulary(scene)).toEqual([]);
+    // A layer that holds words is text, whatever it is called; an empty one is a shape.
+    const boxed = scene
+      .replaceAll('text-step-2', 'shape-box-9')
+      .replaceAll('shape-box-3', 'text-box-3')
+      .replaceAll('line-arrow-1', 'shape-arrow-1');
+    expect(misnamed(boxed)).toEqual(['shape-arrow-1', 'shape-box-9', 'text-box-3']);
+    const odd = scene
+      .replaceAll('text-label-2', 'text-label-two') // a numbered entry needs a number
+      .replaceAll('text-kicker', 'text-kicker-1') // a single entry takes none
+      .replaceAll('text-badge-3', 'text-price-3') // a new word is right by kind, and not listed
+      .replace('@keyframes pop', '@keyframes zoom');
+    expect(misnamed(odd)).toEqual([]);
+    expect(offVocabulary(odd)).toEqual(['text-kicker-1', 'text-label-two', 'text-price-3', 'zoom']);
+    expect(SCENE_PROMPT).toContain('"id":"text-badge-N"'); // the session opener carries the file
+  });
+
+  it('finds the Clipper fonts a scene names, and no family that only starts like one', () => {
+    expect(fontsIn(scene).map((font) => font.family)).toEqual(['Inter', 'Source Serif 4']);
+    const set = setDecl(scene, '#shape-box-1', 'font-family', "'Lora', serif");
+    expect(fontsIn(set).map((font) => font.family)).toContain('Lora');
+    expect(fontsIn(wrap('#b { font-family: "Inter Tight-ish", Interstate; }'))).toEqual([]);
+  });
+});

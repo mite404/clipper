@@ -1,0 +1,429 @@
+// The Infographics stage: a scene file mounted in a shadow root, drawn into a canvas with
+// Chromium's HTML-in-Canvas API, held on one clock, and rendered frame by frame to ProRes.
+import { useEffect, useRef, useState } from 'react';
+import { BufferTarget, CanvasSource, MovOutputFormat, Output } from 'mediabunny';
+import { SCENE, fontsIn, localCss, sceneRate, rateFps, toFrames, type SceneRate } from './scene';
+import { SCENE_FONTS, type SceneFace } from './scene-fonts';
+
+// HTML-in-Canvas (Chrome 157+) is not in TypeScript's DOM types yet.
+type DrawableCanvas = HTMLCanvasElement & { requestPaint: () => void };
+type DrawableContext = CanvasRenderingContext2D & {
+  drawElementImage: (element: Element, x: number, y: number, w: number, h: number) => void;
+};
+type Stage = { canvas: DrawableCanvas; host: HTMLDivElement };
+
+export type Layer = { uid: string; id: string; name: string; preview: string; clipColor: string };
+export type Parsed = {
+  css: string;
+  body: string;
+  frames: number;
+  rate: SceneRate;
+  fps: number;
+  layers: Layer[];
+};
+
+// A scene is HTML and CSS only, and a model may have written it: nothing that runs or loads stays.
+const BLOCKED = 'script, iframe, object, embed, link, base, meta[http-equiv], form, foreignObject';
+const PRORES = {
+  alpha: {
+    fullCodecString: 'ap4h',
+    bitrate: 330e6,
+    alpha: 'keep',
+    name: 'ProRes 4444 with alpha',
+  },
+  opaque: {
+    fullCodecString: 'apcn',
+    bitrate: 147e6,
+    alpha: 'discard',
+    name: 'ProRes 422',
+  },
+} as const;
+
+const fontUrl = (face: SceneFace) => `${import.meta.env.BASE_URL}fonts/scene/${face.file}`;
+
+// Clipper's scene fonts, known to the page: each file loads the first time a scene uses its family.
+// A @font-face inside the stage's shadow root would not apply, so they are registered here.
+let fontsRegistered = false;
+function registerFonts() {
+  if (fontsRegistered) return;
+  fontsRegistered = true;
+  for (const { family, faces } of SCENE_FONTS)
+    for (const face of faces)
+      document.fonts.add(new FontFace(family, `url(${fontUrl(face)})`, { weight: face.weight }));
+}
+
+const dataUrl = (blob: Blob) =>
+  new Promise<string>((done, fail) => {
+    const reader = new FileReader();
+    const failed = () => fail(reader.error ?? new Error('Could not read a font file.'));
+    reader.onload = () => (typeof reader.result === 'string' ? done(reader.result) : failed());
+    reader.onerror = failed;
+    reader.readAsDataURL(blob);
+  });
+
+async function embedded(family: string, face: SceneFace) {
+  const response = await fetch(fontUrl(face));
+  if (!response.ok) throw new Error(`Could not load the font ${family}.`);
+  const font = new Blob([await response.arrayBuffer()], { type: 'font/woff2' });
+  return `@font-face { font-family: '${family}'; font-weight: ${face.weight}; src: url(${await dataUrl(font)}) format('woff2'); }`;
+}
+
+/**
+ * The slide as one file to hand over: the scene with every Clipper font it names embedded, so it
+ * plays the same in any browser with nothing beside it.
+ * @throws when a font file cannot be loaded
+ */
+export async function packScene(html: string): Promise<string> {
+  const fonts = fontsIn(html);
+  if (fonts.length === 0) return html;
+  const faces = await Promise.all(
+    fonts.flatMap(({ family, faces }) => faces.map((face) => embedded(family, face))),
+  );
+  const credit = fonts.map(({ family, license }) => `${family} (${license})`).join(', ');
+  const style = `<style>\n/* Fonts embedded by Clipper: ${credit}. */\n${faces.join('\n')}\n</style>`;
+  return html.replace(/<\/head>|$/, (head) => `${style}\n${head}`); // → once: before </head>, else at the end
+}
+
+/** The ProRes flavour an export writes: 4444 keeps the canvas's transparency, 422 drops it. */
+export const flavour = (alpha: boolean) => PRORES[alpha ? 'alpha' : 'opaque'];
+
+/** Whether this browser can draw HTML into a canvas at all. */
+export function supportsHtmlInCanvas() {
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('content', 'drawable');
+  return (canvas as unknown as { content?: string }).content === 'drawable';
+}
+
+// A handler, or a link or source that is not a `#fragment` inside the file itself.
+const unsafe = ({ name, value }: Attr) =>
+  /^on/i.test(name) || (/(^|:)(href|src|srcset)$/i.test(name) && !value.startsWith('#'));
+
+function dropUnsafe(element: Element) {
+  for (const attribute of [...element.attributes].filter(unsafe))
+    element.removeAttribute(attribute.name);
+}
+
+function cleanDoc(html: string): Document {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll(BLOCKED).forEach((node) => node.remove());
+  doc.querySelectorAll('*').forEach(dropUnsafe);
+  doc
+    .querySelectorAll('[style]')
+    .forEach((node) => node.setAttribute('style', localCss(String(node.getAttribute('style')))));
+  doc.querySelectorAll('style').forEach((style) => {
+    style.textContent = localCss(String(style.textContent));
+  });
+  return doc;
+}
+
+const serialize = (doc: Document) => `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
+
+/** Stamp pre-identity slides once on load, leaving already saved identities untouched. */
+export function restoreLayerIds(html: string) {
+  const doc = cleanDoc(html);
+  const missing = doc.querySelectorAll('.scene [id]:not([data-layer-id])');
+  for (const el of missing) el.setAttribute('data-layer-id', crypto.randomUUID());
+  return missing.length ? serialize(doc) : html;
+}
+
+function identifyLayer(
+  el: Element,
+  { uid, name, clipColor }: Pick<Layer, 'uid' | 'name' | 'clipColor'> = {
+    uid: crypto.randomUUID(),
+    name: '',
+    clipColor: '',
+  },
+) {
+  const claimed = el.getAttribute('data-layer-id');
+  if (claimed && claimed !== uid)
+    throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
+  el.setAttribute('data-layer-id', uid);
+  el.setAttribute('data-layer-name', el.getAttribute('data-layer-name') ?? name);
+  if (clipColor && !el.hasAttribute('data-clip-color'))
+    el.setAttribute('data-clip-color', clipColor);
+}
+
+/** Assign identities when accepting a scene, retaining them across edits to existing layers.
+ * @throws if a reply repeats a selector or claims another layer's identity.
+ */
+export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
+  const doc = cleanDoc(html);
+  doc.querySelector('.scene')?.setAttribute('data-fps', rate);
+  const prior = new Map(previous.map((layer) => [layer.id, layer]));
+  const seen = new Set<string>();
+  for (const el of doc.querySelectorAll('.scene [id]')) {
+    if (seen.has(el.id))
+      throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
+    seen.add(el.id);
+    // An explicitly empty identity starts a new layer even if it reuses a CSS selector.
+    identifyLayer(el, el.getAttribute('data-layer-id') === '' ? undefined : prior.get(el.id));
+  }
+  return serialize(doc);
+}
+
+/** Change the scene cadence without retiming its CSS animations. */
+export function setSceneRate(html: string, rate: SceneRate) {
+  const doc = cleanDoc(html);
+  doc.querySelector('.scene')?.setAttribute('data-fps', rate);
+  return serialize(doc);
+}
+
+/** Edit a timeline label without changing the layer's selector or artwork. */
+export function setLayerLabel(
+  html: string,
+  uid: string,
+  attribute: 'data-layer-name' | 'data-clip-color',
+  value: string,
+) {
+  const doc = cleanDoc(html);
+  const el = doc.querySelector(`[data-layer-id="${CSS.escape(uid)}"]`);
+  if (!el) return html;
+  if (value) el.setAttribute(attribute, value);
+  else el.removeAttribute(attribute);
+  return serialize(doc);
+}
+
+function clipColor(el: Element) {
+  const custom = el.getAttribute('data-clip-color');
+  if (custom && /^#[\da-f]{6}$/i.test(custom)) return custom;
+  if (el.id.startsWith('shape-')) return '#76b9c0';
+  if (el.id.startsWith('text-')) return '#b29bdc';
+  if (el.id.startsWith('line-') || el.matches('line, polyline')) return '#e8ad73';
+  return el.textContent.trim() ? '#b29bdc' : '#76b9c0';
+}
+
+/** Read the identity and display text of a mounted or parsed scene layer. */
+export const layerOf = (element: Element): Layer => ({
+  uid: element.getAttribute('data-layer-id')!,
+  id: element.id,
+  name: element.getAttribute('data-layer-name') ?? '',
+  clipColor: clipColor(element),
+  preview: String(element.textContent).trim().slice(0, 28) || element.localName,
+});
+
+/** Scene text → what the stage mounts and the timeline lists. */
+export function parseScene(html: string): Parsed {
+  const doc = cleanDoc(html);
+  const root = doc.querySelector<HTMLElement>('.scene') ?? doc.body;
+  const body = root.outerHTML;
+  const rate = sceneRate(root.dataset.fps);
+  const fps = rateFps(rate);
+  return {
+    css: [...doc.querySelectorAll('style')].map((style) => style.textContent).join('\n'),
+    body,
+    rate,
+    fps,
+    frames: Math.max(1, toFrames(Math.min(86400, Number(root.dataset.duration) || 10), fps)),
+    layers: [...root.querySelectorAll('[id]')].map(layerOf),
+  };
+}
+
+const shadowOf = (host: HTMLElement) => host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+
+// Mounts the scene. Alpha drops only the scene's own background, so what is left is what was
+// drawn: inline and important, which no rule in the scene outranks.
+function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
+  const template = document.createElement('template');
+  template.innerHTML = `<style>:host { all: initial; display: block; }\n${scene.css}</style>${scene.body}`;
+  if (alpha)
+    template.content
+      .querySelector<HTMLElement>('.scene')
+      ?.style.setProperty('background', 'transparent', 'important');
+  shadowOf(host).replaceChildren(template.content);
+}
+
+// Holds every CSS animation paused on `frame` and asks for a paint of it.
+function seek({ canvas, host }: Stage, frame: number, fps: number) {
+  for (const animation of shadowOf(host).getAnimations()) {
+    animation.pause();
+    animation.currentTime = (frame * 1000) / fps;
+  }
+  canvas.requestPaint();
+}
+
+// The selection ring, drawn over the scene in canvas pixels.
+function ring(context: CanvasRenderingContext2D, canvas: HTMLCanvasElement, layer: Element) {
+  const frame = canvas.getBoundingClientRect();
+  const box = layer.getBoundingClientRect();
+  const scale = SCENE.width / frame.width; // → canvas pixels per CSS pixel
+  context.strokeStyle = '#ffb347';
+  context.lineWidth = 2 * scale;
+  context.strokeRect(
+    (box.left - frame.left) * scale,
+    (box.top - frame.top) * scale,
+    box.width * scale,
+    box.height * scale,
+  );
+}
+
+/** HTML-in-Canvas keeps hit testing on the drawn elements, so a click names its layer. */
+export function layerAt(event: Event, host: Element | null): string | null {
+  const hit = event
+    .composedPath()
+    .find((target) => target instanceof Element && target.id && target !== host);
+  return hit instanceof Element && hit.closest('.scene') ? hit.getAttribute('data-layer-id') : null;
+}
+
+/** Saves `blob` through the browser's own download. */
+export function download(blob: Blob, name: string) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+// One paint of the canvas, or the abort that ends the wait when a hidden tab never paints.
+const painted = (canvas: HTMLCanvasElement, signal: AbortSignal) =>
+  new Promise<void>((done, fail) => {
+    const stop = () => fail(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    const drawn = () => {
+      signal.removeEventListener('abort', stop);
+      done();
+    };
+    canvas.addEventListener('paint', drawn, { once: true, signal });
+  });
+
+let proResRegistered = false;
+async function registerProRes() {
+  const { registerProResEncoder } = await import('prores-wasm-encoder/mediabunny');
+  if (!proResRegistered) registerProResEncoder();
+  proResRegistered = true;
+}
+
+// Renders the mounted scene to a ProRes .mov, one seeked frame at a time.
+async function renderMov(
+  stage: Stage,
+  { frames, fps }: Parsed,
+  alpha: boolean,
+  onProgress: (progress: number) => void,
+  signal: AbortSignal,
+): Promise<Blob> {
+  if (frames > toFrames(120, fps))
+    throw new Error('ProRes export supports compositions up to 2 minutes.');
+  await registerProRes();
+  signal.throwIfAborted();
+  const { fullCodecString, bitrate, alpha: keep } = flavour(alpha);
+  const output = new Output({ format: new MovOutputFormat(), target: new BufferTarget() });
+  try {
+    const source = new CanvasSource(stage.canvas, {
+      codec: 'prores',
+      fullCodecString,
+      bitrate,
+      alpha: keep,
+    });
+    output.addVideoTrack(source, { frameRate: fps });
+    await output.start();
+    for (let frame = 0; frame < frames; frame++) {
+      signal.throwIfAborted();
+      const drawn = painted(stage.canvas, signal); // → resolves once this frame has been drawn
+      seek(stage, frame, fps);
+      await drawn;
+      signal.throwIfAborted();
+      await source.add(frame / fps, 1 / fps);
+      onProgress((frame + 1) / frames);
+    }
+    signal.throwIfAborted();
+    await output.finalize();
+    return new Blob([output.target.buffer as ArrayBuffer], { type: 'video/quicktime' });
+  } finally {
+    if (output.state !== 'finalized') await output.cancel();
+  }
+}
+
+/**
+ * The stage for one scene: the canvas and host to render, and the export. Every CSS animation is
+ * held paused on frame `now`, so the preview and the export draw frames the same way. An export renders
+ * the scene as it stood when it began: edits made meanwhile show once it ends.
+ */
+export function useStage(scene: Parsed, alpha: boolean, selected: string | null, now: number) {
+  const canvasRef = useRef<DrawableCanvas>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const outline = useRef<string | null>(null); // the layer the paint handler rings; none in export
+  const exporting = useRef(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const idle = progress === null;
+  const stage = (): Stage | null =>
+    canvasRef.current && hostRef.current
+      ? { canvas: canvasRef.current, host: hostRef.current }
+      : null;
+
+  // The canvas repaints from the live DOM whenever asked: the scene, then the selection ring.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    if (!canvas || !host) return;
+    const context = canvas.getContext('2d') as DrawableContext;
+    const paint = () => {
+      context.reset();
+      context.drawElementImage(host, 0, 0, SCENE.width, SCENE.height);
+      const layer = outline.current && shadowOf(host).getElementById(outline.current);
+      if (layer) ring(context, canvas, layer);
+    };
+    canvas.addEventListener('paint', paint);
+    // A font that arrives after the first paint changes the layout: draw again.
+    const repaint = () => canvas.requestPaint();
+    registerFonts();
+    document.fonts.addEventListener('loadingdone', repaint);
+    return () => {
+      canvas.removeEventListener('paint', paint);
+      document.fonts.removeEventListener('loadingdone', repaint);
+    };
+  }, []);
+
+  useEffect(() => {
+    const mounted = stage();
+    if (!mounted || exporting.current) return;
+    mount(mounted.host, scene, alpha);
+  }, [scene, alpha, idle]);
+
+  useEffect(() => {
+    const mounted = stage();
+    if (!mounted || exporting.current) return;
+    outline.current = selected;
+    seek(mounted, now, scene.fps);
+  }, [now, scene, alpha, selected, idle]);
+
+  const exportMov = async (withAlpha: boolean, signal: AbortSignal) => {
+    const mounted = stage();
+    if (!mounted || exporting.current) throw new Error('The scene is not ready to export.');
+    exporting.current = true;
+    outline.current = null;
+    setProgress(0);
+    try {
+      mount(mounted.host, scene, withAlpha);
+      await document.fonts.ready;
+      signal.throwIfAborted();
+      return await renderMov(mounted, scene, withAlpha, setProgress, signal);
+    } finally {
+      exporting.current = false;
+      mount(mounted.host, scene, alpha);
+      outline.current = selected;
+      seek(mounted, now, scene.fps);
+      setProgress(null);
+    }
+  };
+
+  return { canvasRef, hostRef, progress, exportMov };
+}
+
+/** Advances the scene clock, in frames, while playing, looping after the last of `length`. */
+export function usePlayback(
+  playing: boolean,
+  length: number,
+  fps: number,
+  setTime: (next: (t: number) => number) => void,
+) {
+  useEffect(() => {
+    if (!playing) return;
+    let last = performance.now();
+    let raf = requestAnimationFrame(function tick(at) {
+      const advance = ((at - last) * fps) / 1000;
+      setTime((t) => (Math.min(t, length) + advance) % length);
+      last = at;
+      raf = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [playing, length, fps, setTime]);
+}

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>How an AI agent resolves a customer request</title>
+    <style>
+      /* Page chrome: only a plain browser page matches these. The editor skips them. */
+      html {
+        height: 100%;
+        background: #0a0f0c;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      /* Centred and fitted to the window. tan(atan2()) divides two lengths in every browser. */
+      body > .scene {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        translate: -50% -50%;
+        scale: min(tan(atan2(100vw, 1920px)), tan(atan2(100vh, 1080px)));
+      }
+
+      /* The scene. Every element with an id is one layer: its rule holds where it rests and how it
+         animates in. Keyframes only say where a layer comes from. */
+      .scene {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0f0c;
+        color: #ffffff;
+        font-family: 'Inter', sans-serif;
+      }
+      .scene [id] {
+        position: absolute;
+        margin: 0;
+        animation-fill-mode: both;
+      }
+      .label {
+        width: 300px;
+        font-size: 22px;
+        line-height: 1.45;
+        letter-spacing: 0.01em;
+      }
+      .box {
+        box-sizing: border-box;
+        width: 240px;
+        height: 240px;
+        border: 1.5px solid currentColor;
+      }
+      /* A box's word: a text layer the size of its box, centred over it. */
+      .step {
+        width: 240px;
+        height: 240px;
+        display: grid;
+        place-items: center;
+        font-family: 'Source Serif 4', serif;
+        font-size: 34px;
+      }
+      .arrow {
+        width: 290px;
+        height: 80px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        /* A gap longer than the path, and a start just past it, so no dash edge lands on an end. */
+        stroke-dasharray: 1 2;
+      }
+
+      @keyframes rise {
+        from {
+          opacity: 0;
+          translate: 0 28px;
+        }
+      }
+      @keyframes draw {
+        from {
+          stroke-dashoffset: 1.001;
+        }
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          scale: 0.8;
+        }
+      }
+
+      #text-kicker {
+        left: 160px;
+        top: 120px;
+        opacity: 1;
+        color: #7dffa0;
+        font-size: 20px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        animation-name: rise;
+        animation-duration: 0.6s;
+        animation-delay: 0.1s;
+        animation-timing-function: ease-out;
+      }
+      #text-heading {
+        left: 160px;
+        top: 160px;
+        opacity: 1;
+        color: #ffffff;
+        font-family: 'Source Serif 4', serif;
+        font-size: 64px;
+        font-weight: 400;
+        animation-name: rise;
+        animation-duration: 0.6s;
+        animation-delay: 0.3s;
+        animation-timing-function: ease-out;
+      }
+
+      #shape-box-1 {
+        left: 280px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 1.2s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-step-1 {
+        left: 280px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 1.2s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-label-1 {
+        left: 280px;
+        top: 690px;
+        opacity: 0.72;
+        color: #e8efe9;
+        animation-name: rise;
+        animation-duration: 0.6s;
+        animation-delay: 1.7s;
+        animation-timing-function: ease-out;
+      }
+      #line-arrow-1 {
+        left: 535px;
+        top: 500px;
+        opacity: 1;
+        color: #c98a9b;
+        animation-name: draw;
+        animation-duration: 1.2s;
+        animation-delay: 2.5s;
+        animation-timing-function: ease-in-out;
+      }
+
+      #shape-box-2 {
+        left: 840px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 3.7s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-step-2 {
+        left: 840px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 3.7s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-label-2 {
+        left: 840px;
+        top: 690px;
+        opacity: 0.72;
+        color: #e8efe9;
+        animation-name: rise;
+        animation-duration: 0.6s;
+        animation-delay: 4.2s;
+        animation-timing-function: ease-out;
+      }
+      #line-arrow-2 {
+        left: 1095px;
+        top: 500px;
+        opacity: 1;
+        color: #c98a9b;
+        animation-name: draw;
+        animation-duration: 1.2s;
+        animation-delay: 5s;
+        animation-timing-function: ease-in-out;
+      }
+
+      #shape-box-3 {
+        left: 1400px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 6.2s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-step-3 {
+        left: 1400px;
+        top: 420px;
+        opacity: 1;
+        color: #b9e4c0;
+        animation-name: pop;
+        animation-duration: 0.6s;
+        animation-delay: 6.2s;
+        animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+      #text-label-3 {
+        left: 1400px;
+        top: 690px;
+        opacity: 0.72;
+        color: #e8efe9;
+        animation-name: rise;
+        animation-duration: 0.6s;
+        animation-delay: 6.7s;
+        animation-timing-function: ease-out;
+      }
+      #text-badge-3 {
+        left: 1400px;
+        top: 372px;
+        opacity: 1;
+        color: #7dffa0;
+        font-size: 18px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        animation-name: rise;
+        animation-duration: 0.3s;
+        animation-delay: 7.8s;
+        animation-timing-function: ease-out;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="scene" data-duration="10" data-fps="30">
+      <p id="text-kicker">Agent loop</p>
+      <h1 id="text-heading">How an AI agent resolves a customer request</h1>
+
+      <div id="shape-box-1" class="box"></div>
+      <p id="text-step-1" class="step">Understand</p>
+      <p id="text-label-1" class="label">Reads the message and the customer's history.</p>
+      <svg id="line-arrow-1" class="arrow" viewBox="0 0 290 80">
+        <path
+          pathLength="1"
+          d="M14 40a6 6 0 1 0-12 0a6 6 0 1 0 12 0C58 0 98 80 142 40S228 0 272 40L260 31L272 40L260 49"
+        />
+      </svg>
+
+      <div id="shape-box-2" class="box"></div>
+      <p id="text-step-2" class="step">Act</p>
+      <p id="text-label-2" class="label">Looks up the order and issues the refund.</p>
+      <svg id="line-arrow-2" class="arrow" viewBox="0 0 290 80">
+        <path
+          pathLength="1"
+          d="M14 40a6 6 0 1 0-12 0a6 6 0 1 0 12 0C58 0 98 80 142 40S228 0 272 40L260 31L272 40L260 49"
+        />
+      </svg>
+
+      <div id="shape-box-3" class="box"></div>
+      <p id="text-step-3" class="step">Resolve</p>
+      <p id="text-label-3" class="label">Confirms with the customer and closes the ticket.</p>
+      <p id="text-badge-3">Resolved</p>
+    </main>
+  </body>
+</html>

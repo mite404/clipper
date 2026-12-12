@@ -4,10 +4,10 @@
 // Twemoji and the Japanese faces Noto Sans JP, under the file names the wasm build knows. Every
 // other pack and face is the package's own open-licence font, checked against its packs.json. An
 // extra `cjk-common` pack holds the `cjk` faces with only common ideographs, for the share page.
-import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hasRareIdeograph } from '../src/cjk.ts';
+import { download, pinned, sha256 } from './pinned.mjs';
 
 const ROOT = join(dirname(new URL(import.meta.url).pathname), '..');
 const PACKAGE = join(ROOT, 'node_modules', '@xeet', 'core', 'wasm', 'fonts');
@@ -29,8 +29,6 @@ const SUBSTITUTES = {
     '1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f',
   ],
 };
-
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // `font` without the ideographs src/cjk.ts calls rare, with HarfBuzz's subsetter told to keep every
 // table, feature and name, so every character it keeps draws exactly as in the full face.
@@ -58,21 +56,6 @@ function withoutRareIdeographs(hb, font) {
   hb.hb_blob_destroy(blob);
   hb.free(data);
   return bytes;
-}
-
-// `bytes` when their SHA-256 is `expected`; a mismatch stops the build.
-function pinned(bytes, expected, file) {
-  const actual = sha256(bytes);
-  if (actual !== expected) throw new Error(`${file}: SHA-256 ${actual}, expected ${expected}`);
-  return bytes;
-}
-
-// A substitute's bytes, downloaded and checked against its pinned hash.
-async function download(file) {
-  const [url, expected] = SUBSTITUTES[file];
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return pinned(Buffer.from(await response.arrayBuffer()), expected, file);
 }
 
 // A face from the installed package's pack, checked against the package's own hash.
@@ -113,7 +96,9 @@ for (const [name, { files }] of Object.entries(manifest.packs)) {
   for (const entry of files)
     faces.push([
       entry.file,
-      entry.file in SUBSTITUTES ? await download(entry.file) : packaged(name, entry, blobs),
+      entry.file in SUBSTITUTES
+        ? await download(...SUBSTITUTES[entry.file], entry.file)
+        : packaged(name, entry, blobs),
     ]);
   writePack(packs, name, faces);
   // The share page's quick CJK pack: the same faces under the same names, common ideographs only.

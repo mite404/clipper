@@ -1,0 +1,191 @@
+{
+  "kinds": [
+    {
+      "kind": "text",
+      "is": "A layer that holds words or numbers."
+    },
+    {
+      "kind": "shape",
+      "is": "A filled or outlined area that holds no words."
+    },
+    {
+      "kind": "line",
+      "is": "A stroke drawn as an inline SVG path."
+    }
+  ],
+  "layers": [
+    {
+      "id": "text-kicker",
+      "purpose": "A few words above the heading that name the topic.",
+      "alsoCalled": ["eyebrow", "overline", "tagline"]
+    },
+    {
+      "id": "text-heading",
+      "purpose": "The one sentence the slide teaches.",
+      "alsoCalled": ["title", "headline"]
+    },
+    {
+      "id": "text-subheading",
+      "purpose": "One line under the heading that narrows it.",
+      "alsoCalled": ["subtitle", "subhead"]
+    },
+    {
+      "id": "text-step-N",
+      "purpose": "The word or two inside the box with the same number.",
+      "alsoCalled": ["box title", "node name", "card title"]
+    },
+    {
+      "id": "text-label-N",
+      "purpose": "A phrase or sentence that explains the box or bar with the same number.",
+      "alsoCalled": ["description", "body text", "explainer"]
+    },
+    {
+      "id": "text-badge-N",
+      "purpose": "One or two words that mark a state or an outcome.",
+      "alsoCalled": ["status", "tag", "pill", "chip", "stamp"]
+    },
+    {
+      "id": "text-note-N",
+      "purpose": "A word or two that annotates an arrow or a shape.",
+      "alsoCalled": ["annotation", "arrow label", "callout"]
+    },
+    {
+      "id": "text-stat-N",
+      "purpose": "A number with its unit.",
+      "alsoCalled": ["metric", "big number", "counter", "value"]
+    },
+    {
+      "id": "text-bullet-N",
+      "purpose": "One short item in a list.",
+      "alsoCalled": ["list item", "bullet point"]
+    },
+    {
+      "id": "text-quote",
+      "purpose": "Words someone said, shown as they said them.",
+      "alsoCalled": ["pull quote", "testimonial"]
+    },
+    {
+      "id": "text-caption",
+      "purpose": "One line at the bottom that states the takeaway or a source.",
+      "alsoCalled": ["footer", "footnote", "takeaway"]
+    },
+    {
+      "id": "shape-box-N",
+      "purpose": "The outline or fill behind one step, actor or idea in a diagram.",
+      "alsoCalled": ["node", "card", "block"]
+    },
+    {
+      "id": "shape-bar-N",
+      "purpose": "One bar of a bar chart.",
+      "alsoCalled": ["column", "chart bar"]
+    },
+    {
+      "id": "shape-divider-N",
+      "purpose": "A straight rule that separates two groups.",
+      "alsoCalled": ["separator", "hairline"]
+    },
+    {
+      "id": "shape-marker-N",
+      "purpose": "The small mark in front of the bullet with the same number.",
+      "alsoCalled": ["bullet marker", "dot"]
+    },
+    {
+      "id": "shape-frame-N",
+      "purpose": "An outline around another layer that calls it out.",
+      "alsoCalled": ["outline", "highlight box", "callout box"]
+    },
+    {
+      "id": "line-arrow-N",
+      "purpose": "A drawn line from the box with the same number to the next box.",
+      "alsoCalled": ["connector", "edge"]
+    }
+  ],
+  "motions": [
+    {
+      "name": "fade",
+      "meaning": "Appears in place.",
+      "from": "opacity: 0",
+      "alsoCalled": ["fade in", "dissolve", "appear"]
+    },
+    {
+      "name": "rise",
+      "meaning": "Fades in while moving up into place.",
+      "from": "opacity: 0; translate: 0 28px",
+      "alsoCalled": ["slide up", "float up", "move up"]
+    },
+    {
+      "name": "drop",
+      "meaning": "Fades in while moving down into place.",
+      "from": "opacity: 0; translate: 0 -28px",
+      "alsoCalled": ["slide down", "fall in"]
+    },
+    {
+      "name": "slide",
+      "meaning": "Fades in while moving right into place.",
+      "from": "opacity: 0; translate: -28px 0",
+      "alsoCalled": ["slide in", "push in"]
+    },
+    {
+      "name": "pop",
+      "meaning": "Fades in while growing to full size.",
+      "from": "opacity: 0; scale: 0.8",
+      "alsoCalled": ["scale in", "zoom in", "punch in"]
+    },
+    {
+      "name": "draw",
+      "meaning": "A line draws itself from its start to its end.",
+      "from": "stroke-dashoffset: 1.001",
+      "alsoCalled": ["write on", "trace", "stroke on", "trim path"]
+    },
+    {
+      "name": "grow",
+      "meaning": "A bar grows from its transform-origin edge to full height.",
+      "from": "scale: 1 0",
+      "alsoCalled": ["fill up", "build up"]
+    },
+    {
+      "name": "extend",
+      "meaning": "A divider extends from its transform-origin edge to full width.",
+      "from": "scale: 0 1",
+      "alsoCalled": ["stretch", "wipe across"]
+    }
+  ],
+  "timing": [
+    {
+      "term": "quick",
+      "frames": 9,
+      "meaning": "The duration of a move the request asks to be fast.",
+      "alsoCalled": ["fast", "snappy"]
+    },
+    {
+      "term": "steady",
+      "frames": 18,
+      "meaning": "The duration of a move when the request names no speed.",
+      "alsoCalled": ["normal", "default"]
+    },
+    {
+      "term": "slow",
+      "frames": 36,
+      "meaning": "The duration of a move the request asks to be slow.",
+      "alsoCalled": ["gentle", "unhurried"]
+    },
+    {
+      "term": "stagger",
+      "frames": 6,
+      "meaning": "The gap between the starts of layers that enter as one group.",
+      "alsoCalled": ["cascade", "one after another"]
+    },
+    {
+      "term": "beat",
+      "frames": 15,
+      "meaning": "The gap between one idea finishing and the next starting.",
+      "alsoCalled": ["pause", "moment"]
+    },
+    {
+      "term": "hold",
+      "frames": 45,
+      "meaning": "The least still time a new slide keeps at its end, after its last animation ends.",
+      "alsoCalled": ["breathing room", "end pause"]
+    }
+  ]
+}

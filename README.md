@@ -9,6 +9,7 @@ browser. No source media is uploaded and no account is required.
 npm ci
 npm run fetch:whisper
 npm run fetch:xeet-fonts
+npm run fetch:scene-fonts
 npm run dev
 ```
 

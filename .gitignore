@@ -13,3 +13,6 @@ playwright-report/
 
 # xeet font packs, built by npm run fetch:xeet-fonts
 /vendor/xeet/fonts/
+
+# Infographics scene fonts, fetched by npm run fetch:scene-fonts
+/public/fonts/scene/
