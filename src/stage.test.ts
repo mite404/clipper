@@ -7,14 +7,17 @@ import {
   defaultMaskRect,
   fillCss,
   gradientLine,
+  CAMERA_RADIUS_MAX,
   MASK_MIN,
   maskRect,
   maskShadowCss,
+  panelRadius,
   panelShadow,
   sourceToStage,
   STAGE,
   stageValueFromText,
   withBackdropStyle,
+  withCameraRadius,
   withMaskBounds,
   withShadow,
 } from './stage';
@@ -488,5 +491,28 @@ describe('the stage backdrop', () => {
     expect(stageValueFromText('60.6', 0, 120)).toBe(61);
     expect(stageValueFromText('', 50, 80)).toBeUndefined();
     expect(stageValueFromText('abc', 50, 80)).toBeUndefined();
+  });
+});
+
+describe('the camera corner radius', () => {
+  it('follows the shared radius until set, and only the camera takes its own', () => {
+    expect(panelRadius('camera', layout)).toBe(22);
+    expect(panelRadius('screen', layout)).toBe(22);
+    const own = { ...layout, cameraRadius: 0 }; // zero is a value, not "absent"
+    expect(panelRadius('camera', own)).toBe(0);
+    expect(panelRadius('screen', own)).toBe(22);
+    expect(panelRadius('background', { ...own, cameraRadius: 40 })).toBe(0);
+  });
+
+  it('sets within 0 to the stage half height, and equal to the shared radius follows again', () => {
+    expect(CAMERA_RADIUS_MAX).toBe(STAGE.height / 2);
+    expect(withCameraRadius(layout, 40)).toEqual({ ...layout, cameraRadius: 40 });
+    expect(withCameraRadius(layout, 22)).toEqual(layout);
+    expect(withCameraRadius({ ...layout, cameraRadius: 40 }, 22)).toEqual(layout);
+    expect(withCameraRadius(layout, 999).cameraRadius).toBe(CAMERA_RADIUS_MAX);
+    expect(withCameraRadius(layout, -5).cameraRadius).toBe(0);
+    expect(withCameraRadius(layout, 10.4).cameraRadius).toBe(10);
+    // The result is a new layout, not the input changed.
+    expect(layout).not.toHaveProperty('cameraRadius');
   });
 });

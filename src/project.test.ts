@@ -315,6 +315,28 @@ describe('portable project parsing', () => {
     expect(() => parseProject(JSON.stringify(malformed))).toThrow('layout.cameraMirrored');
   });
 
+  it('round trips the camera radius, omits it when unset, and refuses a bad one', async () => {
+    const empty = { ...edit, clips: [], zooms: [] };
+    const legacy = await (await serializeProject(empty, [], [])).file.text();
+    const withRadius = (cameraRadius: unknown) => {
+      const input = project();
+      Object.assign(input.layout, { cameraRadius });
+      return JSON.stringify(input);
+    };
+    for (const radius of [0, 40, 360]) {
+      const { layout } = parseProject(withRadius(radius)).edit;
+      expect(layout.cameraRadius).toBe(radius);
+      const saved = await (await serializeProject({ ...empty, layout }, [], [])).file.text();
+      expect(JSON.parse(saved).layout.cameraRadius).toBe(radius);
+    }
+    // Unset stays unwritten, so a legacy file saves byte-identical.
+    const { layout } = parseProject(JSON.stringify(project())).edit;
+    expect(layout).not.toHaveProperty('cameraRadius');
+    expect(await (await serializeProject({ ...empty, layout }, [], [])).file.text()).toBe(legacy);
+    for (const bad of [-1, 361, Number.NaN, '40', null, true])
+      expect(() => parseProject(withRadius(bad))).toThrow('layout.cameraRadius');
+  });
+
   it('round trips the cursor blur strength, and omits zero so legacy files stay byte-identical', async () => {
     const empty = { ...edit, clips: [], zooms: [] };
     const legacy = await (await serializeProject(empty, [], [])).file.text();

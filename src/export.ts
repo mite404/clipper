@@ -26,6 +26,7 @@ import {
   cropPosition,
   gradientLine,
   maskRect,
+  panelRadius,
   panelShadow,
   type Layout,
   type Rect,
@@ -249,7 +250,7 @@ function paintShadow(context: Context2D, role: VisualRole, mask: Rect, layout: L
   const scale = context.getTransform().a; // → render pixels per stage pixel
   const shadow = role === 'background' ? undefined : panelShadow(layout.shadow, scale);
   if (!shadow) return;
-  const radius = Math.max(0, layout.radius);
+  const radius = panelRadius(role, layout);
   context.save();
   context.beginPath();
   const stage = stageSize(layout);
@@ -319,7 +320,7 @@ export function drawFrame(
     paintShadow(context, role, mask, layout);
     context.save();
     context.beginPath();
-    const radius = role === 'background' ? 0 : Math.max(0, layout.radius);
+    const radius = panelRadius(role, layout);
     context.roundRect(mask.x, mask.y, mask.width, mask.height, radius);
     context.clip();
     const clip = { radius, transform: context.getTransform() }; // → stage to canvas, pre-camera

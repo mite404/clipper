@@ -27,6 +27,7 @@ import {
   fillCss,
   maskRect,
   maskShadowCss,
+  panelRadius,
   stageSize,
   type Layout,
 } from './stage';
@@ -523,7 +524,7 @@ export function Composition({
                 top: mask.y,
                 width: mask.width,
                 height: mask.height,
-                borderRadius: role === 'background' ? 0 : layout.radius * scale,
+                borderRadius: panelRadius(role, layout) * scale,
                 overflow: 'hidden',
                 boxShadow: maskShadowCss(role, layout, scale),
                 ...(placeholder && { background: '#10181b' }),

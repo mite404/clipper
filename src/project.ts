@@ -1,6 +1,7 @@
 import {
   CORNERS,
   PADDING_MAX,
+  CAMERA_RADIUS_MAX,
   PIP_SIZE_LIMITS,
   SCREEN_SHARE_LIMITS,
   SHADOW_MAX,
@@ -265,6 +266,14 @@ function maskOf(value: unknown, field: string): Rect {
 
 const ASPECTS: NonNullable<Layout['aspect']>[] = ['square', 'vertical'];
 
+// The camera's own corner radius, written only when set so legacy files save unchanged.
+function cameraRadiusOf(settings: Record<string, unknown>): { cameraRadius?: number } {
+  if (settings.cameraRadius === undefined) return {};
+  return {
+    cameraRadius: number(settings.cameraRadius, 'layout.cameraRadius', 0, CAMERA_RADIUS_MAX),
+  };
+}
+
 function layoutOf(value: unknown): Layout {
   const settings = object(value, 'layout');
   const layout: Layout = {
@@ -298,7 +307,7 @@ function layoutOf(value: unknown): Layout {
     if (value === false || value === undefined) return {};
     throw new Error('layout.cameraMirrored must be boolean.');
   };
-  Object.assign(layout, readMirror(settings.cameraMirrored));
+  Object.assign(layout, readMirror(settings.cameraMirrored), cameraRadiusOf(settings));
   Object.assign(layout, backdropOf(settings), blurOf(settings));
   return layout;
 }

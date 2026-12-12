@@ -36,6 +36,8 @@ export type Layout = {
   cameraY: number;
   /** Reflect the cropped camera image horizontally. Absent leaves it unmirrored. */
   cameraMirrored?: true;
+  /** The camera's own corner radius in edit px, up to CAMERA_RADIUS_MAX. Absent follows `radius`. */
+  cameraRadius?: number;
 };
 export type Rect = { x: number; y: number; width: number; height: number };
 // A point in pixels, or a crop position in percent, depending on the function.
@@ -171,6 +173,26 @@ export function stageValueFromText(text: string, min: number, max: number): numb
   const value = text.trim() === '' ? NaN : Number(text);
   return Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : undefined;
 }
+/** The camera's largest corner radius: half the stage height, so a square mask becomes a circle. */
+export const CAMERA_RADIUS_MAX = STAGE.height / 2;
+
+/** A role's corner radius in edit px: none for a background, its own for a camera that has one. */
+export function panelRadius(role: VisualRole, layout: Layout): number {
+  if (role === 'background') return 0;
+  return Math.max(0, role === 'camera' ? (layout.cameraRadius ?? layout.radius) : layout.radius);
+}
+
+/**
+ * The layout with the camera's own radius set, whole px within 0 to CAMERA_RADIUS_MAX. A radius
+ * equal to the shared one removes the field, so the camera follows it again and a legacy file
+ * stays byte-identical.
+ */
+export function withCameraRadius(layout: Layout, radius: number): Layout {
+  const { cameraRadius: _previous, ...rest } = layout;
+  const own = Math.min(CAMERA_RADIUS_MAX, Math.max(0, Math.round(radius)));
+  return own === layout.radius ? rest : { ...rest, cameraRadius: own };
+}
+
 /** The screen's share of the side-by-side width; absent is today's 880 of 1242. */
 export const SCREEN_SHARE_LIMITS = { min: 0.5, max: 0.8 };
 export const DEFAULT_SCREEN_SHARE = 880 / (STAGE.width - 2 * DEFAULT_PADDING - GAP);
