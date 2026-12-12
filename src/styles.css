@@ -2128,6 +2128,35 @@ p {
 .crop-controls:has(> label:nth-of-type(3)) > span {
   min-width: 24px;
 }
+/* The four bound fields (X Y W H) each show up to -1280 whole: 25px of text in the 8px mono face. The
+   row is a grid, the name and the four fields in a line; where that line no longer fits, X Y sit
+   over W H beside the name. The section is the container, so a resized Inspector wraps too. */
+.inspector-section:has(> .crop-controls > label:nth-of-type(4)) {
+  container-type: inline-size;
+}
+.crop-controls:has(> label:nth-of-type(4)) {
+  display: grid;
+  grid-template-columns: auto repeat(4, minmax(35px, 1fr));
+  gap: 4px 3px;
+}
+.crop-controls:has(> label:nth-of-type(4)) > span {
+  min-width: 30px;
+}
+.crop-controls:has(> label:nth-of-type(4)) label {
+  gap: 3px;
+}
+.crop-controls:has(> label:nth-of-type(4)) input {
+  min-width: 27px;
+  padding-inline: 0;
+}
+@container (width < 182px) {
+  .crop-controls:has(> label:nth-of-type(4)) {
+    grid-template-columns: auto repeat(2, minmax(35px, 1fr));
+  }
+  .crop-controls:has(> label:nth-of-type(4)) > span {
+    grid-row: span 2;
+  }
+}
 .zoom-heading {
   display: flex;
   align-items: center;
