@@ -114,6 +114,8 @@ test('a save toast never covers the command menu: Export stays clickable at 320x
   await expect(item).toBeVisible();
   // The toast is drawn nowhere over the open menu.
   expect(await regionVisibility(page)).toBe('hidden');
+  // The list scrolls once it outgrows 480 px; the hit test checks the toast, not the fold.
+  await item.scrollIntoViewIfNeeded();
   const hit = await item.evaluate((option) => {
     const box = option.getBoundingClientRect();
     return option.contains(

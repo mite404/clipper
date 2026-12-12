@@ -2715,8 +2715,10 @@ export function App() {
       // move or leave a stray undo step. Escape still cancels it, through bindDrag.
       if (scrubbing.current) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      // A modal dialog (Publish) owns its keys; the timeline behind it must not move.
+      // A modal dialog (Publish, or any native one such as Sync) owns its keys; the timeline
+      // behind it must not move.
       if (target?.closest('[role="dialog"][aria-modal="true"]')) return;
+      if (document.querySelector('dialog:modal')) return;
       const key = event.key.toLowerCase();
       // Checkboxes and menus keep their own keys but give Space to transport. Enter replaces
       // their Space action: it toggles a checkbox and opens a menu, whose arrow keys still work

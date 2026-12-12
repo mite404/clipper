@@ -133,6 +133,18 @@ test('with nothing to move the dialog only closes, and says why', async ({ page 
   await expect(box).toBeHidden();
 });
 
+test('editor keys do nothing behind the open dialog', async ({ page }) => {
+  await open(page);
+  await pick(page, ['s1']);
+  await syncItem(page).click();
+  await expect(dialog(page).getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: 'Razor tool', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+});
+
 test('a plan made before the timeline changed is refused, and nothing moves', async ({ page }) => {
   await open(page);
   await pick(page);
