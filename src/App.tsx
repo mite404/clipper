@@ -2914,9 +2914,11 @@ export function App() {
   };
   // Builds captions from the dialogue of the audible voice tracks, in the In/Out range when there
   // is one, as one undo step.
+  // A point set but no range (In after Out) is not "no marks": nothing is built then.
+  const badMarks = !range && (points.in !== null || points.out !== null);
   const captionsMade = useMemo(
-    () => createCaptions(edit, muted, solo, assets, range),
-    [edit, muted, solo, assets, range],
+    () => (badMarks ? { edit, count: 0 } : createCaptions(edit, muted, solo, assets, range)),
+    [edit, muted, solo, assets, range, badMarks],
   );
   const makeCaptions = () => {
     if (!captionsMade.count)
@@ -3786,7 +3788,11 @@ export function App() {
               <button
                 className="text-button caption-action"
                 aria-label="Create captions"
-                title="Build captions from the transcript of the voice tracks"
+                title={
+                  badMarks
+                    ? 'In must come before Out'
+                    : 'Build captions from the transcript of the voice tracks'
+                }
                 disabled={!captionsMade.count}
                 onClick={makeCaptions}
               >
@@ -3866,6 +3872,7 @@ export function App() {
                               edit,
                               moveCaption(edit.captions!.items, id, start, duration),
                             ),
+                            true,
                           ),
                         resize: (id, edge, frame) =>
                           change(
@@ -3873,6 +3880,7 @@ export function App() {
                               edit,
                               resizeCaption(edit.captions!.items, id, edge, frame, duration),
                             ),
+                            true,
                           ),
                         split: (id, frame) =>
                           change(

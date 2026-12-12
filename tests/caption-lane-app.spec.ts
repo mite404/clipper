@@ -169,3 +169,70 @@ test('the Create captions button leaves the page no wider than a 320 px window',
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(320);
 });
+
+// In and Out at the given frames, as the keys set them on the timeline.
+async function mark(page: Page, from: number, to: number) {
+  await page.locator('[data-clip="c1"]').click();
+  await playhead(page).fill(String(from));
+  await page.keyboard.press('i');
+  await playhead(page).fill(String(to));
+  await page.keyboard.press('o');
+}
+
+test('Create captions over a range that cuts a caption whose split ID is taken keeps the editor up', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await withTranscript(page);
+  await create(page).click();
+  // A caption `cap` over frames 30 to 120, and a later one already named what its cut would be.
+  const file = await save(page);
+  const items = [
+    { id: 'cap', start: 30, duration: 90, text: 'one two three four five six', clipId: 'a1' },
+    { id: 'cap-106', start: 200, duration: 60, text: 'later words here', clipId: 'a1' },
+  ];
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'named.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...file, captions: { ...file.captions, items } })),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+  await expect(lane(page)).toHaveCount(2);
+  await mark(page, 45, 105);
+  await create(page).click();
+  await expect(status(page)).toContainText('Created');
+  const ids = (await save(page)).captions!.items.map((item) => item.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toContain('cap');
+  expect(ids).toContain('cap-106');
+});
+
+test('Create captions is off while In is after Out, and rebuilds everything only with no marks', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await withTranscript(page);
+  await create(page).click();
+  const ids = async () => (await save(page)).captions!.items.map((item) => item.id);
+  const before = await ids();
+  await mark(page, 100, 60);
+  await expect(create(page)).toBeDisabled();
+  await expect(create(page)).toHaveAttribute('title', 'In must come before Out');
+  expect(await ids()).toEqual(before);
+});
+
+test('two arrow-key moves of a caption are two Undo steps', async ({ page }) => {
+  await openEditor(page);
+  await withTranscript(page);
+  await create(page).click();
+  const start = async () => (await save(page)).captions!.items[0].start;
+  expect(await start()).toBe(30);
+  await lane(page).first().focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(start).toBe(32);
+  await undo(page).click();
+  await expect.poll(start).toBe(31);
+  await undo(page).click();
+  await expect.poll(start).toBe(30);
+});

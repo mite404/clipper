@@ -46,6 +46,22 @@ describe('createCaptions', () => {
   });
 });
 
+describe('createCaptions IDs', () => {
+  it('names the right remnant of a cut caption apart from one that already has that name', () => {
+    const base = createCaptions(edit(), [], [], sources, null).edit;
+    const taken = withCaptionItems(base, [
+      { id: 'cap', start: 30, duration: 90, text: 'one two three four five six', clipId: 'a1' },
+      { id: 'cap-106', start: 200, duration: 60, text: 'later words here', clipId: 'a1' },
+    ]);
+    const made = createCaptions(taken, [], [], sources, { start: 45, end: 106 });
+    const ids = made.edit.captions!.items.map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain('cap');
+    expect(ids).toContain('cap-106');
+    expect(ids).toContain('cap-106.2');
+  });
+});
+
 describe('followCaptions', () => {
   const made = createCaptions(edit(), [], [], sources, null).edit;
 

@@ -39,13 +39,16 @@ export function createCaptions(
   const built = buildCaptions(uses, {}, range ?? undefined);
   if (!built.length) return { edit, count: 0 };
   const existing = edit.captions?.items ?? [];
+  // The one place IDs are minted, for a built caption and for the right remnant of a cut one alike:
+  // never one an existing caption, or one minted before, already has.
   const used = new Set(existing.map((item) => item.id));
   let n = 0;
   const items = replaceRange(existing, built, range ?? { start: 0, end: Infinity }, (from, tag) => {
-    if (from) return `${from}${tag}`;
-    while (used.has(`caption-${++n}`));
-    used.add(`caption-${n}`);
-    return `caption-${n}`;
+    let id = `${from}${tag}`;
+    if (from) for (let k = 2; used.has(id); k++) id = `${from}${tag}.${k}`;
+    else while (used.has((id = `caption-${++n}`)));
+    used.add(id);
+    return id;
   });
   return { edit: withCaptionItems(edit, items), count: built.length };
 }
