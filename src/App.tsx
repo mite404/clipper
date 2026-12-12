@@ -1685,6 +1685,7 @@ function MasterGainSlider({
 
 // The timeline reads the playhead frame from the store, so a play tick repaints it alone.
 const PlayheadTimeline = withFrame(Timeline);
+const PlayheadMaskControls = withFrame(MaskControls);
 
 /** Local-first video editing workspace. The Remotion player is the single forward playback clock. */
 export function App() {
@@ -4133,9 +4134,9 @@ export function App() {
             }
             onCopy={copyChapters}
           />
-          <MaskControls
+          <PlayheadMaskControls
             masks={edit.masks ?? []}
-            frame={frame}
+            frames={frames}
             timelineFrames={duration}
             onMasks={(masks) => inspect({ ...edit, masks })}
             onScrubStart={scrubStart}
