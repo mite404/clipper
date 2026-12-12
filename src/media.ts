@@ -239,7 +239,6 @@ export async function readMedia(
       id,
       name,
       kind: video ? 'video' : 'audio',
-      url: URL.createObjectURL(file),
       size: file.size,
       duration: Math.max(1, Math.floor(durationSeconds * FPS)),
       width: video ? await video.getDisplayWidth() : 0,
@@ -251,6 +250,8 @@ export async function readMedia(
       hasAudio: Boolean(audio),
       thumbnail,
       cursor,
+      // Last, after every read that can reject, so a failed or cancelled read has nothing to free.
+      url: URL.createObjectURL(file),
     };
     return settle(asset, options.signal);
   } finally {
