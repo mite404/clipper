@@ -26,6 +26,18 @@ const journeys = {
     production: true,
   },
   delivery: { specs: ['refinements.spec.ts'], grep: 'reopens|malformed', production: true },
+  slides: {
+    specs: [
+      'scene-keyframes.spec.ts',
+      'scene-entrance.spec.ts',
+      'scene-timeline-zoom.spec.ts',
+      'infographics.spec.ts',
+      'reference-editor.spec.ts',
+      'mobile-preview.spec.ts',
+    ],
+    tools: true,
+    production: true,
+  },
   export: { specs: ['export.spec.ts'], tools: true },
   storybook: { specs: ['storybook.spec.ts'], storybook: true },
   publish: { specs: ['publish.spec.ts'], production: true, storybook: true, share: true },

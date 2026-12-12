@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const journey = process.env.VERIFY_JOURNEY;
 const build = process.env.VERIFY_BUILD_DIR;
 const servers = [];
-if (journey === 'export' || journey === 'all')
+if (['export', 'slides', 'all'].includes(journey))
   servers.push({
     command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${new URL(process.env.BASE_URL).port} --strictPort`,
     url: process.env.BASE_URL,

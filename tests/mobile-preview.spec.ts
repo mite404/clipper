@@ -1,0 +1,59 @@
+import { expect, test } from '@playwright/test';
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+test('only a slide floats on a phone and keeps playing through both double taps', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready');
+  await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Infographics' }).tap();
+  await page.getByRole('button', { name: 'New slide' }).tap();
+  const picture = page.locator('.ig-stage');
+  const frame = page.getByRole('slider', { name: 'Scene frame', includeHidden: true });
+  await expect(picture).toBeVisible();
+  const before = (await picture.boundingBox())!;
+  expect(before.width).toBeLessThan(200);
+  expect(before.x + before.width).toBeCloseTo(378, 0);
+  expect(before.y + before.height).toBeCloseTo(832, 0);
+  await page.getByRole('button', { name: 'Play scene', exact: true }).tap();
+  await expect.poll(async () => Number(await frame.inputValue())).toBeGreaterThan(0);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+    });
+  for (const [x, y] of [
+    [12, 12],
+    [378 - before.width, 12],
+    [12, 832 - before.height],
+    [(390 - before.width) / 2, (844 - before.height) / 2],
+  ]) {
+    const box = (await picture.boundingBox())!;
+    await touch('touchStart', box.x + 35, box.y + 22);
+    await touch('touchMove', x + 35, y + 22);
+    await touch('touchEnd');
+    await expect.poll(async () => Math.round((await picture.boundingBox())!.x)).toBe(Math.round(x));
+    await expect.poll(async () => Math.round((await picture.boundingBox())!.y)).toBe(Math.round(y));
+  }
+  const center = (await picture.boundingBox())!;
+  const twice = async (x: number, y: number) => {
+    await page.touchscreen.tap(x, y);
+    await page.touchscreen.tap(x, y);
+  };
+  await twice(center.x + 45, center.y + 24);
+  const restore = page.getByRole('button', { name: 'Return to floating preview' });
+  await expect(restore).toBeInViewport();
+  expect((await picture.boundingBox())!.width).toBeCloseTo(390, 0);
+  const at = await frame.inputValue();
+  await twice(185, 425);
+  await expect(restore).toBeHidden();
+  await expect.poll(async () => (await picture.boundingBox())!.x).toBeCloseTo(center.x, 0);
+  await expect.poll(async () => (await picture.boundingBox())!.y).toBeCloseTo(center.y, 0);
+  await expect.poll(() => frame.inputValue()).not.toBe(at);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toBeHidden();
+  expect((await picture.boundingBox())!.width).toBeGreaterThan(200);
+});

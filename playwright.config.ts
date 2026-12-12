@@ -9,6 +9,7 @@ const storybookURL = process.env.STORYBOOK_URL || 'http://127.0.0.1:6006';
 const shareURL = process.env.SHARE_URL || 'http://127.0.0.1:4319';
 // These specs import browser modules that are intentionally absent from a production bundle.
 const fixtures = [
+  '**/reference-editor.spec.ts',
   '**/export.spec.ts',
   '**/framing.spec.ts',
   '**/auto-zoom.spec.ts',

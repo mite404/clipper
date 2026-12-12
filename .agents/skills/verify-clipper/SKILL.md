@@ -2,7 +2,8 @@
 name: verify-clipper
 description: >-
   Drives Clipper's browser editor and Storybook. Use after timeline, media, playback, crop, zoom,
-  cursor, frame copy, tooltip, project save/reopen, video export, or editor UI changes.
+  cursor, frame copy, tooltip, project save/reopen, video export, Infographics keyframes, animation
+  curves, floating preview, or editor UI changes.
 ---
 
 # Verify Clipper
@@ -109,10 +110,14 @@ playback, and Mediabunny decoding. No media APIs are mocked.
 .agents/skills/verify-clipper/scripts/verify.mjs composition
 .agents/skills/verify-clipper/scripts/verify.mjs delivery
 .agents/skills/verify-clipper/scripts/verify.mjs export
+.agents/skills/verify-clipper/scripts/verify.mjs slides
 .agents/skills/verify-clipper/scripts/verify.mjs storybook
 .agents/skills/verify-clipper/scripts/verify.mjs performance
 .agents/skills/verify-clipper/scripts/verify.mjs all
 ```
+
+For Infographics or the mobile player, run `slides` with an HTML-in-Canvas capable Chromium. See
+[Slide authoring](features/slides.md) for the keyframe, export and gesture checks.
 
 `editor` runs editor, transport-end, transport-lifecycle and refinement specs. The other names
 select feature specs or titles in `scripts/verify.mjs`. `all` discovers every spec, preserving the

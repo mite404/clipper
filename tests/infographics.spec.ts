@@ -1,0 +1,762 @@
+import { test, expect, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+
+// Prototype: every Infographics control is a named ui-sdk part, so an agent finds it in the
+// bridge's snapshot and runs it, and each change lands in the scene file's text.
+
+test.use({ launchOptions: { executablePath: process.env.CHROME_PATH } });
+
+type Entry = { label?: string; offPage?: boolean; text?: string[] };
+type Bridge = {
+  snapshot(): Entry[];
+  query(input: { text: string }): Promise<Entry[]>;
+  act(input: unknown): Promise<{ ok: boolean; error?: { message: string } }>;
+};
+
+const labels = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clipperAgent: Bridge }).clipperAgent
+      .snapshot()
+      .filter((entry) => !entry.offPage)
+      .map((entry) => entry.label),
+  );
+
+async function act(page: Page, ref: string, action: string, ...args: unknown[]) {
+  await expect.poll(() => labels(page)).toContain(ref);
+  const result = await page.evaluate(
+    (step) => (window as unknown as { clipperAgent: Bridge }).clipperAgent.act({ steps: [step] }),
+    { ref, action, args },
+  );
+  expect(result.ok, `${ref}: ${result.error?.message}`).toBe(true);
+}
+
+type Deck = { open: string; slides: { id: string; name: string; html: string }[] };
+const deck = (page: Page) =>
+  page.evaluate(
+    () => JSON.parse(localStorage.getItem('clipper.slides') ?? '{"slides":[]}') as Deck,
+  );
+// The open slide's scene file, as the deck keeps it.
+const scene = async (page: Page) => {
+  const { slides, open } = await deck(page);
+  return slides.find((slide) => slide.id === open)?.html ?? '';
+};
+
+test('the agent can discover what each graphic interaction does before starting it', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await page.locator('canvas #text-heading').click();
+  for (const [label, consequence] of [
+    ['Pick element', /current frame.*preview/i],
+    ['Connect to…', /guide.*not exported/i],
+    ['Record move', /arrival frame.*position keyframe/i],
+  ] as const) {
+    const descriptions = await page.evaluate(async (name) => {
+      const bridge = (window as unknown as { clipperAgent: Bridge }).clipperAgent;
+      return [bridge.snapshot(), await bridge.query({ text: name })].map((entries) =>
+        entries.find((entry) => !entry.offPage && entry.label === name)?.text?.join(' '),
+      );
+    }, label);
+    for (const text of descriptions) expect(text, label).toMatch(consequence);
+    await expect(page.getByRole('button', { name: label })).toHaveAccessibleDescription(
+      consequence,
+    );
+  }
+});
+
+function dragChatAxis(start: number, size: number, near: boolean, far: boolean) {
+  const end = start + size;
+  if (near) return { from: start + 3, by: 14, start: start + 14, end };
+  if (far) return { from: end - 3, by: -14, start, end: end - 14 };
+  // Move diagonally even on a single edge: the perpendicular axis must stay put.
+  return { from: start + size / 2, by: -14, start, end };
+}
+
+test('each floating scene chat edge and corner resizes without shifting the opposite edges', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  await page.getByRole('button', { name: 'Toggle scene chat' }).click();
+  const chat = page.getByRole('complementary', { name: 'Scene chat' });
+  for (const edge of ['n', 'e', 's', 'w', 'nw', 'ne', 'se', 'sw']) {
+    const box = (await chat.boundingBox())!;
+    const x = dragChatAxis(box.x, box.width, edge.includes('w'), edge.includes('e'));
+    const y = dragChatAxis(box.y, box.height, edge.includes('n'), edge.includes('s'));
+    await page.mouse.move(x.from, y.from);
+    await page.mouse.down();
+    await page.mouse.move(x.from + x.by, y.from + y.by, { steps: 5 });
+    await page.mouse.up();
+    const after = (await chat.boundingBox())!;
+    expect(after.x, `${edge}: left`).toBeCloseTo(x.start, 0);
+    expect(after.y, `${edge}: top`).toBeCloseTo(y.start, 0);
+    expect(after.x + after.width, `${edge}: right`).toBeCloseTo(x.end, 0);
+    expect(after.y + after.height, `${edge}: bottom`).toBeCloseTo(y.end, 0);
+  }
+});
+
+test('the white pill and slide chat buttons toggle the same floating or docked draft', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const slide = page.getByRole('button', { name: 'Toggle scene chat' });
+  const pill = page.locator('.ig-pick-dock button').last();
+  const chat = page.getByRole('complementary', { name: 'Scene chat' });
+  const draft = chat.getByRole('textbox', { name: 'Describe the scene or a change' });
+  const pool = page.getByText('Project media', { exact: true });
+  await pill.click();
+  await draft.fill('Keep the last frame still');
+  await pill.click();
+  await expect(chat).toBeHidden();
+  await slide.click();
+  await expect(draft).toHaveValue('Keep the last frame still');
+  await page.getByRole('button', { name: 'Dock chat in media pool' }).click();
+  await expect(pool).toBeHidden();
+  await pill.click();
+  await expect(chat).toBeHidden();
+  await expect(pool).toBeVisible();
+  await pill.click();
+  await expect(pool).toBeHidden();
+  await expect(draft).toHaveValue('Keep the last frame still');
+  await page.getByRole('button', { name: 'Float scene chat' }).click();
+  await expect(pool).toBeVisible();
+  await slide.click();
+  await expect(chat).toBeHidden();
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('hovering then dropping docks the chat; closing restores the pool without losing the draft', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const media = page.getByText('Project media', { exact: true });
+  const chat = page.getByRole('complementary', { name: 'Scene chat' });
+  await expect(media).toBeVisible();
+  await act(page, 'Toggle scene chat', 'press');
+  const input = chat.getByRole('textbox', { name: 'Describe the scene or a change' });
+  await input.fill('Explain the handoff');
+  const box = (await chat.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 42, box.y + box.height - 24, { steps: 6 });
+  await page.mouse.up();
+  expect((await chat.boundingBox())!.width).toBeGreaterThan(box.width + 25);
+  const pool = (await media.boundingBox())!;
+  const title = chat.getByText('Scene chat', { exact: true });
+  const hint = page.getByText('Release to dock chat');
+  await title.hover();
+  await page.mouse.down();
+  await page.mouse.move(pool.x + 35, pool.y + 30, { steps: 5 });
+  await expect(hint).toBeVisible();
+  await page.mouse.move(530, 235);
+  await expect(hint).toBeHidden();
+  await page.mouse.up();
+  await expect(media).toBeVisible();
+  await title.hover();
+  await page.mouse.down();
+  await page.mouse.move(pool.x + 35, pool.y + 30, { steps: 5 });
+  await expect(hint).toBeVisible();
+  await page.mouse.up();
+  await expect(media).toBeHidden();
+  await expect(input).toHaveValue('Explain the handoff');
+  await act(page, 'Hide scene chat', 'press');
+  await expect(media).toBeVisible();
+  await act(page, 'Toggle scene chat', 'press');
+  await act(page, 'Float scene chat', 'press');
+  await expect(input).toHaveValue('Explain the handoff');
+  await expect(media).toBeVisible();
+
+  const divider = page.getByRole('separator', { name: 'Resize slide timeline' });
+  const timeline = page.getByLabel('Timeline', { exact: true });
+  const initial = (await timeline.boundingBox())!.height;
+  const d = (await divider.boundingBox())!;
+  await page.mouse.move(d.x + d.width * 0.8, d.y + d.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(d.x + d.width * 0.8, d.y + d.height / 2 - 80, { steps: 8 });
+  await page.mouse.up();
+  expect((await timeline.boundingBox())!.height).toBeCloseTo(initial + 80, 0);
+  await divider.dblclick();
+  expect((await timeline.boundingBox())!.height).toBeCloseTo(initial, 0);
+});
+
+test('the reference picker stages a layer without losing the prompt draft', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const input = page.getByRole('textbox', { name: 'Describe the scene or a change' });
+  await act(page, 'Toggle scene chat', 'press');
+  await input.fill('Slow the handoff');
+  await page.getByRole('button', { name: 'Pick element' }).click();
+  const word = page.locator('canvas #text-step-2');
+  await word.hover();
+  await expect(page.locator('.ig-target')).toContainText('Act');
+  await word.click();
+  await page.getByRole('button', { name: 'Add to prompt' }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Slow the handoff');
+  await expect(page.getByRole('button', { name: 'Remove reference' })).toBeVisible();
+  const before = await scene(page);
+  await act(page, 'Scene frame', 'setValue', 150);
+  let reply = '{"text":"Check the order"}';
+  await page.route('**/chat/completions', (route) => {
+    const payload = JSON.parse(route.request().postDataJSON().messages.at(-1).content);
+    expect(payload.reference.frame).toBe(299);
+    expect(payload.reference.id).toBe('text-step-2');
+    return route.fulfill({
+      json: { choices: [{ message: { role: 'assistant', content: reply } }] },
+    });
+  });
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(word).toHaveText('Check the order');
+  expect(await scene(page)).toBe(before);
+  await page.getByRole('button', { name: 'Accept edit' }).click();
+  await expect.poll(() => scene(page)).toContain('>Check the order</p>');
+  await act(page, 'Undo prompt change', 'press');
+  await expect(word).toHaveText('Act');
+  reply = '{"text":"wrong", "selector":"#text-step-1"}';
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(page.getByText('Unsupported layer edit.', { exact: false })).toBeVisible();
+  await expect(word).toHaveText('Act');
+});
+
+test('connect draws a curved editor guide without editing the composition', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await page.locator('canvas #text-heading').click();
+  const before = await scene(page);
+  await page.getByRole('button', { name: 'Connect to…' }).click();
+  await page.locator('canvas #text-step-2').click();
+  const path = page.locator('.ig-stage > .ig-guide path');
+  await expect(path).toHaveAttribute('d', /Q/);
+  await expect(path).toHaveCSS('stroke', 'rgb(240, 86, 29)');
+  expect(await scene(page)).toBe(before);
+  await page.locator('canvas #text-step-1').click();
+  await expect(path).toHaveCount(0);
+});
+
+test('one click reuses canvas and recent colours; two open the full palette', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const layer = page.locator('canvas #text-heading');
+  await layer.click();
+  const trigger = page.getByRole('button', { name: 'Choose swatches' });
+  await trigger.click();
+  const canvas = page.getByRole('listbox', { name: 'On this canvas' });
+  const hex = page.getByRole('textbox', { name: 'Hex', exact: true });
+  await expect(hex).toBeHidden();
+  await canvas.getByTitle('#7dffa0').click();
+  await expect(layer).toHaveCSS('color', 'rgb(125, 255, 160)');
+  const recent = page.getByRole('listbox', { name: 'Recent colours' });
+  await expect(recent.getByTitle('#7dffa0')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await trigger.dblclick();
+  await expect(hex).toBeVisible();
+  for (const colour of ['#223344', '#334455', '#445566', '#556677', '#334455'])
+    await act(page, 'Layer colour', 'setValue', colour);
+  await expect(recent.getByRole('option')).toHaveCount(4);
+  await expect(recent.getByRole('option').first()).toHaveAttribute('title', '#334455');
+  await expect(recent.getByTitle('#7dffa0')).toHaveCount(0);
+});
+
+test('a demonstrated move reaches the dragged location at its arrival frame', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const layer = page.locator('canvas #text-step-1');
+  await layer.click();
+  const entrance = () =>
+    layer.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return [s.animationName, s.animationDelay, s.animationDuration];
+    });
+  const original = await entrance();
+  await page.getByRole('button', { name: 'Record move' }).click();
+  await page.getByLabel('Arrival frame').fill('180');
+  const start = (await layer.boundingBox())!;
+  await page.mouse.move(start.x + 25, start.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 95, start.y + 5, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await layer.boundingBox())!.x).toBeCloseTo(start.x + 70, 0);
+  await expect.poll(async () => (await layer.boundingBox())!.y).toBeCloseTo(start.y - 25, 0);
+  expect(await entrance()).toEqual(original);
+  await act(page, 'Toggle text-step-1 properties', 'press');
+  for (const frame of [150, 180])
+    await expect(
+      page.getByRole('button', {
+        name: `Seek text-step-1 position keyframe at frame ${frame}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  await act(page, 'Scene frame', 'setValue', 150);
+  await expect.poll(async () => (await layer.boundingBox())!.x).toBeCloseTo(start.x, 0);
+  await act(page, 'Scene frame', 'setValue', 165);
+  const mid = (await layer.boundingBox())!;
+  expect(mid.x).toBeGreaterThan(start.x + 1);
+  expect(mid.x).toBeLessThan(start.x + 69);
+  await act(page, 'Undo layer action', 'press');
+  await expect.poll(async () => (await layer.boundingBox())!.x).toBeCloseTo(start.x, 0);
+  await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
+  await act(page, 'Scene frame', 'setValue', 250);
+  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Add scale keyframe', 'press');
+  await page.getByRole('button', { name: 'Record move' }).press('Enter');
+  await page.getByLabel('Arrival frame').fill('270');
+  const destination = page.locator('canvas #text-step-3');
+  await act(page, 'Destination layer', 'setValue', await destination.getAttribute('data-layer-id'));
+  await page.getByRole('button', { name: 'Set landing' }).press('Enter');
+  await expect
+    .poll(async () => (await layer.boundingBox())!.x)
+    .toBeCloseTo((await destination.boundingBox())!.x, 0);
+  await expect(
+    page.getByRole('button', { name: 'Seek text-step-1 position keyframe at frame 270' }),
+  ).toBeVisible();
+  for (const property of ['position', 'scale'])
+    await expect(
+      page.getByRole('button', { name: `Seek text-step-1 ${property} keyframe at frame 250` }),
+    ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Seek text-step-1 position keyframe at frame 240' }),
+  ).toHaveCount(0);
+});
+
+test('timeline colors distinguish layer types and persist independently of artwork', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const color = (id: string) =>
+    page
+      .locator('.ig-track')
+      .filter({ has: page.locator('.ig-bar-grip', { hasText: id }) })
+      .locator('[data-slot="slider-indicator"]')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const text = await color('text-heading');
+  expect(await color('text-kicker')).toBe(text);
+  const shape = await color('shape-box-1');
+  expect(shape).not.toBe(text);
+  expect(await color('shape-box-2')).toBe(shape);
+  expect([text, shape]).not.toContain(await color('line-arrow-1'));
+  const heading = page.locator('canvas #text-heading');
+  await heading.click();
+  const paint = await heading.evaluate((el) => getComputedStyle(el).color);
+  await page.getByLabel('Clip color', { exact: true }).fill('#e67fbe');
+  await expect(heading).toHaveCSS('color', paint);
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit slide Slide 1', exact: true }).dblclick();
+  expect(await color('text-heading')).not.toBe(text);
+  expect(await color('text-kicker')).toBe(text);
+  await heading.click();
+  await expect(page.getByLabel('Clip color', { exact: true })).toHaveValue('#e67fbe');
+});
+
+test('new compositions inherit the last selected rate without changing earlier slides', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await expect(page.locator('.ig-name')).toHaveText('Slide 1');
+  await act(page, 'New slide', 'press');
+  await expect(page.locator('.ig-name')).toHaveText('Slide 2');
+  await act(page, 'Composition frame rate', 'setValue', '24');
+  await expect(page.locator('.ig-duration')).toContainText('240 frames');
+  await act(page, 'Scene frame', 'setValue', 47);
+  await expect(page.locator('.ig-timecode')).toHaveText('00:01:23');
+  await act(page, 'Composition frame rate', 'setValue', '23.976');
+  await act(page, 'Scene frame', 'setValue', 24);
+  await expect
+    .poll(() =>
+      page
+        .locator('canvas .scene')
+        .evaluate((el) => el.getAnimations({ subtree: true })[0]?.currentTime),
+    )
+    .toBeCloseTo(1001, 4);
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit slide Slide 1', exact: true }).dblclick();
+  await expect(page.getByRole('combobox', { name: 'Composition frame rate' })).toContainText(
+    '30 fps',
+  );
+  await act(page, 'New slide', 'press');
+  await expect
+    .poll(async () => (await deck(page)).slides.map((s) => /data-fps="([\d.]+)"/.exec(s.html)?.[1]))
+    .toEqual(['30', '23.976', '23.976']);
+});
+
+test('an agent finds and runs every Infographics control, on a timeline in frames', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  const unsupported = page.getByText('needs a browser with HTML-in-Canvas');
+  const empty = page.getByText('This project has no slides yet.');
+  await expect(unsupported.or(empty)).toBeVisible();
+  test.skip(await unsupported.isVisible(), 'this Chrome cannot draw HTML into a canvas');
+
+  await act(page, 'New slide', 'press');
+  await expect(page.getByRole('listbox', { name: 'Layers' })).toBeVisible();
+  const uid = await page.locator('canvas #text-step-1').getAttribute('data-layer-id');
+  expect(uid).toMatch(/^[a-f\d-]{36}$/);
+  await act(page, 'Layers', 'setValue', uid);
+  await act(page, 'Layer name', 'setValue', 'Customer “intent” & priority');
+  await expect(page.getByRole('option', { selected: true })).toContainText(
+    'Customer “intent” & priority',
+  );
+  await expect(page.locator('canvas #text-step-1')).toHaveText('Understand');
+  await page.reload();
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'Layers', 'setValue', uid);
+  await expect(page.getByRole('textbox', { name: 'Layer name' })).toHaveValue(
+    'Customer “intent” & priority',
+  );
+  const names = await labels(page);
+  for (const name of [
+    'Layers',
+    'Play scene',
+    'Scene frame',
+    'Timing of text-step-1',
+    'Timing of line-arrow-1',
+    'Layer text',
+    'Layer font',
+    'Layer X',
+    'Layer Y',
+    'Layer opacity',
+    'Layer colour',
+    'Animation duration',
+    'Animation delay',
+    'Animation easing',
+    'Export with alpha',
+    'Export slide',
+    'Download slide .html',
+    'New slide',
+    'Undo prompt change',
+  ])
+    expect(names, `${name} is missing from the snapshot`).toContain(name);
+  const ticks = page.locator('.ig-tick');
+  await expect(ticks.first()).toHaveText('00s');
+  await expect(ticks.nth(1)).toHaveText('02s');
+  await act(page, 'Scene frame', 'setValue', 45);
+  for (let step = 0; step < 4; step++) await act(page, 'Zoom in on composition', 'press');
+  await expect(ticks.filter({ hasText: /^01s 15f$/ })).toHaveAttribute('title', 'Frame 45');
+  for (let step = 0; step < 4; step++) await act(page, 'Zoom out of composition', 'press');
+  await expect(ticks.nth(1)).toHaveText('02s');
+
+  await act(page, 'Layer text', 'setValue', 'Listen');
+  await act(page, 'Layer font', 'setValue', 'Lora');
+  await act(page, 'Layer X', 'setValue', 300);
+  await act(page, 'Layer Y', 'setValue', 400);
+  await act(page, 'Layer opacity', 'setValue', 0.5);
+  await act(page, 'Layer colour', 'setValue', '#ff0000');
+  await act(page, 'Animation easing', 'setValue', 'linear');
+  await act(page, 'Animation duration', 'setValue', 60);
+  await act(page, 'Animation delay', 'setValue', 15);
+  await expect.poll(() => scene(page)).toContain('animation-delay: 0.5s');
+  // The bar is the same two declarations, in frames: 90 to 135 is 3 s in, 1.5 s long.
+  await act(page, 'Timing of text-step-1', 'setValue', [90, 135]);
+  await expect.poll(() => scene(page)).toContain('animation-delay: 3s');
+
+  const text = await scene(page);
+  const rule = /#text-step-1 \{([^}]*)\}/.exec(text)?.[1] ?? '';
+  await expect(page.locator('canvas #text-step-1')).toHaveAttribute('data-layer-id', uid!);
+  await expect(page.locator('canvas #text-step-1')).toHaveText('Listen');
+  for (const declaration of [
+    "font-family: 'Lora', serif",
+    'left: 300px',
+    'top: 400px',
+    'opacity: 0.5',
+    'color: #ff0000',
+    'animation-delay: 3s',
+    'animation-duration: 1.5s',
+    'animation-timing-function: linear',
+  ])
+    expect(rule).toContain(declaration);
+
+  await act(page, 'Scene frame', 'setValue', 132);
+  await expect(page.locator('.ig-transport output')).toHaveText('132 f');
+  await expect(page.locator('.ig-timecode')).toHaveText('00:04:12');
+  await expect(page.getByLabel('Timeline', { exact: true })).toContainText(
+    'Composition duration: 300 frames · 00:10:00',
+  );
+  await act(page, 'Export with alpha', 'setChecked', true);
+  await expect(page.locator('.ig-stage')).toHaveAttribute('data-alpha', 'true');
+  await act(page, 'Play scene', 'setPressed', true);
+  await expect(page.locator('.ig-transport output')).not.toHaveText('132 f');
+  await act(page, 'Play scene', 'setPressed', false);
+
+  await act(page, 'Export slide', 'press');
+  await expect(page.getByRole('radio', { name: '4444 alpha' })).toBeChecked();
+  await act(page, 'Close export', 'press');
+  await expect(page.getByRole('dialog', { name: 'Export slide' })).toBeHidden();
+});
+
+test('the wheel magnifies only the hovered preview and leaves timeline scrolling native', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const canvas = page.getByLabel('Scene', { exact: true });
+  const width = () => canvas.evaluate((el) => el.getBoundingClientRect().width);
+  const fit = await width();
+  await canvas.hover();
+  await page.mouse.wheel(0, -180);
+  await expect.poll(width).toBeGreaterThan(fit);
+  const magnified = await width();
+  const timeline = page.getByRole('region', { name: 'Scrollable slide timeline' });
+  await timeline.hover();
+  await page.mouse.wheel(0, 180);
+  await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await width()).toBe(magnified);
+  // The panel's padding belongs to the preview too, even when the wheel misses the canvas.
+  await page.locator('.ig-stage').hover({ position: { x: 2, y: 2 } });
+  await page.mouse.wheel(0, 180);
+  await expect.poll(width).toBeCloseTo(fit, 1);
+});
+
+for (const [seconds, duration, tick] of [
+  [600, '18000 frames · 10:00:00', '04:00'],
+  [4000, '120000 frames · 1:06:40:00', '1:00:00'],
+] as const) {
+  test(`a ${seconds}-second composition shows elapsed time on the ruler`, async ({ page }) => {
+    await page.route('**/scenes/agent-flow.html', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        'data-duration="10"',
+        `data-duration="${seconds}"`,
+      );
+      await route.fulfill({ response, body });
+    });
+    await page.goto('/');
+    await page.getByRole('radio', { name: 'Infographics' }).click();
+    await page.getByRole('button', { name: 'New slide' }).click();
+    await expect(page.locator('.ig-duration')).toContainText(duration);
+    await expect(page.locator('.ig-tick').filter({ hasText: tick })).toBeVisible();
+    await page.getByRole('button', { name: 'Export slide' }).click();
+    await page.getByRole('button', { name: 'Download file' }).click();
+    await expect(
+      page.getByText('ProRes export supports compositions up to 2 minutes.'),
+    ).toBeVisible();
+  });
+}
+
+async function openExportFixture(page: Page, seconds = 0.1) {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html><head><style>.scene{width:1920px;height:1080px;background:#24af50;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  await page.getByRole('button', { name: 'Export slide', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Export slide' });
+}
+
+for (const [format, tag] of [
+  ['422', 'apcn'],
+  ['4444 alpha', 'ap4h'],
+] as const) {
+  test(`slide export downloads a playable MOV with ${format} pixels`, async ({ page }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }),
+    );
+    const dialog = await openExportFixture(page);
+    await dialog.getByRole('radio', { name: format, exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Save As…' })).toHaveCount(0);
+    await dialog.getByRole('textbox', { name: 'Filename' }).fill('Opening');
+    const downloaded = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download file' }).click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toBe('Opening.mov');
+    const path = (await file.path())!;
+    const probe = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'stream=codec_tag_string,nb_frames', '-of', 'csv=p=0', path],
+      { encoding: 'utf8' },
+    );
+    expect(probe.trim()).toBe(`${tag},3`);
+    const pixel = (x: number) =>
+      execFileSync('ffmpeg', [
+        '-v',
+        'error',
+        '-i',
+        path,
+        '-vf',
+        `format=rgba,crop=1:1:${x}:64`,
+        '-frames:v',
+        '1',
+        '-f',
+        'rawvideo',
+        '-',
+      ]);
+    expect(pixel(64)[3]).toBe(255);
+    if (tag === 'ap4h') expect(pixel(500)[3]).toBe(0);
+    else expect(pixel(500)[1]).toBeGreaterThan(150);
+  });
+}
+
+test('canceling a running MOV export writes nothing and restores the preview', async ({ page }) => {
+  const files: string[] = [];
+  page.on('download', (file) => files.push(file.suggestedFilename()));
+  const dialog = await openExportFixture(page, 10);
+  await dialog.getByRole('radio', { name: '4444 alpha' }).click();
+  await dialog.getByRole('button', { name: 'Download file' }).click();
+  await expect(dialog.getByRole('status')).toHaveText(/Rendering [1-9]\d*%/);
+  await dialog.getByRole('button', { name: 'Cancel export' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Export slide' })).toBeEnabled();
+  await expect(page.locator('canvas .scene')).toHaveCSS('background-color', 'rgb(36, 175, 80)');
+  expect(files).toEqual([]);
+});
+
+test('canceling Save As leaves the portable HTML available for download', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      value: () => Promise.reject(new DOMException('Canceled', 'AbortError')),
+    }),
+  );
+  const files: string[] = [];
+  page.on('download', (file) => files.push(file.suggestedFilename()));
+  const dialog = await openExportFixture(page);
+  await dialog.getByRole('radio', { name: 'Portable HTML' }).click();
+  await dialog.getByRole('button', { name: 'Save As…' }).click();
+  await expect(dialog.getByRole('button', { name: 'Download file' })).toBeEnabled();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download file' }).click();
+  const html = await readFile((await (await downloaded).path())!, 'utf8');
+  expect(html).toContain('data:font/woff2;base64,');
+  expect(html).toContain('id="panel"');
+  expect(files).toEqual(['Slide 1.html']);
+});
+
+test('Save As reports a denied write and can retry to the selected file', async ({ page }) => {
+  await page.addInitScript(() => {
+    let first = true;
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      value: async ({ suggestedName }: { suggestedName: string }) => {
+        if (!navigator.userActivation.isActive) throw new Error('Picker lost its activation.');
+        if (first) {
+          first = false;
+          return {
+            createWritable: () =>
+              Promise.reject(new DOMException('File write failed.', 'AbortError')),
+          };
+        }
+        const dir = await navigator.storage.getDirectory();
+        return dir.getFileHandle(suggestedName, { create: true });
+      },
+    });
+  });
+  const dialog = await openExportFixture(page);
+  await dialog.getByRole('radio', { name: 'Portable HTML' }).click();
+  await dialog.getByRole('textbox', { name: 'Filename' }).fill('Saved slide.html');
+  const saveAs = dialog.getByRole('button', { name: 'Save As…' });
+  await saveAs.click();
+  await expect(dialog.getByRole('alert')).toHaveText('File write failed.');
+  await saveAs.click();
+  await expect(dialog).toBeHidden();
+  const file = await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle('Saved slide.html');
+    return (await handle.getFile()).text();
+  });
+  expect(file).toContain('id="panel"');
+  expect(file).toContain('data:font/woff2;base64,');
+});
+
+test('a slide is one clip in the media pool: a double-click opens it, and a removal can be undone', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  const unsupported = page.getByText('needs a browser with HTML-in-Canvas');
+  await expect(unsupported.or(page.getByText('This project has no slides yet.'))).toBeVisible();
+  test.skip(await unsupported.isVisible(), 'this Chrome cannot draw HTML into a canvas');
+  await act(page, 'New slide', 'press');
+  await expect(page.getByRole('listbox', { name: 'Layers' })).toBeVisible();
+
+  await page.getByRole('radio', { name: 'Video' }).click();
+  const card = page.locator('.slide-card');
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText('Slide 1');
+  await expect(card).toContainText('300 frames');
+
+  await card.dblclick();
+  await expect(page.getByRole('listbox', { name: 'Layers' })).toBeVisible();
+  await expect(page.locator('.ig-name')).toHaveText('Slide 1');
+
+  await page.getByRole('radio', { name: 'Video' }).click();
+  await page.getByRole('button', { name: 'Remove slide Slide 1' }).click();
+  await expect(card).toHaveCount(0);
+  await page.locator('[data-slot="toast-action"]').click();
+  await expect(card).toHaveCount(1);
+  // The keyboard's way in: Enter on the slide's name.
+  await page.getByRole('button', { name: 'Edit slide Slide 1' }).press('Enter');
+  await expect(page.locator('.ig-name')).toHaveText('Slide 1');
+});
+
+test('a prompt can target one of two identically named layers without changing its identity', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  test.skip(
+    await page.getByText('needs a browser with HTML-in-Canvas').isVisible(),
+    'HTML-in-Canvas required',
+  );
+  await act(page, 'New slide', 'press');
+  const first = page.locator('canvas #text-step-1');
+  const second = page.locator('canvas #text-step-2');
+  for (const layer of [first, second]) {
+    await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
+    await act(page, 'Layer name', 'setValue', 'Step title');
+  }
+  const uid = await second.getAttribute('data-layer-id');
+  const before = await scene(page);
+  let sent = '';
+  let response = before
+    .replace('>Act</p>', '>Investigate</p>')
+    .replace('</main>', '<p id="text-caption">Next</p></main>');
+  await page.route('**/chat/completions', (route) => {
+    sent = route.request().postDataJSON().messages.at(-1).content;
+    return route.fulfill({
+      json: { choices: [{ message: { role: 'assistant', content: response } }] },
+    });
+  });
+  const ask = async (request: string) => {
+    await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill(request);
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+  };
+  await act(page, 'Toggle scene chat', 'press');
+  await ask('Change this Step title to Investigate and add a caption');
+  await expect(second).toHaveText('Investigate');
+  expect(sent).toContain(`Selected layer (data-layer-id): ${uid}`);
+  expect(sent).toContain(before);
+  await expect(first).toHaveText('Understand');
+  await expect(second).toHaveAttribute('data-layer-id', uid!);
+  const ids = await page
+    .locator('canvas .scene [id]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('data-layer-id')));
+  expect(ids).not.toContain(null);
+  expect(new Set(ids).size).toBe(ids.length);
+  const accepted = await scene(page);
+  response = accepted.replace(`id="text-caption"`, `id="text-step-2"`);
+  await ask('Make another edit');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Conflicting layer identity' }),
+  ).toBeVisible();
+  expect(await scene(page)).toBe(accepted);
+});

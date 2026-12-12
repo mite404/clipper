@@ -52,6 +52,7 @@ test('CI and isolated projects send UI journeys to production and source fixture
     assert.equal(listed.status, 0, listed.stderr);
     const report = JSON.parse(listed.stdout);
     const fixtures = [
+      'reference-editor',
       'export',
       'framing',
       'auto-zoom',
