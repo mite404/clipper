@@ -5,6 +5,7 @@ import {
   clampMaskRect,
   maskOnStage,
   maskStrengthPx,
+  newMask,
   validateMask,
   type Mask,
 } from './masks';
@@ -170,5 +171,29 @@ describe('validateMask', () => {
       [{ x: Number.NaN }, /mask\.x/],
     ];
     for (const [over, message] of bad) expect(() => validateMask(mask(over))).toThrow(message);
+  });
+});
+
+describe('newMask', () => {
+  it('adds a covering solid mask at the playhead, cut short only by the timeline end', () => {
+    const made = (frame: number, frames: number) => newMask(frame, frames, 'n');
+    expect(made(100, 300)).toEqual({
+      id: 'n',
+      kind: 'solid',
+      start: 100,
+      duration: 90,
+      x: 0.35,
+      y: 0.4,
+      width: 0.3,
+      height: 0.2,
+      opacity: 1,
+    });
+    // Near the end it keeps its start and ends with the timeline, never shorter than the minimum.
+    expect([made(290, 300), made(298, 300), made(0, 3)].map((m) => [m.start, m.duration])).toEqual([
+      [290, 10],
+      [294, 6],
+      [0, 6],
+    ]);
+    for (const mask of [made(100, 300), made(298, 300), made(0, 3)]) validateMask(mask);
   });
 });

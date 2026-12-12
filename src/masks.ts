@@ -1,5 +1,5 @@
 import { cameraTransform, type Rect } from './stage';
-import { MAX_FRAMES } from './timeline-model';
+import { FPS, MAX_FRAMES } from './timeline-model';
 
 /**
  * What a mask does to the screen panel: `solid` paints over the region, `spotlight` dims everything
@@ -123,6 +123,27 @@ export function clampMaskRect<T extends Rect>(rect: T): T {
     height,
     x: clamp(rect.x, 0, 1 - width),
     y: clamp(rect.y, 0, 1 - height),
+  };
+}
+
+/**
+ * A new mask at the playhead: a solid, fully covering box in the middle of the panel, three seconds
+ * long or up to the end of the timeline, never shorter than the minimum.
+ * @param timelineFrames the timeline's length in frames
+ */
+export function newMask(frame: number, timelineFrames: number, id: string): Mask {
+  const start = clamp(frame, 0, Math.max(0, timelineFrames - MASK_LIMITS.minFrames));
+  const duration = clamp(timelineFrames - start, MASK_LIMITS.minFrames, 3 * FPS);
+  return {
+    id,
+    kind: 'solid',
+    start,
+    duration,
+    x: 0.35,
+    y: 0.4,
+    width: 0.3,
+    height: 0.2,
+    opacity: 1,
   };
 }
 
