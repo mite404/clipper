@@ -1080,7 +1080,8 @@ describe('followClips on a retimed clip', () => {
       }
     }
     expect(wrong).toEqual([]);
-  });
+    // ~340k cases take about 5 s alone, so the default 5 s timeout fails under load.
+  }, 60_000);
 
   it('keeps a caption whose interior end falls on a half frame: offset 1/600, 7/6x to 7/3x', () => {
     // (701 - 1) / 1400 is exactly 0.5, which rounds up to 1; 701 / 600 * 600 must not fall short of 701.
