@@ -232,3 +232,8 @@ export function planAudioSync(input: {
     }),
   };
 }
+
+/** What sync.worker.ts posts back: the plan, or why it could not be made. */
+export type SyncWorkerMessage =
+  | { type: 'done'; plan: AudioSyncPlan }
+  | { type: 'error'; message: string };
