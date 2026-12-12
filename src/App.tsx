@@ -159,6 +159,7 @@ import {
   defaultMaskRect,
   maskRect,
   OUTPUT_SIZES,
+  VERTICAL_OUTPUT,
   PADDING_MAX,
   PIP_SIZE_LIMITS,
   SCREEN_SHARE_LIMITS,
@@ -1177,7 +1178,19 @@ function MaskBounds({
 }
 
 // Kept outside Inspector so the aspect branch doesn't count against its complexity.
-const aspectLabel = ({ aspect }: Layout) => (aspect === 'square' ? '1:1' : '16:9');
+// The layout an Export resolution choice leaves: square and vertical are aspects, a wide width none.
+function layoutFor(layout: Layout, value: string): Layout {
+  const { aspect: _was, ...rest } = layout;
+  if (value === '1080') return { ...rest, aspect: 'square' };
+  return value === 'vertical' ? { ...rest, aspect: 'vertical' } : rest;
+}
+
+// The wide width a choice names, or the one already chosen when it names an aspect.
+const wideFor = (value: string, current: 1920 | 3840): 1920 | 3840 =>
+  value === '3840' ? 3840 : value === '1920' ? 1920 : current;
+
+const ASPECT_LABELS = { square: '1:1', vertical: '9:16' };
+const aspectLabel = ({ aspect }: Layout) => (aspect ? ASPECT_LABELS[aspect] : '16:9');
 
 /** Editing controls for a selected zoom and the two composition masks. */
 export function Inspector({
@@ -3018,7 +3031,9 @@ export function App() {
       setBusy(false);
     }
   };
-  const output = OUTPUT_SIZES[edit.layout.aspect === 'square' ? 1080 : wideWidth];
+  const { aspect } = edit.layout;
+  const output =
+    aspect === 'vertical' ? VERTICAL_OUTPUT : OUTPUT_SIZES[aspect === 'square' ? 1080 : wideWidth];
   const exportBasename = `developer-walkthrough-${output.suffix}`;
   const exportVideo = async () => {
     setSpeed(0);
@@ -3286,20 +3301,22 @@ export function App() {
           <div className="export-controls">
             <Choice
               label="Export resolution"
-              value={String(output.width)}
+              value={aspect === 'vertical' ? 'vertical' : String(output.width)}
               disabled={exportProgress !== null}
-              options={Object.values(OUTPUT_SIZES).map(({ width, height }) => ({
-                value: String(width),
-                label: `${width} × ${height}`,
-              }))}
+              options={[
+                ...Object.values(OUTPUT_SIZES).map(({ width, height }) => ({
+                  value: String(width),
+                  label: `${width} × ${height}`,
+                })),
+                {
+                  value: 'vertical',
+                  label: `${VERTICAL_OUTPUT.width} × ${VERTICAL_OUTPUT.height}`,
+                },
+              ]}
               onChange={(value) => {
-                if (value === '1080') {
-                  change({ ...edit, layout: { ...edit.layout, aspect: 'square' } }, true);
-                  return;
-                }
-                setWideWidth(value === '3840' ? 3840 : 1920);
-                const { aspect, ...layout } = edit.layout;
-                if (aspect) change({ ...edit, layout }, true);
+                setWideWidth(wideFor(value, wideWidth));
+                const layout = layoutFor(edit.layout, value);
+                if (layout.aspect !== aspect) change({ ...edit, layout }, true);
               }}
             />
             <Choice

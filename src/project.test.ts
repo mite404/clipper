@@ -261,12 +261,17 @@ describe('portable project parsing', () => {
     });
   });
 
-  it('reads only the nondefault square aspect and preserves the saved mask coordinates', () => {
+  it('reads only the nondefault square or vertical aspect and preserves the saved mask coordinates', () => {
     const square = project();
     const screenMask = { x: 128, y: 180, width: 640, height: 360 };
     Object.assign(square.layout, { aspect: 'square', screenMask });
     expect(parseProject(JSON.stringify(square)).edit.layout).toMatchObject({
       aspect: 'square',
+      screenMask,
+    });
+    Object.assign(square.layout, { aspect: 'vertical' });
+    expect(parseProject(JSON.stringify(square)).edit.layout).toMatchObject({
+      aspect: 'vertical',
       screenMask,
     });
     Object.assign(square.layout, { aspect: 'portrait' });

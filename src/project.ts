@@ -230,6 +230,8 @@ function maskOf(value: unknown, field: string): Rect {
   };
 }
 
+const ASPECTS: NonNullable<Layout['aspect']>[] = ['square', 'vertical'];
+
 function layoutOf(value: unknown): Layout {
   const settings = object(value, 'layout');
   const layout: Layout = {
@@ -249,8 +251,9 @@ function layoutOf(value: unknown): Layout {
     layout.mode = settings.mode;
   }
   if (settings.aspect !== undefined) {
-    if (settings.aspect !== 'square') throw new Error('layout.aspect must be square when present.');
-    layout.aspect = settings.aspect;
+    if (!ASPECTS.includes(settings.aspect as NonNullable<Layout['aspect']>))
+      throw new Error('layout.aspect must be square or vertical when present.');
+    layout.aspect = settings.aspect as NonNullable<Layout['aspect']>;
   }
   if (settings.corner !== undefined) {
     if (!CORNERS.includes(settings.corner as Corner))

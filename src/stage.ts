@@ -69,6 +69,9 @@ export const OUTPUT_SIZES = {
   3840: { width: 3840, height: 2160, suffix: '4k' },
 } as const;
 
+/** The 9:16 output preset: the 1080 width the square preset shares, at the vertical stage's height. */
+export const VERTICAL_OUTPUT = { width: 1080, height: 1920, suffix: 'vertical' } as const;
+
 /** The stage colour with no fill chosen. */
 export const DEFAULT_FILL = '#172324';
 /** What switching to a gradient starts from. */

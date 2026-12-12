@@ -863,7 +863,26 @@ p {
   max-width: min(100%, max(180px, 100dvh - 756px));
   margin-inline: auto;
 }
+/* 9:16: the square's height budget, at 9:16. */
+.compose-stage[data-aspect='vertical']:not(:fullscreen) {
+  aspect-ratio: 9 / 16;
+  max-width: min(100%, max(101px, calc((100dvh - 756px) * 9 / 16)));
+  margin-inline: auto;
+}
+.compose-stage[data-aspect='vertical']:fullscreen {
+  display: grid;
+  place-items: center;
+}
+.compose-stage[data-aspect='vertical']:fullscreen .compose-frame {
+  display: block;
+  position: relative;
+  width: min(100vw, calc(100dvh * 9 / 16));
+  aspect-ratio: 9 / 16;
+}
 @media (max-width: 960px) {
+  .compose-stage[data-aspect='vertical']:not(:fullscreen) {
+    max-width: min(100%, calc(34dvh * 9 / 16));
+  }
   .compose-stage[data-aspect='square']:not(:fullscreen) {
     max-width: min(100%, 34dvh);
   }
