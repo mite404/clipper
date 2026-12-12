@@ -76,3 +76,45 @@ it('rejects with the reason and stops the worker when cancelled', async () => {
   await expect(sync).rejects.toThrow('closed');
   expect(stopped).toHaveBeenCalledOnce();
 });
+
+it('rejects an already cancelled call without starting a worker', async () => {
+  const started = vi.fn<() => void>();
+  vi.stubGlobal(
+    'Worker',
+    class {
+      constructor() {
+        started();
+      }
+    },
+  );
+  const cancel = new AbortController();
+  cancel.abort(new Error('gone'));
+  const input = { clips: [clip('cam')], selected: [], reference: 'cam', peaks: {}, locked: [] };
+  await expect(syncInWorker(input, cancel.signal)).rejects.toThrow('gone');
+  expect(started).not.toHaveBeenCalled();
+});
+
+it('removes its cancel listener after a plan and after an error', async () => {
+  for (const data of [
+    { type: 'done', plan: { reference: 'cam', moves: [], unplaced: [] } },
+    { type: 'error', message: 'nope' },
+  ]) {
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage?: (event: { data: unknown }) => void;
+        postMessage() {
+          queueMicrotask(() => this.onmessage?.({ data }));
+        }
+        terminate() {}
+      },
+    );
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, 'addEventListener');
+    const removed = vi.spyOn(signal, 'removeEventListener');
+    const input = { clips: [clip('cam')], selected: [], reference: 'cam', peaks: {}, locked: [] };
+    await syncInWorker(input, signal).catch(() => {});
+    expect(added).toHaveBeenCalledOnce();
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0][1]);
+  }
+});

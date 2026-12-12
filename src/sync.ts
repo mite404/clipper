@@ -10,6 +10,7 @@ export async function syncInWorker(
   input: Parameters<typeof planAudioSync>[0],
   signal: AbortSignal,
 ): Promise<AudioSyncPlan> {
+  signal.throwIfAborted();
   const wanted = new Set(
     input.clips
       .filter((c) => c.id === input.reference || input.selected.includes(c.id))
@@ -20,16 +21,21 @@ export async function syncInWorker(
     if (input.peaks[asset]) peaks[asset] = Float32Array.from(input.peaks[asset]);
   const worker = new Worker(new URL('./sync.worker.ts', import.meta.url), { type: 'module' });
   // The worker answers once, so the reply is awaited whole and an error reply thrown after.
+  let cancel = () => {};
   const reply = new Promise<SyncWorkerMessage>((resolve, reject) => {
+    cancel = () => reject(signal.reason);
     worker.onmessage = ({ data }: MessageEvent<SyncWorkerMessage>) => resolve(data);
     worker.onerror = (event) => reject(new Error(event.message || 'Sync failed to start.'));
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    signal.addEventListener('abort', cancel, { once: true });
     worker.postMessage(
       { ...input, peaks },
       Object.values(peaks).map((p) => p.buffer),
     );
   });
-  const answer = await reply.finally(() => worker.terminate());
+  const answer = await reply.finally(() => {
+    signal.removeEventListener('abort', cancel);
+    worker.terminate();
+  });
   if (answer.type === 'error') throw new Error(answer.message);
   return answer.plan;
 }
