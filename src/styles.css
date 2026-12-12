@@ -3049,6 +3049,16 @@ p {
   .monitors {
     min-height: 310px;
   }
+  /* Up to about 1150px the header actions wrap onto two rows: grow the header instead of letting
+     the top row spill above the window. */
+  .app-header {
+    height: auto;
+    min-height: 73px;
+    padding-block: 6px;
+  }
+  .header-actions {
+    justify-content: flex-end;
+  }
 }
 @media (max-width: 960px) {
   .app-header {

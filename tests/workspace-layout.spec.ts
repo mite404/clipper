@@ -1015,3 +1015,24 @@ test('the transport stays within the viewport from 320 to 1440 px', async ({ pag
     ).toBeLessThanOrEqual(width);
   }
 });
+
+// Between 961 and about 1150 px the header actions wrap onto two rows; the header has to grow to
+// hold them instead of pushing the top row above the window.
+test('every header control stays inside the header from 961 to 1250 px', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  for (const width of [1250, 1150, 1149, 1100, 1024, 961]) {
+    await page.setViewportSize({ width, height: 900 });
+    const edges = await page.evaluate(() => {
+      const header = document.querySelector('.app-header')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.app-header button, .app-header select')].map((el) => {
+        const box = el.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, headerBottom: header.bottom };
+      });
+    });
+    for (const { top, bottom, headerBottom } of edges) {
+      expect(top, `header control top at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(bottom, `header control bottom at ${width}px`).toBeLessThanOrEqual(headerBottom);
+    }
+  }
+});
