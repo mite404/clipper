@@ -274,26 +274,26 @@ Mite set this on 2026-12-01. It goes ahead of the 2026-11-30 order below where t
   and unit 2 vertical export, LAND on `235ab0f`, queued behind the PUB acceptance; unit 3 must give
   App a 1080×1920 output preset for export, copy and Publish), safe zones, title cards and theme
   music skipped for now; light lane scoping 2026-12-01: U1 pure `src/derive-project.ts` at
-  `ab31979`, inclusive Out by default, reviewer CHANGES (a trailing gap in the last range is lost on
-  reopen; negative or fractional frames must refuse); round 2 `3fa9eff` refuses a last range ending
-  in a gap with a numbered reason, reviewer LAND on tree `447063a`, ref
-  `candidate/clip-27-u1-3fa9eff`, queued for acceptance after PUB; Save Range must keep the user's
-  points and show that reason; U2 Save Range `2ec174e` on `535ec4d` reviewer LAND but the acceptance
-  sweep failed `focused-controls.spec.ts:261` (REF-43: nothing between Save and Open project), so U2
-  left batch 2 and moves Save range into the right-hand header group; U3 teaser tray `982b4ed` (fade
-  edges at narrow widths) and CLIP-33 2d1 `7ecb776` (S splits only unmodified) reviewer LAND, queued
-  for batch 3; U3b teaser wiring waits for the App.tsx slot; U3a teaser tray waits on Mite's picking
-  choice), [CLIP-26](#clip-26) (owner 2026-12-01: select audio and video clips on the open timeline,
-  right-click Sync with timecode, from embedded timecode metadata, or Sync with audio waveforms;
-  auto-apply as one Undo when confident, else nothing moves; timecode reads MOV/MP4 `tmcd` and WAV
-  `bext` first, H.264/H.265 SEI and audio LTC are later options, MXF and RAW are not importable;
-  cameras vary, so files without readable timecode fall back to audio sync; unit 2 `readTimecode`
-  `7af242b` got reviewer CHANGES 2026-12-01: refuse tmcd samples outside local mdat, a shared
-  traversal budget, presented-sample edit lists, near-midnight NDF labels, sharper tests; rounds 2
-  `81eb7d2` and 3 `536e095` (MOV sample map, description and local data reference, RIFF container
-  end, one scan per mdat); reviewer LAND on `536e095`, tree `520f5fa`, ref
-  `candidate/clip-26-tc-536e095`, queued for acceptance after PUB), [CLIP-49](#clip-49) (the
-  autodetect hold stays until Mite lifts it).
+  `ab31979`, inclusive Out (owner 2026-12-12: In and Out include the parked, displayed frame),
+  reviewer CHANGES (a trailing gap in the last range is lost on reopen; negative or fractional
+  frames must refuse); round 2 `3fa9eff` refuses a last range ending in a gap with a numbered
+  reason, reviewer LAND on tree `447063a`, ref `candidate/clip-27-u1-3fa9eff`, queued for acceptance
+  after PUB; Save Range must keep the user's points and show that reason; U2 Save Range `2ec174e` on
+  `535ec4d` reviewer LAND but the acceptance sweep failed `focused-controls.spec.ts:261` (REF-43:
+  nothing between Save and Open project), so U2 left batch 2 and moves Save range into the
+  right-hand header group; U3 teaser tray `982b4ed` (fade edges at narrow widths) and CLIP-33 2d1
+  `7ecb776` (S splits only unmodified) reviewer LAND, queued for batch 3; U3b teaser wiring waits
+  for the App.tsx slot; U3a teaser tray waits on Mite's picking choice), [CLIP-26](#clip-26) (owner
+  2026-12-01: select audio and video clips on the open timeline, right-click Sync with timecode,
+  from embedded timecode metadata, or Sync with audio waveforms; owner 2026-12-12: always ask before
+  moving clips, then apply as one Undo; timecode reads MOV/MP4 `tmcd` and WAV `bext` first,
+  H.264/H.265 SEI and audio LTC are later options, MXF and RAW are not importable; cameras vary, so
+  files without readable timecode fall back to audio sync; unit 2 `readTimecode` `7af242b` got
+  reviewer CHANGES 2026-12-01: refuse tmcd samples outside local mdat, a shared traversal budget,
+  presented-sample edit lists, near-midnight NDF labels, sharper tests; rounds 2 `81eb7d2` and 3
+  `536e095` (MOV sample map, description and local data reference, RIFF container end, one scan per
+  mdat); reviewer LAND on `536e095`, tree `520f5fa`, ref `candidate/clip-26-tc-536e095`, queued for
+  acceptance after PUB), [CLIP-49](#clip-49) (the autodetect hold stays until Mite lifts it).
 - Deferred: [CLIP-37](#clip-37), [CLIP-35](#clip-35).
 - Lower priority: [CLIP-45](#clip-45).
 
