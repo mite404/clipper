@@ -139,12 +139,13 @@ function Field({
           if (event.key === 'Enter') event.currentTarget.blur();
         }}
         onBlur={(event) => {
-          // Untouched text commits nothing, so a loaded value outside the editing limits (a cut
-          // one-frame mask) stays. After any entry the field shows the value kept: a clamp to the
-          // same value re-renders nothing, so set it here.
+          // A typed number equal to the value ("1", "01") commits nothing, so a loaded value outside
+          // the editing limits (a cut one-frame mask) stays. After any entry the field shows the
+          // value kept: a clamp to the same value re-renders nothing, so set it here.
           const text = event.currentTarget.value;
+          const typed = stageValueFromText(text, -Infinity, Infinity);
           const next = stageValueFromText(text, min, max);
-          if (text.trim() !== String(value) && next !== undefined && next !== value) onCommit(next);
+          if (typed !== value && next !== undefined && next !== value) onCommit(next);
           event.currentTarget.value = String(value);
         }}
       />

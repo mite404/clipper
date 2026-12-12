@@ -187,6 +187,12 @@ test('tabbing through a one-frame mask leaves it one frame long', async ({ page 
   await page.keyboard.press('Tab');
   expect((await save(page)).json.masks).toMatchObject([{ duration: 1 }]);
   await expect(field(page, 'mask length in frames')).toHaveValue('1');
+  // "01" is the same number, so it keeps 1 too; a real change to 2 clamps to the six-frame minimum.
+  await type(page, 'mask length in frames', '01');
+  expect((await save(page)).json.masks).toMatchObject([{ duration: 1 }]);
+  await expect(field(page, 'mask length in frames')).toHaveValue('1');
+  await type(page, 'mask length in frames', '2');
+  expect((await save(page)).json.masks).toMatchObject([{ duration: 6 }]);
 });
 
 test('a clamped entry shows the value kept, even when that value did not change', async ({
