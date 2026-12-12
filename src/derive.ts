@@ -1,4 +1,5 @@
 import { CAPTION_MIN_FRAMES } from './captions';
+import { MASK_LIMITS, validateMask, type Mask } from './masks';
 import type { Edit } from './project';
 import type { Caption, Captions } from './subtitle-style';
 import { sliceText } from './subtitles';
@@ -23,6 +24,22 @@ export function rebaseSpans<T extends { start: number; duration: number }>(
     return end > start && end - start >= minFrames
       ? [{ ...span, start: start - range.start, duration: end - start }]
       : [];
+  });
+}
+
+/**
+ * The masks clipped to `range` and moved so it starts at frame 0, like {@link rebaseSpans}. A piece
+ * cut under `MASK_LIMITS.minFrames` grows to the minimum inside the range rather than being
+ * dropped, so every frame a mask hid stays hidden; a range shorter than the minimum leaves the
+ * mask running past its end.
+ * @throws {RangeError} When a moved mask fails `validateMask`.
+ */
+export function rebaseMasks(masks: readonly Mask[] = [], range: FrameRange): Mask[] {
+  const length = range.end - range.start;
+  return rebaseSpans(masks, range).map((mask) => {
+    const duration = Math.max(mask.duration, MASK_LIMITS.minFrames);
+    const start = Math.max(0, Math.min(mask.start, length - duration));
+    return validateMask({ ...mask, start, duration });
   });
 }
 
@@ -135,7 +152,7 @@ function validateRange({ start, end }: FrameRange, sequenceEnd: number): void {
  * its front, so every clip still shows the same source frame at the same moment. Zooms are clipped
  * and moved, and one left under `ZOOM_LIMITS.minFrames` is dropped. A zoom that crosses an edge
  * keeps its authored ramps, so its cut edge starts a fresh ramp. Chapters inside the range are
- * moved. A caption crossing an edge is cut once, with its text in proportion, and stays linked to
+ * moved, and masks are cut and moved by `rebaseMasks`. A caption crossing an edge is cut once, with its text in proportion, and stays linked to
  * the retained piece of its own clip that it overlaps most. The layout and track registry are
  * copied; ids are kept, except that a clip piece made by a cut takes a `.n` suffix when a kept zoom
  * already owns its `<id>-<frame>`. Nothing is shared with `edit`.
@@ -166,7 +183,8 @@ export function sliceEdit(edit: Edit, range: FrameRange): { edit: Edit; frames: 
   const chapters = (copy.chapters ?? [])
     .filter((chapter) => chapter.frame >= range.start && chapter.frame < range.end)
     .map((chapter) => ({ ...chapter, frame: chapter.frame - range.start }));
-  const { chapters: _before, ...rest } = copy;
+  const masks = rebaseMasks(copy.masks, range);
+  const { chapters: _before, masks: _masks, ...rest } = copy;
   return {
     edit: {
       ...rest,
@@ -176,6 +194,7 @@ export function sliceEdit(edit: Edit, range: FrameRange): { edit: Edit; frames: 
         captions: sliceCaptions(copy.captions, pieces, range),
       }),
       ...(chapters.length && { chapters }),
+      ...(masks.length && { masks }),
     },
     frames: range.end - range.start,
   };

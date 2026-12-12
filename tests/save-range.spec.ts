@@ -119,3 +119,38 @@ test('a last range that ends in a gap is refused with its reason, and the points
   await expect(inPoint(page)).toHaveAttribute('aria-label', 'Timeline in at 00:00:00');
   await expect(outPoint(page)).toHaveAttribute('aria-label', 'Timeline out at 00:00:19');
 });
+
+test('Save range keeps a mask over the range, moved to its start, in a version 6 file', async ({
+  page,
+}) => {
+  await openEditor(page);
+  const file = (
+    await download(page, () =>
+      page.getByRole('button', { name: 'Save project', exact: true }).click(),
+    )
+  ).json as SavedFile & { version: number; masks?: object[]; tracks?: object[] };
+  // An opaque mask over [30, 60): the footage under it must stay hidden in the range's file.
+  const mask = { id: 'redact', kind: 'solid', start: 30, duration: 30, x: 0.1, y: 0.1 };
+  file.version = 6; // → a version 6 file carries the registry: the default four tracks
+  file.tracks = [
+    { id: 'screen', label: 'Screen recording', kind: 'visual', role: 'screen' },
+    { id: 'camera', label: 'Talking head', kind: 'visual', role: 'camera' },
+    { id: 'voice', label: 'Voiceover', kind: 'audio', gain: 1 },
+    { id: 'music', label: 'Music', kind: 'audio', gain: 0.35 },
+  ];
+  file.masks = [{ ...mask, width: 0.5, height: 0.5, opacity: 1 }];
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'masked.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+  await setPoints(page, 30, 59);
+  const range = (await download(page, () => saveRange(page).click())).json as SavedFile & {
+    version: number;
+    masks?: object[];
+  };
+  expect(range.version).toBe(6);
+  expect(range.masks).toEqual([{ ...file.masks[0], start: 0, duration: 30 }]);
+});

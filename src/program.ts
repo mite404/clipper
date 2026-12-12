@@ -1,3 +1,5 @@
+import { rebaseMasks } from './derive';
+import { validateMask, type Mask } from './masks';
 import type { Edit } from './project';
 import type { Caption } from './subtitle-style';
 import { MAX_FRAMES, type Clip, type TrackDef, type Zoom } from './timeline-model';
@@ -60,6 +62,7 @@ type Moved = {
   zooms: Zoom[];
   items: Caption[];
   chapters: NonNullable<Edit['chapters']>;
+  masks: Mask[];
 };
 
 // A part's content moved to `by` and renamed through the program's namespaces. Clips are named
@@ -86,7 +89,11 @@ function move(edit: Edit, frames: number, by: number, names: Names): Moved {
   const chapters = (edit.chapters ?? [])
     .filter((chapter) => chapter.frame < frames)
     .map((chapter) => ({ ...chapter, frame: chapter.frame + by }));
-  return { clips, zooms, items, chapters };
+  // Cut to the part first, so a mask never covers the next part's frames.
+  const masks = rebaseMasks(edit.masks, { start: 0, end: frames }).map((mask) =>
+    validateMask({ ...mask, id: names.id(mask.id), start: mask.start + by }),
+  );
+  return { clips, zooms, items, chapters, masks };
 }
 
 /**
@@ -94,7 +101,8 @@ function move(edit: Edit, frames: number, by: number, names: Names): Moved {
  *
  * Every part is copied in, so the program shares nothing with its parts and later changes to them
  * never reach it: a teaser is a copy of a range, not a live reference. Clips, zooms, chapters and
- * captions move by the part's start, and a chapter at or past its part's end is dropped. The
+ * captions move by the part's start, and a chapter at or past its part's end is dropped. Masks are
+ * cut to their part and moved with it, so a repeated range gets its own copies. The
  * program has every part's tracks, matched by ID.
  *
  * Names stay unique: the first part keeps its IDs, and a later part's clip, zoom, split origin,
@@ -133,6 +141,7 @@ export function assembleProgram(parts: ProgramPart[]): { edit: Edit; starts: num
   });
   const first = moved.find((part) => part.copy.captions)?.copy.captions;
   const chapters = moved.flatMap((part) => part.chapters);
+  const masks = moved.flatMap((part) => part.masks);
   return {
     starts,
     edit: {
@@ -141,6 +150,7 @@ export function assembleProgram(parts: ProgramPart[]): { edit: Edit; starts: num
       layout: moved[0].copy.layout,
       tracks: mergeTracks(moved.flatMap((part) => part.copy.tracks)),
       ...(chapters.length && { chapters }),
+      ...(masks.length && { masks }),
       // ponytail: one caption style (and hidden flag) per program, the first part's that has any.
       ...(first && { captions: { ...first, items: moved.flatMap((part) => part.items) } }),
     },

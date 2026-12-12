@@ -461,3 +461,51 @@ describe('sliceEdit', () => {
     expect(() => sliceEdit(gap, { start: 120, end: 180 })).toThrow(RangeError);
   });
 });
+
+describe('sliceEdit masks', () => {
+  const mask = (id: string, start: number, duration: number) =>
+    ({
+      id,
+      kind: 'solid',
+      start,
+      duration,
+      x: 0.1,
+      y: 0.1,
+      width: 0.5,
+      height: 0.5,
+      opacity: 1,
+    }) as const;
+
+  it('keeps an opaque mask over the range, moved to the range start', () => {
+    // The review's case: a mask over [30, 60) and Save range on 30..59.
+    const { edit: sliced } = sliceEdit(edit({ masks: [mask('m', 30, 30)] }), {
+      start: 30,
+      end: 60,
+    });
+    expect(sliced.masks).toEqual([mask('m', 0, 30)]);
+  });
+
+  it('cuts a mask that crosses an edge, drops one outside, and leaves no field when none is left', () => {
+    const masks = [mask('in', 20, 20), mask('out', 200, 30), mask('tail', 80, 40)];
+    const { edit: sliced } = sliceEdit(edit({ masks }), { start: 30, end: 100 });
+    expect(sliced.masks?.map((m) => [m.id, m.start, m.duration])).toEqual([
+      ['in', 0, 10],
+      ['tail', 50, 20],
+    ]);
+    const { edit: none } = sliceEdit(edit({ masks: [mask('out', 200, 30)] }), {
+      start: 0,
+      end: 100,
+    });
+    expect('masks' in none).toBe(false);
+  });
+
+  it('grows a piece under the minimum inside the range instead of dropping what it hides', () => {
+    // Two frames of mask at the front and at the back of the range: each still covers them.
+    const masks = [mask('front', 25, 7), mask('back', 98, 10)];
+    const { edit: sliced } = sliceEdit(edit({ masks }), { start: 30, end: 100 });
+    expect(sliced.masks?.map((m) => [m.id, m.start, m.duration])).toEqual([
+      ['front', 0, 6],
+      ['back', 64, 6],
+    ]);
+  });
+});

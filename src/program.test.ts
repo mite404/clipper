@@ -237,3 +237,46 @@ describe('assembleProgram', () => {
     expect(new Set(out.clips.map((c) => c.linkId)).size).toBe(3);
   });
 });
+
+describe('masks', () => {
+  const mask = {
+    id: 'm',
+    kind: 'solid',
+    start: 30,
+    duration: 30,
+    x: 0.1,
+    y: 0.1,
+    width: 0.5,
+    height: 0.5,
+    opacity: 1,
+  } as const;
+  const masked: Edit = {
+    clips: [clip({ id: 's', duration: 120 })],
+    zooms: [],
+    layout: { radius: 22, screenX: 50, screenY: 50, cameraX: 50, cameraY: 15 },
+    tracks: DEFAULT_TRACKS,
+    masks: [mask],
+  };
+
+  it('gives each part its own copy of its masks at the part start, also for a repeated range', () => {
+    const part = sliceEdit(masked, { start: 20, end: 70 }); // → mask at [10, 40) of 50 frames
+    const { edit } = assembleProgram([part, part]);
+    expect(edit.masks?.map((m) => [m.start, m.duration])).toEqual([
+      [10, 30],
+      [60, 30],
+    ]);
+    expect(new Set([...edit.clips, ...edit.masks!].map((item) => item.id)).size).toBe(4);
+    expect(edit.masks?.[0]).not.toBe(part.edit.masks?.[0]);
+  });
+
+  it('cuts a mask that runs past its part, so it never covers the next part', () => {
+    const { edit } = assembleProgram([
+      { edit: { ...masked, clips: [clip({ id: 's', duration: 40 })] }, frames: 45 },
+      { edit: masked, frames: 120 },
+    ]);
+    expect(edit.masks?.map((m) => [m.start, m.duration])).toEqual([
+      [30, 15],
+      [75, 30],
+    ]);
+  });
+});
