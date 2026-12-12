@@ -1,4 +1,5 @@
 import type { Post } from '@xeet/core';
+import { hasRareIdeograph } from './cjk';
 
 export type Shot = { png: Uint8Array<ArrayBuffer>; width: number; height: number };
 /** X's weighted length of a post, its limit, and whether X sees a link in it. */
@@ -22,7 +23,10 @@ async function load() {
     register: wasm.register_font,
     missingPacks: wasm.missing_packs,
   });
-  return { xeet: wasm.bind(wasm), fonts };
+  // → the packs `request` needs that are not registered yet, e.g. ['cjk', 'emoji']
+  const missing = (request: unknown): string[] =>
+    JSON.parse(wasm.missing_packs(JSON.stringify(request)));
+  return { xeet: wasm.bind(wasm), fonts, missing };
 }
 
 function ready() {
@@ -33,10 +37,22 @@ function ready() {
   return loaded;
 }
 
-/** Draws `post` the way X draws it (PNG at 2x), loading the fonts the text needs first. */
-export async function renderPost(post: Post, theme: 'light' | 'dark'): Promise<Shot> {
-  const { xeet, fonts } = await ready();
-  await fonts.ensure({ post }); // → loads e.g. the emoji pack when the text has an emoji
+/**
+ * Draws `post` the way X draws it (PNG at 2x), loading the fonts the text needs first.
+ * `commonCjk` lets a page that draws only this one post take the 7.5 MB `cjk-common` pack instead
+ * of the 24 MB `cjk` one when every ideograph in it is common. Both register the same faces, so
+ * the card looks the same, but rarer ideographs drawn later on the page would show as boxes.
+ */
+export async function renderPost(
+  post: Post,
+  theme: 'light' | 'dark',
+  { commonCjk = false } = {},
+): Promise<Shot> {
+  const { xeet, fonts, missing } = await ready();
+  const request = { post };
+  if (commonCjk && missing(request).includes('cjk') && !hasRareIdeograph(JSON.stringify(request)))
+    await fonts.load('cjk-common');
+  await fonts.ensure(request); // → loads e.g. the emoji pack when the text has an emoji
   const { png, report } = xeet.render(post, { width: PREVIEW_WIDTH, theme, dpr: 2 });
   return { png: png.slice(), width: report.size.width, height: report.size.height };
 }

@@ -11,7 +11,7 @@ declare module 'virtual:xeet' {
     hash: (bytes: Uint8Array) => Promise<string>;
     register: (file: string, bytes: Uint8Array) => void;
     missingPacks: (request: string) => string;
-  }): { ensure(request: unknown): Promise<string[]> };
+  }): { ensure(request: unknown): Promise<string[]>; load(name: string): Promise<void> };
   export const manifestUrl: string;
   export const packUrls: Record<string, string>;
 }

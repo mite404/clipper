@@ -28,7 +28,10 @@ function shapeSkeleton({ media }: SharedPost) {
 }
 
 async function draw(post: SharedPost) {
-  const shot = await renderPost(toXeetPost(post), SCHEME.matches ? 'dark' : 'light');
+  // One post per page load (a new link reloads), so the small CJK pack is safe here.
+  const shot = await renderPost(toXeetPost(post), SCHEME.matches ? 'dark' : 'light', {
+    commonCjk: true,
+  });
   const img = new Image(shot.width, shot.height);
   img.src = URL.createObjectURL(new Blob([shot.png], { type: 'image/png' }));
   img.alt = 'The post as X will draw it';
