@@ -42,8 +42,15 @@ test('composition and timeline records render the actual shared components', asy
   );
   await expect(page.getByTestId('camera-mask')).toBeVisible({ timeout: 30000 });
   await expect(page.getByTestId('screen-mask')).toHaveCSS('border-radius', '22px');
+  // A zoom is selected here, so the inspector offers its editor and no composition.
   await page.goto(
     `${storybook}/iframe.html?id=clipper-shared-library--crop-and-zoom-inspector&viewMode=story`,
+  );
+  await expect(page.getByLabel('Zoom level', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Composition: swap sides' })).toHaveCount(0);
+  // A screen clip is selected here, so the composition shows.
+  await page.goto(
+    `${storybook}/iframe.html?id=clipper-shared-library--composition-inspector&viewMode=story`,
   );
   const preview = page.getByRole('button', { name: 'Composition: swap sides' });
   await expect(preview).toHaveCSS('flex-direction', 'row');

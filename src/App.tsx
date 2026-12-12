@@ -171,6 +171,7 @@ import type { CursorTrack } from './cursor';
 import { ZoomMotionControls } from './ZoomMotionControls';
 import { moveZoom, resizeZoom, resolveZooms } from './zoom-generation';
 import { screenTracks } from './cursor-render';
+import { selectionOf, shows, type Block, type Selection } from './inspector-selection';
 import {
   CORNERS,
   DEFAULT_PADDING,
@@ -1142,10 +1143,13 @@ function stageFieldValues(layout: Layout) {
 // The stage geometry fields: padding, screen share and PiP size. A value set back to the default
 // removes the field, so the saved file keeps today's look (like mode above).
 function StageGeometry({
+  tracks,
   layout,
   onLayout,
   drag,
 }: {
+  /** The tracks whose mask bounds this selection shows. */
+  tracks: readonly VideoTrack[];
   layout: Layout;
   onLayout: (layout: Layout) => void;
   drag: (
@@ -1174,7 +1178,7 @@ function StageGeometry({
         setPip={setPip}
         drag={drag}
       />
-      {(['screen', 'camera'] as const).map((track) => (
+      {tracks.map((track) => (
         <MaskBounds key={track} track={track} layout={layout} onLayout={onLayout} drag={drag} />
       ))}
     </>
@@ -1354,82 +1358,141 @@ const ASPECT_LABELS = { square: '1:1', vertical: '9:16' };
 const aspectLabel = ({ aspect }: Layout) => (aspect ? ASPECT_LABELS[aspect] : '16:9');
 
 /** Editing controls for a selected zoom and the two composition masks. */
-export function Inspector({
-  zoom,
+// What makes a field's label draggable, from the field's value, bounds and setter.
+type Drag = (
+  value: number,
+  range: StepRange,
+  onScrub: (value: number) => void,
+) => Record<string, unknown>;
+
+// The composition's name and what it does.
+function LayoutHeading({ layout }: { layout: Layout }) {
+  const mode = LAYOUTS[layout.mode ?? 'side'];
+  return (
+    <div className="inspector-heading">
+      <span className="mini-icon">
+        <Clapperboard size={17} />
+      </span>
+      <div>
+        <strong>{mode.name}</strong>
+        <small>{mode.detail}</small>
+      </div>
+      <Check size={14} />
+    </div>
+  );
+}
+
+// The camera's mirror switch; off removes the field, so the saved file keeps today's look.
+function MirrorCamera({
   layout,
   onLayout,
-  onZoom,
-  onRemoveZoom,
-  duration,
-  onScrubStart,
-  onScrubEnd,
-  onScrubMove,
-  background,
-  cuts,
-  children,
 }: {
-  zoom?: Zoom;
   layout: Layout;
   onLayout: (layout: Layout) => void;
-  onZoom: (zoom: Zoom) => void;
-  onRemoveZoom: () => void;
-  duration: number;
-  /** A label drag starts and ends: its edits apply live and the app records them as one undo step. */
-  onScrubStart?: (owner: Element, pointerId: number) => void;
-  onScrubEnd?: (canceled: boolean, pointerId: number) => void;
-  /** Runs a change from `owner`, so the app can tell the drag's own moves from other edits. */
-  onScrubMove?: (apply: () => void, owner: Element, pointerId: number) => void;
-  /** The background image control, shown under the backdrop colours. */
-  background?: ReactNode;
-  /** The suggested cuts section, shown under the selected clip's controls. */
-  cuts?: ReactNode;
-  children?: ReactNode;
 }) {
-  // Props that make a field's label draggable, from the field's value, bounds and setter.
-  const drag = (value: number, range: StepRange, onScrub: (value: number) => void) =>
-    scrub({
-      ...range,
-      value,
-      onScrub,
-      onStart: onScrubStart,
-      onEnd: onScrubEnd,
-      onMove: onScrubMove,
-    });
   return (
-    <aside id="inspector-pane" className="inspector">
-      <div className="section-title">
-        <span>Inspector</span>
-        <Crop size={15} />
-      </div>
-      {children}
-      {cuts}
-      <div className="inspector-heading">
-        <span className="mini-icon">
-          <Clapperboard size={17} />
-        </span>
-        <div>
-          <strong>{LAYOUTS[layout.mode ?? 'side'].name}</strong>
-          <small>{LAYOUTS[layout.mode ?? 'side'].detail}</small>
+    <label className="slider-label">
+      <span>
+        <input
+          type="checkbox"
+          checked={layout.cameraMirrored === true}
+          onChange={(event) =>
+            onLayout({ ...layout, cameraMirrored: event.currentTarget.checked || undefined })
+          }
+        />{' '}
+        Mirror camera
+      </span>
+    </label>
+  );
+}
+
+// The crop rows of the tracks `framed`, under their heading.
+function CropFraming({
+  framed,
+  layout,
+  onLayout,
+  drag,
+}: {
+  framed: readonly VideoTrack[];
+  layout: Layout;
+  onLayout: (layout: Layout) => void;
+  drag: Drag;
+}) {
+  return (
+    <>
+      {framed.length > 0 && <h3>Crop & framing</h3>}
+      {framed.map((track) => (
+        <div key={track} className="crop-controls">
+          <span>{track === 'screen' ? 'Landscape' : 'Talking head'}</span>
+          <label
+            {...drag(layout[`${track}X`], PERCENT, (value) =>
+              onLayout({ ...layout, [`${track}X`]: value }),
+            )}
+          >
+            X
+            <input
+              aria-label={`${track} horizontal crop`}
+              type="number"
+              min="0"
+              max="100"
+              value={layout[`${track}X`]}
+              onChange={(e) =>
+                onLayout({
+                  ...layout,
+                  [`${track}X`]: Math.max(0, Math.min(100, Number(e.target.value))),
+                })
+              }
+            />
+          </label>
+          <label
+            {...drag(layout[`${track}Y`], PERCENT, (value) =>
+              onLayout({ ...layout, [`${track}Y`]: value }),
+            )}
+          >
+            Y
+            <input
+              aria-label={`${track} vertical crop`}
+              type="number"
+              min="0"
+              max="100"
+              value={layout[`${track}Y`]}
+              onChange={(e) =>
+                onLayout({
+                  ...layout,
+                  [`${track}Y`]: Math.max(0, Math.min(100, Number(e.target.value))),
+                })
+              }
+            />
+          </label>
         </div>
-        <Check size={14} />
-      </div>
+      ))}
+    </>
+  );
+}
+
+// The composition: layout, stage and backdrop, and the crop and mask rows of the tracks `framed`.
+function CompositionControls({
+  layout,
+  onLayout,
+  drag,
+  background,
+  framed,
+}: {
+  layout: Layout;
+  onLayout: (layout: Layout) => void;
+  drag: Drag;
+  background?: ReactNode;
+  framed: readonly VideoTrack[];
+}) {
+  return (
+    <>
+      <LayoutHeading layout={layout} />
       <div className="inspector-section">
         <h3>
           Composition <span>{aspectLabel(layout)}</span>
         </h3>
         <LayoutChoice layout={layout} onLayout={onLayout} />
-        <label className="slider-label">
-          <span>
-            <input
-              type="checkbox"
-              checked={layout.cameraMirrored === true}
-              onChange={(event) =>
-                onLayout({ ...layout, cameraMirrored: event.currentTarget.checked || undefined })
-              }
-            />{' '}
-            Mirror camera
-          </span>
-        </label>
+        {framed.includes('camera') && <MirrorCamera layout={layout} onLayout={onLayout} />}
         <label
           className="slider-label"
           {...drag(layout.radius, { min: 0, max: 60, step: 1 }, (radius) =>
@@ -1446,57 +1509,34 @@ export function Inspector({
             onChange={(e) => onLayout({ ...layout, radius: Number(e.target.value) })}
           />
         </label>
-        <CameraRadius layout={layout} onLayout={onLayout} drag={drag} />
-        <StageGeometry layout={layout} onLayout={onLayout} drag={drag} />
+        {framed.includes('camera') && (
+          <CameraRadius layout={layout} onLayout={onLayout} drag={drag} />
+        )}
+        <StageGeometry tracks={framed} layout={layout} onLayout={onLayout} drag={drag} />
         <BackdropControls layout={layout} onLayout={onLayout} />
         {background}
-        <h3>Crop & framing</h3>
-        {(['screen', 'camera'] as const).map((track) => (
-          <div key={track} className="crop-controls">
-            <span>{track === 'screen' ? 'Landscape' : 'Talking head'}</span>
-            <label
-              {...drag(layout[`${track}X`], PERCENT, (value) =>
-                onLayout({ ...layout, [`${track}X`]: value }),
-              )}
-            >
-              X
-              <input
-                aria-label={`${track} horizontal crop`}
-                type="number"
-                min="0"
-                max="100"
-                value={layout[`${track}X`]}
-                onChange={(e) =>
-                  onLayout({
-                    ...layout,
-                    [`${track}X`]: Math.max(0, Math.min(100, Number(e.target.value))),
-                  })
-                }
-              />
-            </label>
-            <label
-              {...drag(layout[`${track}Y`], PERCENT, (value) =>
-                onLayout({ ...layout, [`${track}Y`]: value }),
-              )}
-            >
-              Y
-              <input
-                aria-label={`${track} vertical crop`}
-                type="number"
-                min="0"
-                max="100"
-                value={layout[`${track}Y`]}
-                onChange={(e) =>
-                  onLayout({
-                    ...layout,
-                    [`${track}Y`]: Math.max(0, Math.min(100, Number(e.target.value))),
-                  })
-                }
-              />
-            </label>
-          </div>
-        ))}
+        <CropFraming framed={framed} layout={layout} onLayout={onLayout} drag={drag} />
       </div>
+    </>
+  );
+}
+
+// The selected zoom's timing, level and focus.
+function ZoomEditor({
+  zoom,
+  onZoom,
+  onRemoveZoom,
+  duration,
+  drag,
+}: {
+  zoom?: Zoom;
+  onZoom: (zoom: Zoom) => void;
+  onRemoveZoom: () => void;
+  duration: number;
+  drag: Drag;
+}) {
+  return (
+    <>
       <div className="inspector-section">
         <h3>
           <span className="zoom-heading">
@@ -1633,6 +1673,84 @@ export function Inspector({
         <span className="tip-marker">i</span>
         <p>Zooms ease in, hold your focus, then return to the full frame.</p>
       </div>
+    </>
+  );
+}
+
+export function Inspector({
+  zoom,
+  layout,
+  onLayout,
+  onZoom,
+  onRemoveZoom,
+  duration,
+  onScrubStart,
+  onScrubEnd,
+  onScrubMove,
+  background,
+  cuts,
+  selection,
+  children,
+}: {
+  zoom?: Zoom;
+  layout: Layout;
+  onLayout: (layout: Layout) => void;
+  onZoom: (zoom: Zoom) => void;
+  onRemoveZoom: () => void;
+  duration: number;
+  /** A label drag starts and ends: its edits apply live and the app records them as one undo step. */
+  onScrubStart?: (owner: Element, pointerId: number) => void;
+  onScrubEnd?: (canceled: boolean, pointerId: number) => void;
+  /** Runs a change from `owner`, so the app can tell the drag's own moves from other edits. */
+  onScrubMove?: (apply: () => void, owner: Element, pointerId: number) => void;
+  /** The background image control, shown under the backdrop colours. */
+  background?: ReactNode;
+  /** The suggested cuts section, shown under the selected clip's controls. */
+  cuts?: ReactNode;
+  /** What is selected, which decides the blocks the Inspector shows. */
+  selection: Selection;
+  children?: ReactNode;
+}) {
+  const has = (block: Block) => shows(selection, block);
+  // The tracks whose crop, mask and framing rows this selection shows.
+  const framed = (['screen', 'camera'] as const).filter((track) => has(`${track}Framing`));
+  // Props that make a field's label draggable, from the field's value, bounds and setter.
+  const drag = (value: number, range: StepRange, onScrub: (value: number) => void) =>
+    scrub({
+      ...range,
+      value,
+      onScrub,
+      onStart: onScrubStart,
+      onEnd: onScrubEnd,
+      onMove: onScrubMove,
+    });
+  return (
+    <aside id="inspector-pane" className="inspector">
+      <div className="section-title">
+        <span>Inspector</span>
+        <Crop size={15} />
+      </div>
+      {children}
+      {cuts}
+      {has('composition') && (
+        <CompositionControls
+          layout={layout}
+          onLayout={onLayout}
+          drag={drag}
+          background={background}
+          framed={framed}
+        />
+      )}
+      {has('background') && <div className="inspector-section">{background}</div>}
+      {has('zoomEditor') && (
+        <ZoomEditor
+          zoom={zoom}
+          onZoom={onZoom}
+          onRemoveZoom={onRemoveZoom}
+          duration={duration}
+          drag={drag}
+        />
+      )}
     </aside>
   );
 }
@@ -1809,7 +1927,19 @@ export function App() {
   const session = useSession();
   // The edit the last Save wrote, compared by identity: undoing back to it is saved again.
   const [savedEdit, setSavedEdit] = useState<Edit>(INITIAL_EDIT);
-  const [selected, setSelected] = useState('s1');
+  // What is selected. Captions and chapters have IDs of their own, which a clip or zoom may also
+  // carry, so the kind travels with the ID and one never reads as another that shares it.
+  const [pick, setPick] = useState<{ kind: 'clip' | 'caption' | 'chapter'; id: string }>({
+    kind: 'clip',
+    id: 's1',
+  });
+  const ofKind = (kind: typeof pick.kind) => (pick.kind === kind ? pick.id : '');
+  const selected = ofKind('clip'); // a clip or zoom
+  const selectedCaption = ofKind('caption');
+  const selectedChapterId = ofKind('chapter');
+  const setSelected = (id: string) => setPick({ kind: 'clip', id });
+  const selectCaption = (id: string) => setPick({ kind: 'caption', id });
+  const selectChapter = (id: string) => setPick({ kind: 'chapter', id });
   // The playhead frame lives outside App state, so a play tick repaints only what reads it.
   const [frames] = useState(createFrameStore);
   const setFrame = frames.set;
@@ -1967,7 +2097,13 @@ export function App() {
     edit.tracks.find((t) => t.id === selectedClip?.track)?.kind === 'audio' &&
     !!assets.find((a) => a.id === selectedClip?.assetId)?.hasAudio;
   const selectedVisual = edit.tracks.find((t) => t.id === selectedClip?.track)?.kind === 'visual';
-  const selectedChapter = chapters.find((chapter) => chapterId(chapter) === selected);
+  const selectedChapter = chapters.find((chapter) => chapterId(chapter) === selectedChapterId);
+  const selection = selectionOf({
+    track: selectedClip && edit.tracks.find((t) => t.id === selectedClip.track),
+    zoom: !!selectedZoom,
+    chapter: !!selectedChapter,
+    caption: !!edit.captions?.items.some((c) => c.id === selectedCaption),
+  });
   const cursorAsset = selectedClip
     ? screenTracks(edit.tracks).includes(selectedClip.track)
       ? assets.find((source) => source.id === selectedClip.assetId)
@@ -2541,7 +2677,7 @@ export function App() {
     const next = addChapter(edit.chapters ?? [], at);
     if (!next) return setMessage('A chapter already sits at this frame.');
     if (setChapters(next)) {
-      setSelected(chapterId({ frame: at, title: '' }));
+      selectChapter(chapterId({ frame: at, title: '' }));
       setMessage(`Chapter added at ${timecode(at)}.`);
     }
   }, [edit, setChapters]);
@@ -4120,12 +4256,28 @@ export function App() {
                   multi={sync.multi}
                   onSeek={seek}
                   zoomRef={timelineZoom}
-                  ruler={{ chapters, points, cuts: suggested.cuts }}
+                  ruler={{
+                    chapters,
+                    points,
+                    cuts: suggested.cuts,
+                    chapterPick: {
+                      selected: selectedChapterId,
+                      onSelect: (id) => {
+                        selectChapter(id);
+                        sync.clearPicks();
+                      },
+                    },
+                  }}
                   onTrim={putClip}
                   razor={tool === 'razor' ? { cut: razor, hover: razorHover } : undefined}
                   captions={
                     edit.captions && {
                       items: edit.captions.items,
+                      selected: selectedCaption,
+                      onSelect: (id) => {
+                        selectCaption(id);
+                        sync.clearPicks();
+                      },
                       edits: {
                         move: (id, start) =>
                           change(
@@ -4177,6 +4329,7 @@ export function App() {
         <Inspector
           zoom={selectedZoom}
           layout={edit.layout}
+          selection={selection}
           duration={duration}
           onLayout={(layout) => inspect({ ...edit, layout })}
           onScrubStart={scrubStart}
@@ -4196,13 +4349,15 @@ export function App() {
             />
           }
           cuts={
-            <SuggestedCuts
-              cuts={suggested.cuts}
-              state={suggested.state}
-              onSeek={seek}
-              onApply={(index) => applyCuts([suggested.cuts[index]])}
-              onApplyAll={() => applyCuts(suggested.cuts)}
-            />
+            shows(selection, 'cuts') && (
+              <SuggestedCuts
+                cuts={suggested.cuts}
+                state={suggested.state}
+                onSeek={seek}
+                onApply={(index) => applyCuts([suggested.cuts[index]])}
+                onApplyAll={() => applyCuts(suggested.cuts)}
+              />
+            )
           }
           onRemoveZoom={removeSelected}
           onZoom={(zoom) => {
@@ -4258,47 +4413,56 @@ export function App() {
               drag={gainScrub}
             />
           )}
-          <ChapterControls
-            chapters={chapters}
-            selected={selectedChapter}
-            onRename={(frame, title) =>
-              setChapters(retitleChapter(edit.chapters ?? [], frame, title))
-            }
-            onCopy={copyChapters}
-          />
-          <PlayheadMaskControls
-            masks={edit.masks ?? []}
-            frames={frames}
-            timelineFrames={duration}
-            onMasks={(masks) => inspect({ ...edit, masks })}
-            onScrubStart={scrubStart}
-            onScrubEnd={scrubEnd}
-            onScrubMove={scrubMove}
-          />
-          <CursorControls
-            key={cursorAsset?.id}
-            asset={cursorAsset}
-            onChange={(cursor) => {
-              if (cursorAsset && commitCursor(cursorAsset.id, cursorAsset.url, cursor))
-                stampEdit(cursorAsset.id);
-            }}
-            onAttach={async (file) => {
-              if (cursorAsset) reportAttach(cursorAsset, await attachSidecar(cursorAsset, [file]));
-            }}
-          />
-          <section className="cursor-controls" aria-label="Zoom creation">
-            <button
-              className="secondary-button"
-              aria-label="Add zoom"
-              title="Create a 4-second cursor zoom at the playhead (B)"
-              onClick={addZoom}
-            >
-              Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
-            </button>
-            <p className="cursor-note">
-              Create one 4-second zoom at the playhead. No tracking required.
-            </p>
-          </section>
+          {shows(selection, 'chapters') && (
+            <ChapterControls
+              chapters={chapters}
+              selected={selectedChapter}
+              onRename={(frame, title) =>
+                setChapters(retitleChapter(edit.chapters ?? [], frame, title))
+              }
+              onCopy={copyChapters}
+            />
+          )}
+          {shows(selection, 'masks') && (
+            <PlayheadMaskControls
+              masks={edit.masks ?? []}
+              frames={frames}
+              timelineFrames={duration}
+              onMasks={(masks) => inspect({ ...edit, masks })}
+              onScrubStart={scrubStart}
+              onScrubEnd={scrubEnd}
+              onScrubMove={scrubMove}
+            />
+          )}
+          {shows(selection, 'cursor') && (
+            <CursorControls
+              key={cursorAsset?.id}
+              asset={cursorAsset}
+              onChange={(cursor) => {
+                if (cursorAsset && commitCursor(cursorAsset.id, cursorAsset.url, cursor))
+                  stampEdit(cursorAsset.id);
+              }}
+              onAttach={async (file) => {
+                if (cursorAsset)
+                  reportAttach(cursorAsset, await attachSidecar(cursorAsset, [file]));
+              }}
+            />
+          )}
+          {shows(selection, 'addZoom') && (
+            <section className="cursor-controls" aria-label="Zoom creation">
+              <button
+                className="secondary-button"
+                aria-label="Add zoom"
+                title="Create a 4-second cursor zoom at the playhead (B)"
+                onClick={addZoom}
+              >
+                Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
+              </button>
+              <p className="cursor-note">
+                Create one 4-second zoom at the playhead. No tracking required.
+              </p>
+            </section>
+          )}
         </Inspector>
         {/* Inside the workspace: fixed, so out of flow, and not counted as chrome when the
             panes measure the height left for them. */}

@@ -1149,8 +1149,17 @@ function ZoomLane({
   );
 }
 
-/** The caption lane: its items, and what a drag, key or Razor click may ask of one. */
-export type CaptionLane = { items: Caption[]; edits: CaptionEdits };
+/**
+ * The caption lane: its items, and what a drag, key or Razor click may ask of one. A caption's ID
+ * is only unique among captions, so an editor that keeps captions apart from clips gives the
+ * lane its own `selected` ID and `onSelect`; without them the timeline's own are used.
+ */
+export type CaptionLane = {
+  items: Caption[];
+  edits: CaptionEdits;
+  selected?: string;
+  onSelect?: (id: string) => void;
+};
 
 /** What a drag, a key press or a Razor click may ask of a caption; each lands on a frame. */
 export type CaptionEdits = {
@@ -1305,6 +1314,7 @@ function CaptionRow({
 }) {
   if (!captions) return null;
   const { items, edits } = captions;
+  const select = captions.onSelect ?? onSelect;
   return (
     <>
       <div className="track-label zoom-label caption-label">
@@ -1319,9 +1329,9 @@ function CaptionRow({
             items={items}
             duration={duration}
             frame={frame}
-            selected={selected === caption.id}
+            selected={(captions.selected ?? selected) === caption.id}
             razor={!!razor}
-            onSelect={onSelect}
+            onSelect={select}
             edits={edits}
           />
         ))}
@@ -1426,12 +1436,16 @@ function ChapterFlags({
   duration,
   onSeek,
   onSelect,
+  pick,
 }: {
   chapters?: Chapter[];
   selected: string;
   duration: number;
   onSeek: (frame: number) => void;
   onSelect: (id: string) => void;
+  /** An editor that keeps chapters apart from clips selects them here, so a clip that carries a
+   * chapter's ID is not selected with it. */
+  pick?: { selected: string; onSelect: (id: string) => void };
 }) {
   return chapters.map((chapter) => (
     <button
@@ -1439,12 +1453,12 @@ function ChapterFlags({
       type="button"
       className="chapter-flag"
       aria-label={`Chapter ${chapter.title} at ${timecode(chapter.frame)}`}
-      aria-pressed={selected === chapterId(chapter)}
+      aria-pressed={(pick?.selected ?? selected) === chapterId(chapter)}
       title={`${chapter.title} · ${timecode(chapter.frame)}`}
       style={{ left: `${(chapter.frame / duration) * 100}%` }}
       onClick={() => {
         onSeek(chapter.frame);
-        onSelect(chapterId(chapter));
+        (pick?.onSelect ?? onSelect)(chapterId(chapter));
       }}
     />
   ));
@@ -1569,6 +1583,8 @@ export function Timeline({
     chapters?: Chapter[];
     points?: { in: number | null; out: number | null };
     cuts?: FrameRange[];
+    /** Where the chapter flags select, when chapters have a selection of their own. */
+    chapterPick?: { selected: string; onSelect: (id: string) => void };
   };
   /** The clips picked for Sync with timecode, drawn as selected beside the primary selection;
    * Shift, Ctrl or Cmd with a click toggles one in. */
@@ -1805,6 +1821,7 @@ export function Timeline({
               duration={duration}
               onSeek={onSeek}
               onSelect={onSelect}
+              pick={ruler.chapterPick}
             />
             <CutBands cuts={cuts} duration={duration} />
             <RangePoints points={points} duration={duration} />

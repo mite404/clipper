@@ -4,6 +4,7 @@ import { Player } from '@remotion/player';
 import { Play, Scissors, Trash2, ZoomIn } from 'lucide-react';
 import { userEvent, within } from 'storybook/test';
 import { App, INITIAL_EDIT, Inspector, SourceMonitor } from './App';
+import type { Selection } from './inspector-selection';
 import { Composition } from './Composition';
 import { IconButton, MediaLibrary, Waveform } from './components';
 import { Timeline } from './Timeline';
@@ -127,7 +128,16 @@ function CursorRecord({ preview = false }: { preview?: boolean }) {
   );
 }
 
-function LibraryRecord({ view, worst = false }: { view: string; worst?: boolean }) {
+function LibraryRecord({
+  view,
+  worst = false,
+  selection = 'zoom',
+}: {
+  view: string;
+  worst?: boolean;
+  /** What the inspector story has selected. */
+  selection?: Selection;
+}) {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [mode, setMode] = useState(
     () => new URLSearchParams(location.search).get('stress') ?? (worst ? 'worst' : 'demo'),
@@ -256,6 +266,7 @@ function LibraryRecord({ view, worst = false }: { view: string; worst?: boolean 
           layout={layout}
           onLayout={setLayout}
           zoom={zoom}
+          selection={selection}
           onZoom={setZoom}
           onRemoveZoom={() => {}}
           duration={360}
@@ -334,6 +345,7 @@ type Story = StoryObj<typeof meta>;
 export const MediaBin: Story = { args: { view: 'library' } };
 export const Source: Story = { args: { view: 'source' } };
 export const CropAndZoomInspector: Story = { args: { view: 'inspector' } };
+export const CompositionInspector: Story = { args: { view: 'inspector', selection: 'screen' } };
 export const SideBySideComposition: Story = { args: { view: 'composition' } };
 export const MultitrackTimeline: Story = { args: { view: 'timeline' } };
 export const DecodedWaveform: Story = { args: { view: 'waveform' } };
