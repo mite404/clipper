@@ -1020,6 +1020,15 @@ function StageField({
   );
 }
 
+// The values the stage fields show: an absent field shows its default.
+function stageFieldValues(layout: Layout) {
+  return {
+    padding: layout.padding ?? DEFAULT_PADDING,
+    sharePercent: Math.round((layout.screenShare ?? DEFAULT_SCREEN_SHARE) * 100),
+    pipPercent: Math.round((layout.pipSize ?? DEFAULT_PIP_SIZE) * 100),
+  };
+}
+
 // The stage geometry fields: padding, screen share and PiP size. A value set back to the default
 // removes the field, so the saved file keeps today's look (like mode above).
 function StageGeometry({
@@ -1035,9 +1044,6 @@ function StageGeometry({
     onScrub: (value: number) => void,
   ) => Record<string, unknown>;
 }) {
-  const padding = layout.padding ?? DEFAULT_PADDING;
-  const sharePercent = Math.round((layout.screenShare ?? DEFAULT_SCREEN_SHARE) * 100);
-  const pipPercent = Math.round((layout.pipSize ?? DEFAULT_PIP_SIZE) * 100);
   const defaultShare = Math.round(DEFAULT_SCREEN_SHARE * 100);
   const defaultPip = Math.round(DEFAULT_PIP_SIZE * 100);
   const setPadding = (px: number) =>
@@ -1046,14 +1052,15 @@ function StageGeometry({
     onLayout({ ...layout, screenShare: percent === defaultShare ? undefined : percent / 100 });
   const setPip = (percent: number) =>
     onLayout({ ...layout, pipSize: percent === defaultPip ? undefined : percent / 100 });
+  // A 9:16 stage names its split instead of a percentage measured against the wide default.
+  const tall = layout.aspect === 'vertical';
   return (
     <>
+      {tall && <PortraitSplit layout={layout} onLayout={onLayout} />}
       <StageRow
-        padding={padding}
-        sharePercent={sharePercent}
-        pipPercent={pipPercent}
+        {...stageFieldValues(layout)}
         setPadding={setPadding}
-        setShare={setShare}
+        setShare={tall ? undefined : setShare}
         setPip={setPip}
         drag={drag}
       />
@@ -1064,7 +1071,42 @@ function StageGeometry({
   );
 }
 
-// The proportional Stage row: padding, screen share and PiP size.
+// How a 9:16 stage splits screen over camera: thirds, stored as no share so older files stay as
+// they were, or halves. Any other saved share shows as a Custom option it cannot be set back to.
+function PortraitSplit({
+  layout,
+  onLayout,
+}: {
+  layout: Layout;
+  onLayout: (layout: Layout) => void;
+}) {
+  const share = layout.screenShare;
+  const value = share === undefined ? 'thirds' : share === 0.5 ? 'halves' : 'custom';
+  const options = [
+    { value: 'thirds', label: 'Thirds' },
+    { value: 'halves', label: 'Halves' },
+    ...(value === 'custom'
+      ? [{ value: 'custom', label: `Custom ${Math.round(share! * 100)}%`, disabled: true }]
+      : []),
+  ];
+  return (
+    <label className="slider-label choice-row">
+      Split
+      <Choice
+        label="Portrait split"
+        steady
+        align="end"
+        value={value}
+        options={options}
+        onChange={(next) =>
+          onLayout({ ...layout, screenShare: next === 'halves' ? 0.5 : undefined })
+        }
+      />
+    </label>
+  );
+}
+
+// The proportional Stage row: padding, screen share (wide and square only) and PiP size.
 function StageRow({
   padding,
   sharePercent,
@@ -1078,7 +1120,8 @@ function StageRow({
   sharePercent: number;
   pipPercent: number;
   setPadding: (px: number) => void;
-  setShare: (percent: number) => void;
+  /** Absent on a 9:16 stage, where the Split choice replaces the Share field. */
+  setShare?: (percent: number) => void;
   setPip: (percent: number) => void;
   drag: (
     value: number,
@@ -1100,19 +1143,21 @@ function StageRow({
           setPadding(Math.round(value)),
         )}
       />
-      <StageField
-        label="Share"
-        aria="screen share percent"
-        value={sharePercent}
-        min={SCREEN_SHARE_LIMITS.min * 100}
-        max={SCREEN_SHARE_LIMITS.max * 100}
-        onCommit={setShare}
-        drag={drag(
-          sharePercent,
-          { min: SCREEN_SHARE_LIMITS.min * 100, max: SCREEN_SHARE_LIMITS.max * 100, step: 1 },
-          (value) => setShare(Math.round(value)),
-        )}
-      />
+      {setShare && (
+        <StageField
+          label="Share"
+          aria="screen share percent"
+          value={sharePercent}
+          min={SCREEN_SHARE_LIMITS.min * 100}
+          max={SCREEN_SHARE_LIMITS.max * 100}
+          onCommit={setShare}
+          drag={drag(
+            sharePercent,
+            { min: SCREEN_SHARE_LIMITS.min * 100, max: SCREEN_SHARE_LIMITS.max * 100, step: 1 },
+            (value) => setShare(Math.round(value)),
+          )}
+        />
+      )}
       <StageField
         label="PiP"
         aria="pip size percent"
