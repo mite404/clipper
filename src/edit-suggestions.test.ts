@@ -401,6 +401,21 @@ describe('voiceCuts', () => {
     ]);
   });
 
+  it('blocks nothing for speech outside the source a clip retains, past its out point or before it', () => {
+    const only = (fields: Partial<Clip>, from: number, to: number) => {
+      const source = { id: 'x', transcript: { segments: [seg(from, to, 'hi')] } };
+      const clips = [clip('a', 'voice', 'talk'), { ...clip('b', 'voice2', 'x'), ...fields }];
+      return voiceCuts(clips, tracks, [], [], [...sources, source]).map((c) => [c.start, c.end]);
+    };
+    // 4x, out point at source frame 38: a word padded to start at frame 39 is never played.
+    const trimmed = { start: 45, duration: 10, speed: 4, offset: 0, sourceEnd: 38 };
+    expect(only(trimmed, 1.4, 2)).toEqual([[33, 87]]);
+    // A word that starts inside the retained source still blocks, so the out point is not ignored.
+    expect(only(trimmed, 1.2, 2)).not.toEqual([[33, 87]]);
+    // Speech that ends exactly where the retained source begins maps to an empty span at 75.
+    expect(only({ start: 75, duration: 30, offset: 60 }, 1, 1.9)).toEqual([[33, 87]]);
+  });
+
   it('does not let a clip on a non-voice track block, transcribed or not', () => {
     expect(found([clip('a', 'voice', 'talk'), clip('m', 'music', 'untranscribed')])).toEqual([
       [33, 87, 'silence'],

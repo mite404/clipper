@@ -182,19 +182,21 @@ export function timelineCuts(
 export type VoiceCut = { start: number; end: number; reasons: Reason[] };
 
 // What a voice clip cannot give up: all of it while its source has no transcript, since any of it
-// may be speech, otherwise each non-filler segment with the suggestions' padding, outward to whole
-// frames. A filler is a cut, so it does not block. The segments are valid: `timelineCuts` read them.
+// may be speech, otherwise each non-filler segment with the suggestions' padding, kept to the
+// source the clip retains and rounded outward to whole frames. A filler is a cut, so it does not
+// block. The segments are valid: `timelineCuts` read them.
 function speech(clip: Clip, segments: Segment[] | undefined): Span[] {
   const to = clip.start + clip.duration;
   if (!segments) return [{ start: clip.start, end: to }];
   return segments
     .filter(({ text }) => !isFiller(text))
     .flatMap((segment) => {
-      const first = Math.max(
-        clip.start,
-        Math.floor(timelineAt(clip, (segment.start - PADDING) * FPS) + EPS),
-      );
-      const last = Math.min(to, Math.ceil(timelineAt(clip, (segment.end + PADDING) * FPS) - EPS));
+      // Only the padded speech the clip retains can be heard: cut to its source range first.
+      const from = Math.max((segment.start - PADDING) * FPS, clip.offset);
+      const until = Math.min((segment.end + PADDING) * FPS, outPoint(clip));
+      if (until <= from) return [];
+      const first = Math.floor(timelineAt(clip, from) + EPS);
+      const last = Math.ceil(timelineAt(clip, until) - EPS);
       return last > first ? [{ start: first, end: last }] : [];
     });
 }
