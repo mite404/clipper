@@ -77,3 +77,85 @@ test('Cancel import keeps the files already read and drops the rest', async ({
   await expect(page.getByRole('button', { name: 'Select take-1.wav', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Select take-2.wav', exact: true })).toHaveCount(0);
 });
+
+// Holds one browser call open from inside the page, and counts the object URLs created since,
+// so Cancel can land while a file is past every place the importer looks at its signal.
+async function holdOpen(page: Page, call: 'VideoDecoder.isConfigSupported' | 'createImageBitmap') {
+  await page.evaluate((call) => {
+    const w = window as unknown as Record<string, unknown>;
+    const live = new Set<string>();
+    const make = URL.createObjectURL.bind(URL);
+    const drop = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob | MediaSource) => {
+      const url = make(blob);
+      live.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url: string) => {
+      live.delete(url);
+      drop(url);
+    };
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let held = 0;
+    Object.assign(w, { live, held: () => held, release: open });
+    if (call === 'createImageBitmap') {
+      const real = window.createImageBitmap.bind(window) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      Object.assign(window, {
+        createImageBitmap: async (...args: unknown[]) => {
+          held++;
+          await gate;
+          return real(...args);
+        },
+      });
+    } else {
+      const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+      VideoDecoder.isConfigSupported = async (config) => {
+        held++;
+        await gate;
+        return real(config);
+      };
+    }
+  }, call);
+}
+
+const held = (page: Page) =>
+  page.evaluate(() => (window as unknown as { held: () => number }).held());
+const release = (page: Page) =>
+  page.evaluate(() => (window as unknown as { release: () => void }).release());
+const liveUrls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { live: Set<string> }).live.size);
+
+// A file Cancel reaches only after its decode is done: nothing is added and no URL is left behind.
+async function expectDiscarded(page: Page) {
+  await expect.poll(() => held(page)).toBeGreaterThan(0);
+  await cancel(page).click();
+  await release(page);
+  await expect(status(page)).toContainText('Import cancelled. 0 of 1 imported.');
+  await ready(page, 4);
+  expect(await liveUrls(page)).toBe(0);
+}
+
+test('Cancel during the video capability check discards the file and its URL', async ({ page }) => {
+  await holdOpen(page, 'VideoDecoder.isConfigSupported');
+  await page.getByLabel('Import local media').setInputFiles('public/media/portrait.mp4');
+  await expectDiscarded(page);
+});
+
+test('Cancel during an image decode discards the file and its URL', async ({ page }) => {
+  await holdOpen(page, 'createImageBitmap');
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  await page.getByLabel('Import local media').setInputFiles({
+    name: 'dot.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png),
+  });
+  await expectDiscarded(page);
+});

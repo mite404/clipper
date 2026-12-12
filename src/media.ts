@@ -187,9 +187,17 @@ async function readPeaks(
   }
 }
 
+// The asset a read ends with, unless Cancel landed while a browser call was still pending: then the
+// object URL it made is released and the abort is thrown, so a cancelled file leaves nothing.
+function settle(asset: Asset, signal?: AbortSignal): Asset {
+  if (!signal?.aborted) return asset;
+  URL.revokeObjectURL(asset.url);
+  throw signal.reason;
+}
+
 /** Read metadata and decoded waveform locally. No media is uploaded.
  * @throws When the container or media codec cannot be decoded by this browser, or the abort
- * itself when `options.signal` is aborted before the read ends.
+ * itself when `options.signal` is aborted before the result is handed back.
  */
 export async function readMedia(
   file: Blob,
@@ -200,7 +208,7 @@ export async function readMedia(
 ): Promise<Asset> {
   await validateCursorImages(cursor);
   const mime = imageMime(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
-  if (mime) return readImage(file, name, id, mime);
+  if (mime) return settle(await readImage(file, name, id, mime), options.signal);
   if (file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(name))
     throw new Error('Unsupported or corrupt image. Choose a valid PNG, JPEG or WebP file.');
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -227,7 +235,7 @@ export async function readMedia(
       const sample = await new CanvasSink(video, { width: 240 }).getCanvas(0);
       if (sample) thumbnail = jpeg(sample.canvas);
     }
-    return {
+    const asset: Asset = {
       id,
       name,
       kind: video ? 'video' : 'audio',
@@ -244,6 +252,7 @@ export async function readMedia(
       thumbnail,
       cursor,
     };
+    return settle(asset, options.signal);
   } finally {
     input.dispose();
   }
