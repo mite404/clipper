@@ -196,7 +196,8 @@ function speech(clip: Clip, segments: Segment[] | undefined): Span[] {
       const until = Math.min((segment.end + PADDING) * FPS, outPoint(clip));
       if (until <= from) return [];
       const first = Math.floor(timelineAt(clip, from) + EPS);
-      const last = Math.ceil(timelineAt(clip, until) - EPS);
+      // Rounding outward must not carry the blocker past the clip's last frame.
+      const last = Math.min(to, Math.ceil(timelineAt(clip, until) - EPS));
       return last > first ? [{ start: first, end: last }] : [];
     });
 }

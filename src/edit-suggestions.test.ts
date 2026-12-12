@@ -412,6 +412,13 @@ describe('voiceCuts', () => {
     expect(only(trimmed, 1.4, 2)).toEqual([[33, 87]]);
     // A word that starts inside the retained source still blocks, so the out point is not ignored.
     expect(only(trimmed, 1.2, 2)).not.toEqual([[33, 87]]);
+    // 4x, out point at source frame 41: the clip ends at timeline 55, though 41 / 4 + 45 rounds up
+    // to 56, so the frame after the clip is not protected.
+    const long = { ...trimmed, sourceEnd: 41 };
+    expect(only(long, 1.2, 2)).toEqual([
+      [33, 53],
+      [55, 87],
+    ]);
     // Speech that ends exactly where the retained source begins maps to an empty span at 75.
     expect(only({ start: 75, duration: 30, offset: 60 }, 1, 1.9)).toEqual([[33, 87]]);
   });
