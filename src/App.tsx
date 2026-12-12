@@ -72,6 +72,14 @@ import {
 } from './media';
 import { ClipHideMenu, CREATE, Timeline } from './Timeline';
 import { SyncDialog } from './SyncDialog';
+import {
+  ActiveSpeakerDialog,
+  reviewSpeakers,
+  speakerEdit,
+  speakerView,
+  type SpeakerView,
+} from './ActiveSpeakerDialog';
+import { planActiveSpeaker } from './active-speaker';
 import { useTimecodeSync } from './useTimecodeSync';
 import { ClipEditContext } from './clip-primitive';
 import { transcribe, type Transcript } from './transcribe';
@@ -3284,6 +3292,39 @@ export function App() {
     setMessage,
     announce: (text, failed) => announce(setMessage, text, failed),
   });
+  // Cut to active speaker: the dialog's pairing, then one Undo adding the planned top track and
+  // hiding the angles. Planned again on apply, so it reads the timeline as it is then.
+  const [speaker, setSpeaker] = useState<SpeakerView | null>(null);
+  const peaks = () => Object.fromEntries(assets.map((a) => [a.id, a.peaks]));
+  // The plan over the timeline as it is now, or undefined after saying why there is none. Its
+  // angles are `hide`: a plan over the whole timeline hides exactly the angles it cut between.
+  const planSpeaker = (options?: { pairs: Record<Track, Track>; angles: Track[] }) => {
+    try {
+      const plan = planActiveSpeaker({ ...edit, peaks: peaks(), options });
+      if (plan.hide.length >= 2) return plan;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+    announce(setMessage, 'Cut to active speaker needs two camera angles with clips.', true);
+  };
+  const startSpeaker = () => {
+    const plan = planSpeaker();
+    if (plan) setSpeaker(speakerView(plan, edit.tracks));
+  };
+  // Cut checks the timeline again first: a pairing planned before it changed is reviewed, never cut.
+  const applySpeaker = (view: SpeakerView) => {
+    const now = planSpeaker();
+    if (!now) return setSpeaker(null);
+    const review = reviewSpeakers(view, speakerView(now, edit.tracks));
+    setSpeaker(review);
+    if (review)
+      return announce(setMessage, 'The timeline changed. Review the pairing, then Cut.', true);
+    // Unchanged since it was planned, so the reviewed angles still plan.
+    const options = { pairs: view.pairs, angles: Object.keys(view.pairs) };
+    const plan = planActiveSpeaker({ ...edit, peaks: peaks(), options });
+    if (change(speakerEdit(edit, plan), true))
+      announce(setMessage, `Cut to active speaker: ${plan.clips.length} shots.`);
+  };
   const saveRange = () =>
     range &&
     saveDerived(
@@ -3324,6 +3365,7 @@ export function App() {
       // Synchronously, before the new edit and assets commit: no tool of a request started in this
       // project may read the next one. A failed or declined open leaves the request running.
       cancelForOpen();
+      setSpeaker(null); // → its angles belong to the project being replaced
       const previous = assets;
       setAssets(imported);
       const opened = {
@@ -3788,6 +3830,11 @@ export function App() {
                 run: () => void saveTeaser(),
               },
               {
+                id: 'active-speaker',
+                label: 'Cut to active speaker',
+                run: startSpeaker,
+              },
+              {
                 id: 'open',
                 label: 'Open project',
                 disabled: projectActionsBlocked,
@@ -4224,7 +4271,11 @@ export function App() {
             />
           ) : (
             <ClipEditContext value={agentEdit}>
-              <ClipHideMenu onToggle={toggleHidden} onSync={(id) => void sync.start(id)}>
+              <ClipHideMenu
+                onToggle={toggleHidden}
+                onSync={(id) => void sync.start(id)}
+                onActiveSpeaker={startSpeaker}
+              >
                 <PlayheadTimeline
                   headers={{
                     registry: edit.tracks,
@@ -4563,6 +4614,15 @@ export function App() {
         </form>
       </dialog>
       <SyncDialog {...sync.dialog} assets={assets} tracks={edit.tracks} />
+      <ActiveSpeakerDialog
+        view={speaker}
+        tracks={edit.tracks}
+        onPair={(angle, voice) =>
+          speaker && setSpeaker({ ...speaker, pairs: { ...speaker.pairs, [angle]: voice } })
+        }
+        onApply={applySpeaker}
+        onClose={() => setSpeaker(null)}
+      />
       <dialog
         ref={helpDialog}
         aria-label="Keyboard shortcuts"

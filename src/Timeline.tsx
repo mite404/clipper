@@ -1395,15 +1395,18 @@ function selectOrPick(
 /**
  * Wraps a Timeline so each clip opens a context menu (right-click or Shift+F10): hide or show
  * that clip, disabled on a locked lane, and with `onSync`, Sync with timecode, which needs two
- * or more clips picked, the clicked one among them. A Timeline outside it has no clip menu.
+ * or more clips picked, the clicked one among them, then Cut to active speaker over the whole
+ * stringout. A Timeline outside it has no clip menu.
  */
 export function ClipHideMenu({
   onToggle,
   onSync,
+  onActiveSpeaker,
   children,
 }: {
   onToggle: (id: string) => void;
   onSync?: (id: string) => void;
+  onActiveSpeaker: () => void;
   children: ReactNode;
 }) {
   return (
@@ -1421,6 +1424,7 @@ export function ClipHideMenu({
                   Sync with timecode
                 </MenuItem>
               )}
+              <MenuItem onSelect={onActiveSpeaker}>Cut to active speaker</MenuItem>
             </>
           )
         }
