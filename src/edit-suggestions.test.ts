@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { suggestCuts, type Suggestion } from './edit-suggestions';
+import { suggestCuts, timelineCuts, type Suggestion } from './edit-suggestions';
+import type { Clip } from './timeline-model';
 
 const seg = (start: number, end: number, text = 'word') => ({ start, end, text });
 // Rounded to the millisecond so padding arithmetic reads cleanly: [start, end, ...reasons].
@@ -227,5 +228,69 @@ describe('inputs', () => {
     { padding: Infinity },
   ])('refuses the option %j', (options) => {
     expect(() => suggestCuts([seg(0, 1)], options)).toThrow(RangeError);
+  });
+});
+
+describe('timelineCuts', () => {
+  // Speech ends at 1 s and resumes at 3 s; with 0.08 s padding the silence is source frames 32.4
+  // to 87.6 at 30 fps, so whole frames inward are 33 to 87 and nearest frames would be 32 to 88.
+  const talk = { segments: [seg(0, 1, 'hello'), seg(3, 4, 'world')] };
+  const PAD = { padding: 0.08 };
+  const clip = (id: string, fields: Partial<Clip> = {}): Clip => ({
+    id,
+    assetId: 'talk',
+    track: 'voice',
+    start: 10,
+    duration: 150,
+    offset: 0,
+    ...fields,
+  });
+  const cuts = (
+    clips: Clip[],
+    sources: Parameters<typeof timelineCuts>[1] = [{ id: 'talk', transcript: talk }],
+  ) => timelineCuts(clips, sources, PAD);
+
+  it('rounds a cut inward to whole frames and keeps its reasons', () => {
+    expect(cuts([clip('a')])).toEqual([{ clipId: 'a', start: 43, end: 97, reasons: ['silence'] }]);
+    const filler = { segments: [seg(0, 1, 'hi'), seg(1, 1.5, 'um'), seg(1.5, 2.5, 'ok')] };
+    expect(cuts([clip('a', { start: 0 })], [{ id: 'talk', transcript: filler }])).toEqual([
+      { clipId: 'a', start: 33, end: 42, reasons: ['filler'] },
+    ]);
+  });
+
+  it('keeps only the part of a cut inside the source the clip retains', () => {
+    // Source frames 45 to 105: the cut starts before the clip does and ends inside it.
+    expect(cuts([clip('a', { start: 200, offset: 45, duration: 60 })])).toEqual([
+      { clipId: 'a', start: 200, end: 242, reasons: ['silence'] },
+    ]);
+    // The out point comes from `sourceEnd`: source 0 to 60 keeps the cut's first 27.6 frames.
+    expect(cuts([clip('a', { start: 0, duration: 90, sourceEnd: 60 })])).toEqual([
+      { clipId: 'a', start: 33, end: 60, reasons: ['silence'] },
+    ]);
+  });
+
+  it('maps through the clip speed', () => {
+    // At 2x, source 32.4 to 87.6 plays at timeline 16.2 to 43.8.
+    expect(cuts([clip('a', { start: 0, duration: 75, speed: 2 })])).toEqual([
+      { clipId: 'a', start: 17, end: 43, reasons: ['silence'] },
+    ]);
+  });
+
+  it('drops a cut narrower than one whole frame', () => {
+    // Source 87 to 117 keeps 0.6 frames of the cut: rounding to nearest would keep frame 0.
+    expect(cuts([clip('a', { start: 0, offset: 87, duration: 30 })])).toEqual([]);
+  });
+
+  it('gives each clip of a shared source its own cuts, and none to an untranscribed one', () => {
+    const clips = [
+      clip('a', { start: 0 }),
+      clip('b', { start: 500, offset: 30, duration: 30 }),
+      clip('c', { assetId: 'music' }),
+      clip('d', { assetId: 'gone' }),
+    ];
+    expect(cuts(clips, [{ id: 'talk', transcript: talk }, { id: 'music' }])).toEqual([
+      { clipId: 'a', start: 33, end: 87, reasons: ['silence'] },
+      { clipId: 'b', start: 503, end: 530, reasons: ['silence'] },
+    ]);
   });
 });

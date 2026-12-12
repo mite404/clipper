@@ -1,3 +1,6 @@
+import { outPoint, timelineAt } from './retime';
+import { FPS, type Clip } from './timeline-model';
+
 /** A transcript segment, in source seconds: the shape of the transcriber's `TranscriptSegment`. */
 type Segment = { start: number; end: number; text: string };
 const REASONS = ['filler', 'silence'] as const;
@@ -131,6 +134,38 @@ export function suggestCuts(segments: Segment[], options: Options = {}): Suggest
       start,
       end,
       reasons: REASONS.filter((reason) => reasons.has(reason)),
+    }),
+  );
+}
+
+/** A suggested cut on the timeline: whole frames `[start, end)` of one clip, with why. */
+export type TimelineCut = { clipId: string; start: number; end: number; reasons: Reason[] };
+
+/**
+ * The cuts `suggestCuts` finds in each clip's source transcript, on the timeline: each kept to the
+ * source the clip retains, mapped through its offset and speed, and rounded inward to whole frames,
+ * so a cut never takes a frame of speech at either edge. A cut that comes out empty is dropped, as
+ * is every cut of a clip whose source has no transcript. Clips sharing a source each get their own.
+ * In clip order, then time.
+ * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad transcript or option.
+ */
+export function timelineCuts(
+  clips: Clip[],
+  sources: { id: string; transcript?: { segments: Segment[] } }[],
+  options: Options = {},
+): TimelineCut[] {
+  const found = new Map<string, Suggestion[]>(); // source id → its cuts in source seconds
+  for (const { id, transcript } of sources)
+    if (transcript) found.set(id, suggestCuts(transcript.segments, options));
+  return clips.flatMap((clip) =>
+    (found.get(clip.assetId) ?? []).flatMap(({ start, end, reasons }) => {
+      const [from, to] = [Math.max(start * FPS, clip.offset), Math.min(end * FPS, outPoint(clip))];
+      // EPS absorbs float error such as 1.1 * 30 = 33.000000000000004, which would lose a frame.
+      const first = Math.max(clip.start, Math.ceil(timelineAt(clip, from) - EPS));
+      const last = Math.min(clip.start + clip.duration, Math.floor(timelineAt(clip, to) + EPS));
+      return last > first
+        ? [{ clipId: clip.id, start: first, end: last, reasons: [...reasons] }]
+        : [];
     }),
   );
 }
