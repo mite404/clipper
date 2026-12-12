@@ -54,3 +54,24 @@ test('a zoom that starts inside the new sequence and ends past it stays visible'
   await shorten(page);
   await expect(blocks(page)).toHaveCount(1);
 });
+
+test('a selected zoom the edit strands loses its Inspector editor, and Undo brings both back', async ({
+  page,
+}) => {
+  await shorten(page);
+  await addZoomAt(page, 170); // frames 170 to 180, selected
+  const level = page.getByLabel('Zoom level', { exact: true });
+  await expect(level).toBeVisible();
+  // Shift+Left trims 10 frames off the screen clip, so the zoom now starts at the sequence end.
+  await page.locator('[data-clip="s1"]').getByRole('slider', { name: 'Trim right edge' }).focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(page.getByRole('slider', { name: 'Timeline playhead' })).toHaveAttribute(
+    'max',
+    '169',
+  );
+  await expect(blocks(page)).toHaveCount(0);
+  await expect(level).toHaveCount(0);
+  await undo(page).click();
+  await expect(blocks(page)).toHaveCount(1);
+  await expect(level).toBeVisible();
+});

@@ -129,6 +129,7 @@ import {
   setBackgroundImage,
   SCALE_LIMITS,
   shownChapters,
+  shownZooms,
   timecode,
   trackNumber,
   trimTo,
@@ -2078,7 +2079,8 @@ export function App() {
   );
   const transcription = useTranscription(asset, setAssets, setMessage);
   const dragging = assets.find((a) => a.id === dragAsset);
-  const selectedZoom = edit.zooms.find((z) => z.id === selected);
+  // A zoom past the sequence end is not drawn, so it is never the selected one either.
+  const selectedZoom = shownZooms(edit.zooms, duration).find((z) => z.id === selected);
   const background = backgroundImage(
     edit.tracks,
     edit.clips,
