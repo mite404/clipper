@@ -29,6 +29,7 @@ const CLIPS = [
 const move = (clipId: string, start: number) => ({ clipId, start, residual: 0 });
 const view = (plan: Partial<SyncView['plan']>, clips = CLIPS): SyncView => ({
   clips,
+  urls: {},
   plan: { reference: 'c0', moves: [], unplaced: [], ...plan },
 });
 

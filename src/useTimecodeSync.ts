@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Asset } from './media';
 import type { Edit } from './project';
-import { applyIfCurrent } from './sync-apply';
+import { applyIfCurrent, isCurrent } from './sync-apply';
 import { readTimecodes, type TimecodeCache } from './sync-read';
 import type { SyncView } from './SyncDialog';
 import { planTimecodeSync } from './timecode-sync';
@@ -41,20 +41,15 @@ export function useTimecodeSync(input: {
     if (reading.current) return;
     reading.current = true;
     setMessage('Reading timecode…');
+    // What the plan stands on, taken now, before the read: the clips as they are, and each
+    // source's URL. The read may finish after the timeline or a source has changed.
+    const clips = editRef.current.clips;
+    const used = new Set(clips.filter((c) => ids.includes(c.id)).map((c) => c.assetId));
+    const read = assets.filter((asset) => used.has(asset.id));
     try {
-      const used = new Set(
-        editRef.current.clips.filter((c) => ids.includes(c.id)).map((c) => c.assetId),
-      );
-      const timecodes = await readTimecodes(
-        assets.filter((asset) => used.has(asset.id)),
-        cache.current,
-      );
-      // Planned against the clips as they are now, not as they were when the menu opened.
-      const { clips } = editRef.current;
-      setView({
-        plan: planTimecodeSync({ clips, selected: ids, reference, timecodes, locked }),
-        clips,
-      });
+      const timecodes = await readTimecodes(read, cache.current);
+      const plan = planTimecodeSync({ clips, selected: ids, reference, timecodes, locked });
+      setView({ plan, clips, urls: Object.fromEntries(read.map((a) => [a.id, a.url])) });
       setMessage('');
     } catch (error) {
       announce(`Could not sync by timecode. ${error instanceof Error ? error.message : ''}`, true);
@@ -65,8 +60,8 @@ export function useTimecodeSync(input: {
 
   const apply = () => {
     if (!view) return;
-    const clips = applyIfCurrent(view.clips, view.plan, editRef.current.clips);
-    if (!clips) return; // the dialog says the timeline changed, and its Move is off
+    const clips = applyIfCurrent(view.clips, view.plan, editRef.current.clips, view.urls, assets);
+    if (!clips) return; // the dialog says what changed, and its Move is off
     setView(null);
     if (change({ ...editRef.current, clips }, true)) announce(synced(view.plan.moves.length));
   };
@@ -85,7 +80,7 @@ export function useTimecodeSync(input: {
     start,
     dialog: {
       view,
-      stale: view !== null && view.clips !== edit.clips,
+      stale: view !== null && !isCurrent(view.clips, view.urls, edit.clips, assets),
       onApply: apply,
       onClose: () => setView(null),
     },

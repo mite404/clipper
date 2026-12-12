@@ -1,11 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { Asset } from './media';
+import type { ReadUrls } from './sync-apply';
 import type { SyncPlan } from './timecode-sync';
 import { FPS, timecode, type Clip, type TrackDef } from './timeline-model';
 import './sync-dialog.css';
 
-/** A plan and the clips it was made against: it applies only while those are still the clips. */
-export type SyncView = { plan: SyncPlan; clips: Clip[] };
+/**
+ * A plan, the clips it was made against and the URLs its timecodes were read from: it applies only
+ * while those are still the clips and the sources.
+ */
+export type SyncView = { plan: SyncPlan; clips: Clip[]; urls: ReadUrls };
 
 type Reason = SyncPlan['unplaced'][number]['reason'];
 // Said after a clip's name: "Interview cam has no timecode".

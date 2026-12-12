@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -150,4 +150,91 @@ test('a plan made before the timeline changed is refused, and nothing moves', as
   await expect(dialog(page).getByRole('button', { name: 'Move 1 clip' })).toBeDisabled();
   await page.keyboard.press('Escape');
   expect(await starts(page)).toMatchObject({ a1: 0, a2: 150 });
+});
+
+// Imports two one-second WAVs from disk, ref.wav at 01:00:00 and other.wav two seconds later, one
+// after the other at the playhead, then picks both with ref.wav as the reference.
+function shortWav(file: string, seconds: number) {
+  execFileSync('ffmpeg', [
+    ...['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1:sample_rate=8000'],
+    ...['-c:a', 'pcm_s16le', '-ac', '1', '-write_bext', '1'],
+    ...['-metadata', `time_reference=${seconds * 8000}`, file],
+  ]);
+}
+
+test('a source relinked while the dialog is open makes the plan stale, and Move is refused', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  const ref = path.join(dir, 'ref.wav');
+  const other = path.join(dir, 'other.wav');
+  shortWav(ref, 3600);
+  shortWav(other, 3602);
+  // The demo's voice clip would sit where other.wav belongs.
+  await clip(page, 'a1').click();
+  await page.keyboard.press('Delete');
+  await expect(clip(page, 'a1')).toHaveCount(0);
+  const importMedia = page.getByLabel('Import local media');
+  await importMedia.setInputFiles([ref, other]);
+  await expect(page.getByTestId('media-status')).toHaveText('6 assets ready', { timeout: 30000 });
+  const insert = page.getByRole('button', { name: 'Insert source at playhead' });
+  await page.getByRole('button', { name: 'Select ref.wav' }).click();
+  await insert.click();
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('30');
+  await page.getByRole('button', { name: 'Select other.wav' }).click();
+  await insert.click();
+  const named = (name: string) => page.getByRole('button', { name: new RegExp(`^${name} at`) });
+  const before = await starts(page);
+  await named('ref.wav').click();
+  await named('other.wav').click({ modifiers: ['Shift'] });
+  await named('ref.wav').click({ button: 'right' });
+  await syncItem(page).click();
+  const box = dialog(page);
+  await expect(box.getByRole('button', { name: 'Move 1 clip' })).toBeEnabled();
+  // other.wav is replaced by a file with ref.wav's timecode, as a relink does.
+  shortWav(other, 3600);
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(other, later, later);
+  await importMedia.setInputFiles(other);
+  await expect(status(page)).toContainText('Relinked other.wav');
+  await expect(box).toContainText('The timeline changed');
+  await expect(box.getByRole('button', { name: 'Move 1 clip' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  expect(await starts(page)).toEqual(before);
+});
+
+test('a read that finishes after the timeline changed plans against the old clips, so Move is refused', async ({
+  page,
+}) => {
+  // Holds every blob: fetch from the moment a spec asks, so the timecode read can be paused.
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    const real = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const [input] = args;
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (Reflect.get(window, '__hold') && url.startsWith('blob:'))
+        await new Promise<void>((resolve) => held.push(resolve));
+      return real(...args);
+    };
+    Reflect.set(window, '__release', () => {
+      Reflect.set(window, '__hold', false);
+      held.splice(0).forEach((resolve) => resolve());
+    });
+  });
+  await open(page);
+  await pick(page);
+  await page.evaluate(() => Reflect.set(window, '__hold', true));
+  await syncItem(page).click();
+  await expect(status(page)).toContainText('Reading timecode');
+  await page.evaluate(async () => {
+    const agent = Reflect.get(window, 'clipperAgent');
+    const shot = agent.snapshot() as { ref: string; label?: string; offPage?: boolean }[];
+    const target = shot.find((c) => c.label?.startsWith('Flower study at 0.0') && !c.offPage)!;
+    await agent.act({ steps: [{ ref: target.ref, action: 'split', args: [3] }] });
+  });
+  await page.evaluate(() => Reflect.get(window, '__release')());
+  await expect(dialog(page)).toContainText('The timeline changed');
+  await expect(dialog(page).getByRole('button', { name: 'Move 1 clip' })).toBeDisabled();
 });

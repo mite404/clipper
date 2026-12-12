@@ -24,11 +24,35 @@ export function applySync(clips: Clip[], plan: SyncPlan): Clip[] {
   return moved.some((c, i) => c !== clips[i]) ? moved : clips;
 }
 
+/** The URL each source had when its timecode was read, by asset ID. */
+export type ReadUrls = Record<string, string>;
+
 /**
- * `applySync` for a plan made against `planned`, only while `now` is still those clips. Any change
- * since, such as a clip added where a move lands, makes the plan unsafe, so it is refused whole
- * rather than applied over what is there now.
+ * Whether a plan is still safe: `now` is the very clip list it was planned against (`planned`,
+ * taken when the sync began, before any await) and every source whose timecode was read still has
+ * the URL it was read from. A relinked, reopened or removed source reads differently now.
  */
-export function applyIfCurrent(planned: Clip[], plan: SyncPlan, now: Clip[]): Clip[] | undefined {
-  return now === planned ? applySync(planned, plan) : undefined;
+export function isCurrent(
+  planned: Clip[],
+  read: ReadUrls,
+  now: Clip[],
+  assets: { id: string; url: string }[],
+): boolean {
+  const same = (id: string, url: string) => assets.some((a) => a.id === id && a.url === url);
+  return now === planned && Object.entries(read).every(([id, url]) => same(id, url));
+}
+
+/**
+ * `applySync` for a plan made against `planned`, only while `isCurrent`. Any change since, such as
+ * a clip added where a move lands or a source relinked, makes the plan unsafe, so it is refused
+ * whole rather than applied over what is there now.
+ */
+export function applyIfCurrent(
+  planned: Clip[],
+  plan: SyncPlan,
+  now: Clip[],
+  read: ReadUrls,
+  assets: { id: string; url: string }[],
+): Clip[] | undefined {
+  return isCurrent(planned, read, now, assets) ? applySync(planned, plan) : undefined;
 }

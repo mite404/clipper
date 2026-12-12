@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TimecodeResult } from './timecode';
 import { planTimecodeSync, type SyncPlan } from './timecode-sync';
-import { applyIfCurrent, applySync } from './sync-apply';
+import { applyIfCurrent, applySync, isCurrent } from './sync-apply';
 import type { Clip } from './timeline-model';
 
 const clip = (id: string, fields: Partial<Clip> = {}): Clip => ({
@@ -63,21 +63,44 @@ describe('applySync', () => {
 });
 
 describe('applyIfCurrent', () => {
+  const urls = { a: 'blob:a', b: 'blob:b' };
+  const assets = [
+    { id: 'a', url: 'blob:a' },
+    { id: 'b', url: 'blob:b' },
+  ];
+  const planned = [clip('a', { start: 0 }), clip('b', { start: 300, track: 'voice' })];
+
   it('refuses a plan once a clip was added where a move lands, and changes nothing', () => {
-    const planned = [clip('a', { start: 0 }), clip('b', { start: 300, track: 'voice' })];
     const moves = plan(['a', 100]);
     // A blocker on a's lane at frame 100, added after the plan was made: applying anyway overlaps.
     const now = [...planned, clip('x', { start: 100 })];
     const overlapped = applySync(now, moves);
     expect(overlapped.filter((c) => c.track === 'screen').map((c) => c.start)).toEqual([100, 100]);
-    expect(applyIfCurrent(planned, moves, now)).toBeUndefined();
+    expect(applyIfCurrent(planned, moves, now, urls, assets)).toBeUndefined();
     expect(now).toHaveLength(3);
     expect(now[0].start).toBe(0);
   });
 
-  it('applies while the clips are the ones it was planned against', () => {
-    const planned = [clip('a', { start: 0 })];
-    expect(applyIfCurrent(planned, plan(['a', 100]), planned)?.[0].start).toBe(100);
+  it('refuses a plan whose source was relinked or removed since its timecode was read', () => {
+    const moves = plan(['a', 100]);
+    const relinked = [{ id: 'a', url: 'blob:a2' }, assets[1]];
+    expect(applyIfCurrent(planned, moves, planned, urls, relinked)).toBeUndefined();
+    expect(isCurrent(planned, urls, planned, relinked)).toBe(false);
+    expect(isCurrent(planned, urls, planned, [assets[1]])).toBe(false);
+  });
+
+  it('is judged against the clips seen when the sync began, not those after a slow read', () => {
+    // The read returns after a split: the plan must be tied to `planned`, the earlier list.
+    const afterSplit = [...planned, clip('b-1', { start: 450, track: 'voice' })];
+    expect(isCurrent(planned, urls, afterSplit, assets)).toBe(false);
+    expect(isCurrent(afterSplit, urls, afterSplit, assets)).toBe(true);
+  });
+
+  it('applies while the clips and the sources are the ones it was planned against', () => {
+    expect(applyIfCurrent(planned, plan(['a', 100]), planned, urls, assets)?.[0].start).toBe(100);
+    // A source nobody read is no concern: an unrelated asset may change freely.
+    const more = [...assets, { id: 'z', url: 'blob:z2' }];
+    expect(isCurrent(planned, urls, planned, more)).toBe(true);
   });
 });
 
