@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 // The screen is a flat grey still for 90 frames, so a cover shows black and the rest stays grey.
 
 type Probe = { x: number; y: number }; // → fractions of the screen panel
-type Saved = { version: number; masks?: { kind: string; width: number }[] };
+type Saved = { version: number; masks?: { kind: string; width: number; duration: number }[] };
 
 const section = (page: Page) => page.getByRole('region', { name: 'Masks' });
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
@@ -14,17 +14,24 @@ const center: Probe = { x: 0.5, y: 0.5 };
 const left: Probe = { x: 0.15, y: 0.5 };
 
 // A version 3 project of one flat grey still on the screen lane, opened with the playhead at 30.
-async function openStill(page: Page) {
+async function openStill(page: Page, masks?: object[]) {
   await page.goto('/');
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
-  const text = await page.evaluate(() => {
+  const text = await page.evaluate((masks) => {
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [640, 360];
     const paint = canvas.getContext('2d')!;
     paint.fillStyle = '#c0c0c0';
     paint.fillRect(0, 0, 640, 360);
+    // Masks need version 6, which carries the track registry.
+    const tracks = [
+      { id: 'screen', label: 'Screen recording', kind: 'visual', role: 'screen' },
+      { id: 'camera', label: 'Talking head', kind: 'visual', role: 'camera' },
+      { id: 'voice', label: 'Voiceover', kind: 'audio', gain: 1 },
+      { id: 'music', label: 'Music', kind: 'audio', gain: 0.35 },
+    ];
     return JSON.stringify({
-      version: 3,
+      ...(masks ? { version: 6, tracks, masks } : { version: 3 }),
       fps: 30,
       clips: [{ id: 'a', assetId: 'still', track: 'screen', start: 0, duration: 90, offset: 0 }],
       zooms: [],
@@ -32,7 +39,7 @@ async function openStill(page: Page) {
       layout: { radius: 0, screenX: 50, screenY: 50, cameraX: 0, cameraY: 50 },
       media: [{ id: 'still', kind: 'image', name: 'still.png', data: canvas.toDataURL() }],
     });
-  });
+  }, masks);
   await reopen(page, text);
 }
 
@@ -157,4 +164,42 @@ test('a project with an added mask saves as version 6 and reopens with it', asyn
     '1 · Cover',
   );
   await covered(page, center);
+});
+
+test('tabbing through a one-frame mask leaves it one frame long', async ({ page }) => {
+  // A saved range can cut a mask to one frame; growing it to six would open this spotlight's
+  // window over five frames it never covered.
+  const spot = {
+    id: 's',
+    kind: 'spotlight',
+    start: 30,
+    duration: 1,
+    x: 0,
+    y: 0,
+    width: 0.5,
+    height: 1,
+    opacity: 1,
+  };
+  await openStill(page, [spot]);
+  await field(page, 'mask length in frames').focus();
+  await page.keyboard.press('Tab');
+  await field(page, 'mask start frame').focus();
+  await page.keyboard.press('Tab');
+  expect((await save(page)).json.masks).toMatchObject([{ duration: 1 }]);
+  await expect(field(page, 'mask length in frames')).toHaveValue('1');
+});
+
+test('a clamped entry shows the value kept, even when that value did not change', async ({
+  page,
+}) => {
+  await openStill(page);
+  await section(page).getByRole('button', { name: 'Add mask' }).click();
+  await type(page, 'mask width', '500');
+  await expect(field(page, 'mask width')).toHaveValue('100');
+  // Already full width: 500 again and X 75 both keep the mask as it is, and the fields say so.
+  await type(page, 'mask width', '500');
+  await expect(field(page, 'mask width')).toHaveValue('100');
+  await type(page, 'mask x', '75');
+  await expect(field(page, 'mask x')).toHaveValue('0');
+  expect((await save(page)).json.masks).toMatchObject([{ width: 1, x: 0 }]);
 });

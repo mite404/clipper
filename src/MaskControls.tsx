@@ -1,3 +1,4 @@
+import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { StepRange } from '@ui-sdk/core/number';
 import { Choice } from './components';
@@ -19,8 +20,6 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: 'pixelate', label: 'Pixelate' },
   { value: 'spotlight', label: 'Spotlight' },
 ];
-// Side by side while both labels fit, one per row when not, never a wrapped label.
-const BUTTON = { flex: '1 1 0', minWidth: 'max-content' };
 const percent = (fraction: number) => Math.round(fraction * 100);
 const KIND_LABEL = Object.fromEntries(KINDS.map((k) => [k.value, k.label])) as Record<Kind, string>;
 // Strength shows as whole steps of the minimum: 1 is a light softening, 20 the heaviest.
@@ -140,9 +139,13 @@ function Field({
           if (event.key === 'Enter') event.currentTarget.blur();
         }}
         onBlur={(event) => {
-          const next = stageValueFromText(event.currentTarget.value, min, max);
-          if (next === undefined) event.currentTarget.value = String(value);
-          else if (next !== value) onCommit(next);
+          // Untouched text commits nothing, so a loaded value outside the editing limits (a cut
+          // one-frame mask) stays. After any entry the field shows the value kept: a clamp to the
+          // same value re-renders nothing, so set it here.
+          const text = event.currentTarget.value;
+          const next = stageValueFromText(text, min, max);
+          if (text.trim() !== String(value) && next !== undefined && next !== value) onCommit(next);
+          event.currentTarget.value = String(value);
         }}
       />
     </label>
@@ -279,18 +282,17 @@ export function MaskControls({
         />
       )}
       {/* ponytail: inline layout, as styles.css is outside this grant; move it there when touched */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>
-        <button type="button" className="secondary-button" style={BUTTON} onClick={add}>
-          Add mask
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+        <button type="button" className="text-button" style={{ fontSize: 8 }} onClick={add}>
+          <Plus size={13} /> Add mask
         </button>
         {selected && (
           <button
             type="button"
-            className="secondary-button"
-            style={BUTTON}
+            className="text-button danger"
             onClick={() => set(masks.filter((mask) => mask !== selected))}
           >
-            Remove mask
+            <Trash2 size={13} /> Remove mask
           </button>
         )}
       </div>
