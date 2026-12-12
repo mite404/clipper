@@ -185,4 +185,36 @@ describe('planTimecodeSync', () => {
       { clipId: 'wav', reason: 'link-disagrees' },
     ]);
   });
+
+  it('keeps a lone clip and a link whose ID looks like its key apart, in either selection order', () => {
+    // `#a` is a valid link ID, so it must not share a key with the unlinked clip `a`.
+    const a = clip('a', { track: 'v2' });
+    const b = clip('b', { track: 'v3', linkId: '#a', assetId: 'b' });
+    const timecodes = { a: tmcd(TEN), b: tmcd(TEN + 10) };
+    const expected = {
+      reference: 'cam',
+      moves: [
+        { clipId: 'a', start: 600, residual: 0 },
+        { clipId: 'b', start: 900, residual: 0 },
+      ],
+      unplaced: [],
+    };
+    expect(plan([REF, a, b], timecodes, { selected: ['cam', 'a', 'b'] })).toEqual(expected);
+    const reversed = plan([REF, a, b], timecodes, { selected: ['cam', 'b', 'a'] });
+    expect(reversed.moves).toEqual([...expected.moves].reverse());
+    expect(reversed.unplaced).toEqual([]);
+  });
+
+  it('leaves a whole link in place when any member is retimed', () => {
+    const lead = clip('lead', { linkId: 'L', assetId: 'cam2' });
+    const fast = clip('fast', { linkId: 'L', assetId: 'cam2', track: 'a1', speed: 2 });
+    expect(plan([REF, lead, fast], { cam2: tmcd(TEN) })).toEqual({
+      reference: 'cam',
+      moves: [],
+      unplaced: [
+        { clipId: 'lead', reason: 'retimed' },
+        { clipId: 'fast', reason: 'retimed' },
+      ],
+    });
+  });
 });

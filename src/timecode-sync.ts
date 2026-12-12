@@ -60,7 +60,8 @@ function recorded(clip: Clip, timecodes: Record<string, TimecodeResult>): number
 function linksOf(clips: Clip[], ref: Clip, selected: Clip[], at: Map<string, number>): Link[] {
   const links = new Map<string, Link>();
   for (const clip of [ref, ...selected]) {
-    const key = clip.linkId ?? `#${clip.id}`;
+    // Tagged, so a lone clip `a` and a link whose ID is `#a` never share a key.
+    const key = clip.linkId === undefined ? `clip:${clip.id}` : `link:${clip.linkId}`;
     if (links.has(key)) continue;
     const members = clip.linkId ? clips.filter((c) => c.linkId === clip.linkId) : [clip];
     const asked = (c: Clip) =>
@@ -70,15 +71,16 @@ function linksOf(clips: Clip[], ref: Clip, selected: Clip[], at: Map<string, num
   return [...links.values()];
 }
 
-// The links that would move, each refused when its members disagree, a member would leave the
-// timeline or one sits on a locked lane. Members without timecode ride with their link.
+// The links that would move, each refused whole when its members disagree, a member is retimed,
+// would leave the timeline or sits on a locked lane. Members without timecode ride with their link.
 function movesOf(links: Link[], locked: Track[], refuse: Refuse, rides: Refuse): Move[] {
   return links.flatMap(({ members, deltas }) => {
     if (deltas.size > 1) refuse(members, 'link-disagrees');
     const [delta = 0] = deltas;
     if (deltas.size !== 1 || delta === 0) return [];
     const landed = members.map((c) => ({ ...c, start: c.start + delta }));
-    if (landed.some((c) => c.start < 0)) refuse(members, 'before-start');
+    if (members.some((c) => (c.speed ?? 1) !== 1)) refuse(members, 'retimed');
+    else if (landed.some((c) => c.start < 0)) refuse(members, 'before-start');
     else if (landed.some((c) => c.start + c.duration > MAX_FRAMES)) refuse(members, 'past-end');
     else if (members.some((c) => locked.includes(c.track))) refuse(members, 'locked');
     else {
