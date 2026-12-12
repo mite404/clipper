@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { stage, TEXT, white } from './caption-pixels';
 
 async function openEditor(page: Page) {
   await page.goto('/');
@@ -16,6 +17,8 @@ const create = (page: Page) => page.getByRole('button', { name: 'Create captions
 const lane = (page: Page) => page.getByRole('button', { name: /^Select caption: / });
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo', exact: true });
 const playhead = (page: Page) => page.getByRole('slider', { name: 'Timeline playhead' });
+// Near-white pixels where bottom captions sit in the preview.
+const strip = async (page: Page) => (await white(page, await stage(page).screenshot())).count;
 
 async function save(page: Page) {
   const saved = page.waitForEvent('download');
@@ -65,6 +68,8 @@ test('a caption split with S is one Undo, and the captions are saved and reopene
 }) => {
   await openEditor(page);
   await withTranscript(page);
+  await playhead(page).fill('90');
+  const bare = await strip(page);
   await create(page).click();
   await expect(lane(page)).toHaveCount(2);
   await playhead(page).fill('60');
@@ -86,7 +91,10 @@ test('a caption split with S is one Undo, and the captions are saved and reopene
   });
   await expect(status(page)).toContainText('Project reopened');
   await expect(lane(page)).toHaveCount(3);
-  await expect(page.getByTestId('caption-canvas')).toBeVisible();
+  // The reopened captions are painted: the caption strip at 3 s gains text over the same frame
+  // before Create captions.
+  await playhead(page).fill('90');
+  await expect.poll(async () => (await strip(page)) - bare).toBeGreaterThan(TEXT);
 });
 
 test('Ctrl+S and Cmd+S with the caption lane focused are not a cut: nothing splits', async ({
