@@ -38,6 +38,7 @@ import {
   removeChapter,
   retitleChapter,
   shownChapters,
+  shownZooms,
   DEFAULT_TRACKS,
   insertClip,
   isVoice,
@@ -942,6 +943,22 @@ describe('chapters', () => {
     expect(chapterList(titled, 61)).toBe('00:00 Intro\n00:01 Setup');
     expect(chapterList(titled.slice(2), 61)).toBe('');
     expect(chapterList([], 60)).toBe('');
+  });
+});
+
+describe('shown zooms', () => {
+  const zoom = (id: string, start: number) => ({
+    id,
+    start,
+    duration: 120,
+    scale: 2,
+    x: 50,
+    y: 50,
+  });
+
+  it('hides those that start at or past the end, and keeps one that only ends past it', () => {
+    const zooms = [zoom('a', 0), zoom('b', 59), zoom('c', 60), zoom('d', 300)];
+    expect(shownZooms(zooms, 60).map((z) => z.id)).toEqual(['a', 'b']);
   });
 });
 

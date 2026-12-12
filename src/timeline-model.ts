@@ -245,6 +245,11 @@ export function shownChapters(chapters: Chapter[], duration: number): Chapter[] 
   return chapters.filter((chapter) => chapter.frame < duration);
 }
 
+/** The zooms a sequence of `duration` frames shows: those that start past its end stay in the file. */
+export function shownZooms(zooms: Zoom[], duration: number): Zoom[] {
+  return zooms.filter((zoom) => zoom.start < duration);
+}
+
 /**
  * The shown chapters as a YouTube-style list, one `mm:ss Title` per line. The first chapter must
  * start at 00:00 there, so a list that does not begins with `00:00 Start`. Empty without chapters.

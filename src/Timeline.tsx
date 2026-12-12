@@ -54,6 +54,7 @@ import {
   rulerMarks,
   snapFrame,
   chapterId,
+  shownZooms,
   clock,
   driftText,
   linkDelta,
@@ -1111,7 +1112,8 @@ function ZoomBlock({
   );
 }
 
-// The zoom row's lane: one block per zoom, or a hint while there are none.
+// The zoom row's lane: one block per zoom the sequence reaches, or a hint while there are none.
+// A zoom past the end stays in `zooms`, so a drag still sees the whole list, but is not drawn.
 function ZoomLane({
   zooms,
   duration,
@@ -1129,9 +1131,10 @@ function ZoomLane({
   onResize?: (id: string, edge: 'left' | 'right', frame: number) => void;
   onRamp?: ZoomEdits['ramp'];
 }) {
+  const shown = shownZooms(zooms, duration);
   return (
     <div className="zoom-lane timeline-lane">
-      {zooms.map((zoom) => (
+      {shown.map((zoom) => (
         <ZoomBlock
           key={zoom.id}
           zoom={zoom}
@@ -1144,7 +1147,7 @@ function ZoomLane({
           onRamp={onRamp}
         />
       ))}
-      {!zooms.length && <span className="lane-hint">Add a zoom to bring the details closer</span>}
+      {!shown.length && <span className="lane-hint">Add a zoom to bring the details closer</span>}
     </div>
   );
 }
