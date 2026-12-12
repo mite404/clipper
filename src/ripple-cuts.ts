@@ -1,5 +1,6 @@
 import { followCaptions } from './caption-edit';
 import type { FrameRange } from './derive';
+import { validateMask } from './masks';
 import type { Edit } from './project';
 import { splitLinked, ZOOM_LIMITS } from './timeline-model';
 
@@ -35,6 +36,16 @@ function removeOne(edit: Edit, { start, end }: FrameRange): Edit {
       ? []
       : [{ ...zoom, start: Math.min(zoom.start, start), duration: kept }];
   });
+  // Masks shrink like zooms but keep every frame left, however few: never grown over other footage.
+  const masks = (edit.masks ?? []).flatMap((mask) => {
+    const maskEnd = mask.start + mask.duration;
+    if (maskEnd <= start) return [mask];
+    if (mask.start >= end) return [{ ...mask, start: mask.start - gap }];
+    const kept = Math.max(0, start - mask.start) + Math.max(0, maskEnd - end);
+    return kept
+      ? [validateMask({ ...mask, start: Math.min(mask.start, start), duration: kept })]
+      : [];
+  });
   const chapters = edit.chapters
     ?.map((c) =>
       c.frame >= end
@@ -44,14 +55,16 @@ function removeOne(edit: Edit, { start, end }: FrameRange): Edit {
           : c,
     )
     .filter((c, i, list) => i === 0 || c.frame !== list[i - 1].frame);
-  return { ...edit, clips, zooms, ...(chapters && { chapters }) };
+  const { masks: _masks, ...rest } = edit;
+  return { ...rest, clips, zooms, ...(chapters && { chapters }), ...(masks.length && { masks }) };
 }
 
 /**
  * The edit with `ranges` of the timeline taken out of every track, the rest moving up to close
  * each gap. Clips are cut at the range edges, linked pieces together; a zoom that spans or
  * overlaps a range shrinks to what lies outside it, and is dropped when under the minimum length;
- * a chapter inside a range moves to its start, and where two land on one frame the earlier stays.
+ * a mask is cut the same way but kept exactly, down to one frame, and dropped only when nothing
+ * is left; a chapter inside a range moves to its start, and where two land on one frame the earlier stays.
  * Captions follow their clips. The ranges may come in any order and overlap or touch; empty and
  * reversed ones do nothing. Locks are not checked: that is the caller's.
  * @throws {RangeError} When a range is not whole frames from 0 and finite.

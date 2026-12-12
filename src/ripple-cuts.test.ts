@@ -207,6 +207,46 @@ describe('rippleRemove zooms and chapters', () => {
   });
 });
 
+describe('rippleRemove masks', () => {
+  const mask = (id: string, start: number, duration: number) =>
+    ({
+      id,
+      kind: 'solid',
+      start,
+      duration,
+      x: 0.1,
+      y: 0.1,
+      width: 0.5,
+      height: 0.5,
+      opacity: 1,
+    }) as const;
+  const spans = (out: Edit) => out.masks?.map((m) => [m.id, m.start, m.duration]);
+
+  it('shortens a mask the range cuts through, so it still covers what it covered on both sides', () => {
+    expect(
+      spans(rippleRemove(edit({ masks: [mask('m', 30, 30)] }), [{ start: 40, end: 50 }])),
+    ).toEqual([['m', 30, 20]]);
+  });
+
+  it('drops a mask wholly inside the range, moves a later one up and keeps an earlier one', () => {
+    const masks = [mask('before', 0, 20), mask('inside', 42, 6), mask('after', 70, 30)];
+    expect(spans(rippleRemove(edit({ masks }), [{ start: 40, end: 50 }]))).toEqual([
+      ['before', 0, 20],
+      ['after', 60, 30],
+    ]);
+  });
+
+  it('keeps a mask cut to one frame exactly, and leaves no field when none is left', () => {
+    // [35, 41) loses 40..49: frames 35 to 40 stay covered, none of the footage after the cut.
+    expect(
+      spans(rippleRemove(edit({ masks: [mask('edge', 35, 6)] }), [{ start: 36, end: 50 }])),
+    ).toEqual([['edge', 35, 1]]);
+    expect(
+      'masks' in rippleRemove(edit({ masks: [mask('gone', 40, 6)] }), [{ start: 40, end: 50 }]),
+    ).toBe(false);
+  });
+});
+
 describe('rippleRemove captions', () => {
   const sources = [
     {

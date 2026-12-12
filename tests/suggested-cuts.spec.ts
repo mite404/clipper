@@ -161,3 +161,37 @@ test('an audible voice clip with no transcript blocks the cuts over it until it 
   await page.getByRole('button', { name: 'Mute Voice 2', exact: true }).click();
   await expect(rows(page)).toHaveCount(2);
 });
+
+test('Apply cuts a mask the cut runs through and moves a later one up with its footage', async ({
+  page,
+}) => {
+  const mask = (id: string, start: number, duration: number) => ({
+    id,
+    kind: 'solid',
+    start,
+    duration,
+    x: 0.1,
+    y: 0.1,
+    width: 0.5,
+    height: 0.5,
+    opacity: 1,
+  });
+  await withTranscript(page, (file) => {
+    Object.assign(file, {
+      version: 6,
+      tracks: DEFAULT_TRACKS,
+      masks: [mask('through', 20, 120), mask('later', 150, 30)],
+    });
+  });
+  await rows(page)
+    .first()
+    .getByRole('button', { name: /^Apply cut/ })
+    .click();
+  await expect(status(page)).toContainText('Removed 1 cut, 81 frames');
+  // Frames 36 to 116 are gone: 16 frames before the cut and 23 after it stay covered.
+  const masks = ((await save(page)) as Saved & { masks: ReturnType<typeof mask>[] }).masks;
+  expect(masks.map((m) => [m.id, m.start, m.duration])).toEqual([
+    ['through', 20, 39],
+    ['later', 69, 30],
+  ]);
+});
