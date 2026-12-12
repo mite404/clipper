@@ -15,7 +15,14 @@ import {
 import { Search } from 'lucide-react';
 import { useRef, type Ref } from 'react';
 
-type EditorCommand = { id: string; label: string; disabled?: boolean; run: () => void };
+type EditorCommand = {
+  id: string;
+  label: string;
+  /** The key that runs it outside the menu, shown beside its label. */
+  key?: string;
+  disabled?: boolean;
+  run: () => void;
+};
 
 const styles = `
   .command-menu {
@@ -57,7 +64,7 @@ const styles = `
   }
   .command-menu-search input::placeholder { color: var(--muted-foreground); }
   .command-menu-list { margin-top: 6px; max-height: min(260px, 50dvh); overflow-y: auto; }
-  .command-menu-item { padding: 9px 10px; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
+  .command-menu-item { padding: 9px 10px; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; display: flex; justify-content: space-between; gap: 12px; }
   .command-menu-item[data-highlighted] { background: var(--accent); box-shadow: inset 2px 0 var(--green); }
   .command-menu-item[aria-disabled='true'], .command-menu-empty { color: var(--muted-foreground); }
   .command-menu-empty:not(:empty) { padding: 16px 10px; }
@@ -131,9 +138,10 @@ export function CommandMenu({
           </div>
           <CommandEmpty className="command-menu-empty">No matching commands</CommandEmpty>
           <CommandList className="command-menu-list">
-            {commands.map(({ id, label, disabled }) => (
+            {commands.map(({ id, label, key, disabled }) => (
               <CommandItem key={id} value={id} disabled={disabled} className="command-menu-item">
                 {label}
+                {key && <kbd>{key}</kbd>}
               </CommandItem>
             ))}
           </CommandList>

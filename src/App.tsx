@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -140,6 +141,18 @@ import { useMeterLevel } from './audio-meter';
 import { BackgroundImageControl } from './BackgroundImage';
 import { classifyChange, isCursorStep, sameCursor, type Gesture, type UndoStep } from './history';
 import { PREVIEW_DIVISORS, savePreviewQuality, savedPreviewQuality } from './preview-quality';
+import {
+  ACTIONS,
+  actionName,
+  DEFAULT_BINDINGS,
+  defaultKey,
+  keyName,
+  press,
+  saveBindings,
+  savedBindings,
+  type ActionId,
+  type Bindings,
+} from './shortcuts';
 import type { StepRange } from '@ui-sdk/core/number';
 import { CameraRadius } from './CameraRadius';
 import { scrub } from './scrub';
@@ -822,6 +835,100 @@ export function SourceMonitor({
       </div>
       {transcript && <TranscriptPanel {...transcript} onSeek={onTime} />}
     </section>
+  );
+}
+
+// The Shortcuts dialog in order: an action a person can move, or a fixed key and what it does.
+const SHORTCUT_ROWS: (ActionId | [string, string])[] = [
+  'rewind',
+  'pause',
+  'play',
+  ['Space', 'Play / pause · also from sliders, menus, checkboxes and file buttons'],
+  ['Enter', 'Toggle a focused checkbox or open a focused menu'],
+  ['← / →', 'Step one frame'],
+  'select-tool',
+  'razor-tool',
+  [MAC ? '⌘ K' : 'Alt K', 'Cut every unlocked track at the playhead'],
+  'zoom',
+  ['↑ / ↓', 'Playhead to the previous / next edit point · from the timeline'],
+  'select-clip',
+  'trim-start',
+  'trim-end',
+  'chapter',
+  'zoom-out',
+  'zoom-in',
+  'zoom-fit',
+  'mark-in',
+  'mark-out',
+  ['Delete', 'Remove selected clip, zoom or track · only from the timeline'],
+  ['⌘ / Ctrl Z', 'Undo last edit'],
+];
+
+// The Shortcuts dialog's rows. An action's key is a button: click it, then press the new key.
+// Escape keeps the old one; a taken or modified key is refused with the reason.
+function ShortcutRows({
+  bindings,
+  onBindings,
+}: {
+  bindings: Bindings;
+  onBindings: (bindings: Bindings) => void;
+}) {
+  const [listening, setListening] = useState<ActionId>();
+  const [message, setMessage] = useState('');
+  const take = (id: ActionId, event: ReactKeyboardEvent) => {
+    const result = press(bindings, id, event);
+    if (!result) return;
+    // Also keeps Escape from closing the dialog and Space or Enter from clicking the button.
+    event.preventDefault();
+    setMessage(result.message);
+    if (result.bindings) onBindings(result.bindings);
+    if (result.done) setListening(undefined);
+  };
+  return (
+    <>
+      {SHORTCUT_ROWS.map((row) => {
+        if (typeof row !== 'string')
+          return (
+            <div className="shortcut-row" key={row[0]}>
+              <kbd>{row[0]}</kbd>
+              <span>{row[1]}</span>
+            </div>
+          );
+        const waiting = listening === row;
+        return (
+          <div className="shortcut-row" key={row}>
+            <button
+              type="button"
+              className="shortcut-key"
+              aria-label={`Change key for ${actionName(row)}`}
+              aria-pressed={waiting}
+              onClick={() => {
+                setListening(row);
+                setMessage(`Press the new key for ${actionName(row)}, or Escape to keep it.`);
+              }}
+              onKeyDown={waiting ? (event) => take(row, event) : undefined}
+              onBlur={() => waiting && setListening(undefined)}
+            >
+              <kbd>{waiting ? '…' : keyName(bindings[row])}</kbd>
+            </button>
+            <span>{ACTIONS.find((action) => action.id === row)!.label}</span>
+          </div>
+        );
+      })}
+      <div className="shortcut-reset">
+        <p role="status">{message}</p>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            onBindings(DEFAULT_BINDINGS);
+            setMessage('Every action is back on its default key.');
+          }}
+        >
+          Reset all
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -1768,6 +1875,7 @@ export function App() {
   const [mixer, setMixer] = useState(false);
   const [message, setMessage] = useState('Ready for your next story.');
   const [help, setHelp] = useState(false);
+  const [bindings, setBindings] = useState(savedBindings);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const commandOpener = useRef<HTMLElement | undefined>(undefined);
   const commandTrigger = useRef<HTMLButtonElement>(null);
@@ -2719,7 +2827,7 @@ export function App() {
       // behind it must not move.
       if (target?.closest('[role="dialog"][aria-modal="true"]')) return;
       if (document.querySelector('dialog:modal')) return;
-      const key = event.key.toLowerCase();
+      let key = event.key.toLowerCase();
       // Checkboxes and menus keep their own keys but give Space to transport. Enter replaces
       // their Space action: it toggles a checkbox and opens a menu, whose arrow keys still work
       // where showPicker is unavailable. A slider keeps only its movement keys, so a scrubbed
@@ -2786,6 +2894,8 @@ export function App() {
         }
         return;
       }
+      // From here on a key stands for the default of the action it holds; see shortcuts.ts.
+      key = defaultKey(bindings, key);
       if (key === 'b') {
         if (event.repeat || event.shiftKey) return;
         event.preventDefault();
@@ -2867,6 +2977,7 @@ export function App() {
     removeSelected,
     undo,
     help,
+    bindings,
     commandMenuOpen,
     busy,
     exportProgress,
@@ -3491,7 +3602,13 @@ export function App() {
               openExport();
             }}
             commands={[
-              { id: 'undo', label: 'Undo', disabled: !canUndo, run: undo },
+              {
+                id: 'undo',
+                label: 'Undo',
+                key: MAC ? '⌘ Z' : 'Ctrl Z',
+                disabled: !canUndo,
+                run: undo,
+              },
               {
                 id: 'split',
                 label: 'Split selected clip',
@@ -3547,6 +3664,18 @@ export function App() {
                 run: () => {
                   exportAfterCommands.current = true;
                 },
+              },
+              {
+                id: 'razor-tool',
+                label: 'Razor tool',
+                key: keyName(bindings['razor-tool']),
+                run: () => setTool('razor'),
+              },
+              {
+                id: 'select-tool',
+                label: 'Selection tool',
+                key: keyName(bindings['select-tool']),
+                run: () => setTool('select'),
               },
             ]}
           />
@@ -3874,7 +4003,7 @@ export function App() {
                 <IconButton
                   label="Selection tool"
                   aria-pressed={tool === 'select'}
-                  aria-keyshortcuts="V"
+                  aria-keyshortcuts={keyName(bindings['select-tool'])}
                   onClick={() => setTool('select')}
                 >
                   <MousePointer2 size={14} />
@@ -3882,7 +4011,7 @@ export function App() {
                 <IconButton
                   label="Razor tool"
                   aria-pressed={tool === 'razor'}
-                  aria-keyshortcuts="C"
+                  aria-keyshortcuts={keyName(bindings['razor-tool'])}
                   onClick={() => setTool('razor')}
                 >
                   <Slice size={14} />
@@ -3913,7 +4042,7 @@ export function App() {
                 title="Create a 4-second cursor zoom at the playhead (B)"
                 onClick={addZoom}
               >
-                <ZoomIn size={15} /> Add zoom <kbd>B</kbd>
+                <ZoomIn size={15} /> Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
               </button>
               <button
                 className="text-button caption-action"
@@ -4039,7 +4168,8 @@ export function App() {
           )}
           <div className="sequence-footer">
             <span>
-              <kbd>J</kbd> Rewind <kbd>K</kbd> Pause <kbd>L</kbd> Play / faster
+              <kbd>{keyName(bindings.rewind)}</kbd> Rewind <kbd>{keyName(bindings.pause)}</kbd>{' '}
+              Pause <kbd>{keyName(bindings.play)}</kbd> Play / faster
             </span>
             <span>Frame-accurate</span>
           </div>
@@ -4163,7 +4293,7 @@ export function App() {
               title="Create a 4-second cursor zoom at the playhead (B)"
               onClick={addZoom}
             >
-              Add zoom <kbd>B</kbd>
+              Add zoom <kbd>{keyName(bindings.zoom)}</kbd>
             </button>
             <p className="cursor-note">
               Create one 4-second zoom at the playhead. No tracking required.
@@ -4277,29 +4407,13 @@ export function App() {
       >
         <h2>Stay in the flow.</h2>
         <p>Keyboard shortcuts for the cutting room.</p>
-        {[
-          ['J', 'Rewind · repeat for 2× / 4× (silent)'],
-          ['K', 'Pause'],
-          ['L', 'Play · repeat for 2× / 4×'],
-          ['Space', 'Play / pause · also from sliders, menus, checkboxes and file buttons'],
-          ['Enter', 'Toggle a focused checkbox or open a focused menu'],
-          ['← / →', 'Step one frame'],
-          ['V / C', 'Selection tool / Razor tool (hover to preview the cut frame, click to cut)'],
-          [MAC ? '⌘ K' : 'Alt K', 'Cut every unlocked track at the playhead'],
-          ['B', 'Create zoom at playhead (4 seconds)'],
-          ['↑ / ↓', 'Playhead to the previous / next edit point · from the timeline'],
-          ['X', 'Select the clip under the playhead (the selected track, else the topmost video)'],
-          ['[ / ]', "Trim the selected clip's start / end to the playhead · no ripple"],
-          ['M', 'Mark a chapter at the playhead · Delete removes the selected one'],
-          ['- / =', 'Zoom the timeline out / in · changes the display only, never a clip'],
-          ['Delete', 'Remove selected clip, zoom or track · only from the timeline'],
-          ['⌘ / Ctrl Z', 'Undo last edit'],
-        ].map(([key, text]) => (
-          <div className="shortcut-row" key={key}>
-            <kbd>{key}</kbd>
-            <span>{text}</span>
-          </div>
-        ))}
+        <ShortcutRows
+          bindings={bindings}
+          onBindings={(next) => {
+            setBindings(next);
+            saveBindings(next);
+          }}
+        />
         <button className="save-button" onClick={() => setHelp(false)}>
           Back to editing
         </button>
