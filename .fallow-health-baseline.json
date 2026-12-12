@@ -12,7 +12,7 @@
         "count": 1
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "src/Editor.stories.tsx": {
@@ -59,11 +59,6 @@
         "count": 1
       },
       "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/App.tsx\u0000importFiles": {
-      "crap_moderate": {
         "count": 1
       }
     },

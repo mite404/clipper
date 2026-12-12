@@ -69,6 +69,7 @@ import {
   readBackgroundImage,
   readMedia,
   unreadableNamesake,
+  type ReadOptions,
 } from './media';
 import { ClipHideMenu, CREATE, Timeline } from './Timeline';
 import { SyncDialog } from './SyncDialog';
@@ -205,6 +206,7 @@ import {
 import { useMediaDrawer } from './useMediaDrawer';
 import { PanelResizeHandle, usePanelLayout } from './PanelResizeHandle';
 import { AgentPanel } from './AgentPanel';
+import { ImportProgressStrip, createImportStore, type ImportStore } from './ImportProgress';
 import { cancelForOpen, timelineLines, useSession } from './agent';
 import { Timecode, createFrameStore, useFrame, withFrame } from './frame-store';
 import { mixAt, playSlices, stopSlices } from './scrub-audio';
@@ -275,10 +277,16 @@ const placeAsset = (library: Asset[], { imported, replaces }: Imported): Asset[]
 
 // A file named like a source that can no longer be read replaces it and keeps its id, so the clips
 // cut from it work again. It is refused when those clips would not fit the new file.
-async function importOne(file: File, library: Asset[], edit: Edit): Promise<Imported> {
+async function importOne(
+  file: File,
+  library: Asset[],
+  edit: Edit,
+  options: ReadOptions,
+): Promise<Imported> {
   const replaces = (await unreadableNamesake(library, file.name)) ?? null;
-  if (!replaces) return { imported: await readMedia(file, file.name), replaces };
-  const imported = await readMedia(file, file.name, replaces.id, replaces.cursor);
+  if (!replaces)
+    return { imported: await readMedia(file, file.name, undefined, undefined, options), replaces };
+  const imported = await readMedia(file, file.name, replaces.id, replaces.cursor, options);
   try {
     validateSources(edit, placeAsset(library, { imported, replaces }));
   } catch (error) {
@@ -286,6 +294,65 @@ async function importOne(file: File, library: Asset[], edit: Edit): Promise<Impo
     throw error;
   }
   return { imported, replaces };
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : 'Unsupported file.');
+
+// What one picked file came to: read, refused with a reason, or cut short by Cancel.
+type Outcome = { done: Imported } | { failed: string } | 'cancelled';
+
+async function importFile(
+  file: File,
+  position: number,
+  library: Asset[],
+  edit: Edit,
+  importing: ImportStore,
+  signal: AbortSignal,
+): Promise<Outcome> {
+  if (signal.aborted) return 'cancelled';
+  importing.report(position, file.name, 0); // names the file before its first decoded buffer
+  try {
+    const onProgress = (ratio: number) => importing.report(position, file.name, ratio);
+    return { done: await importOne(file, library, edit, { signal, onProgress }) };
+  } catch (error) {
+    if (signal.aborted) return 'cancelled';
+    return { failed: `Could not import ${file.name}. ${reason(error)}` };
+  }
+}
+
+/**
+ * Reads the picked files one at a time, handing each to `onImported` as it lands. Cancel stops at
+ * the file being read and keeps the ones before it.
+ */
+async function importAll(
+  files: File[],
+  io: {
+    library: Asset[];
+    edit: () => Edit;
+    importing: ImportStore;
+    onImported: (result: Imported) => void;
+  },
+) {
+  const signal = io.importing.begin(files.length);
+  const results: Imported[] = [];
+  const failures: string[] = [];
+  let library = io.library;
+  let cancelled = false;
+  for (const [position, file] of files.entries()) {
+    const outcome = await importFile(file, position, library, io.edit(), io.importing, signal);
+    if (outcome === 'cancelled') {
+      cancelled = true;
+      break;
+    }
+    if ('failed' in outcome) failures.push(outcome.failed);
+    else {
+      library = placeAsset(library, outcome.done);
+      io.onImported(outcome.done);
+      results.push(outcome.done);
+    }
+  }
+  io.importing.end();
+  return { results, failures, cancelled, library };
 }
 
 // A still owns timeline time, not a decoded source range. Match the portable 24-hour ceiling.
@@ -3134,36 +3201,38 @@ export function App() {
     trimSelected,
     jumpEdit,
   ]);
-  const importFiles = async (files: FileList) => {
-    setBusy(true);
-    const results: Imported[] = [];
-    const failures: string[] = [];
-    let library = assetsRef.current; // the library as it will be once the state updates below land
-    for (const file of Array.from(files)) {
-      try {
-        const result = await importOne(file, library, editRef.current);
-        library = placeAsset(library, result);
-        setAssets((previous) => placeAsset(previous, result));
-        setSourceId(result.imported.id);
-        results.push(result);
-      } catch (error) {
-        failures.push(
-          `Could not import ${file.name}. ${error instanceof Error ? error.message : 'Unsupported file.'}`,
-        );
-      }
-    }
-    const relinked = results.flatMap(({ replaces }) => (replaces ? [replaces] : [])); // → Asset[]
-    // The old URLs go once React has swapped the new assets in.
-    setTimeout(() => relinked.forEach((old) => URL.revokeObjectURL(old.url)), 0);
-    // One message after the loop, so a success cannot overwrite the failures before them.
-    const summary = importSummary(
-      results.length - relinked.length,
-      relinked.map((old) => old.name),
-      [...failures, librarySizeWarning(library)],
-    );
-    if (summary) setMessage(summary);
-    setBusy(false);
-  };
+  const [importing] = useState(createImportStore);
+  const importFiles = useCallback(
+    async (picked: FileList) => {
+      setBusy(true);
+      const files = Array.from(picked);
+      const { results, failures, cancelled, library } = await importAll(files, {
+        library: assetsRef.current, // the library as it will be once the state updates below land
+        edit: () => editRef.current,
+        importing,
+        onImported: (result) => {
+          setAssets((previous) => placeAsset(previous, result));
+          setSourceId(result.imported.id);
+        },
+      });
+      const relinked = results.flatMap(({ replaces }) => (replaces ? [replaces] : [])); // → Asset[]
+      // The old URLs go once React has swapped the new assets in.
+      setTimeout(() => relinked.forEach((old) => URL.revokeObjectURL(old.url)), 0);
+      // One message after the loop, so a success cannot overwrite the failures before them.
+      const summary = importSummary(
+        results.length - relinked.length,
+        relinked.map((old) => old.name),
+        [
+          ...failures,
+          cancelled ? `Import cancelled. ${results.length} of ${files.length} imported.` : null,
+          librarySizeWarning(library),
+        ],
+      );
+      if (summary) setMessage(summary);
+      setBusy(false);
+    },
+    [importing],
+  );
   // The source range onto the header targets as one undo step; a picture and its sound inserted
   // together are one link.
   const insert = useCallback(
@@ -3559,7 +3628,7 @@ export function App() {
         />
       </MediaLibrary>
     ),
-    [assets, asset, sourceId, busy, edit.tracks, place, sourceLane],
+    [assets, asset, sourceId, busy, edit.tracks, place, sourceLane, importFiles],
   );
   const sourceView = useMemo(
     () => (
@@ -3875,6 +3944,7 @@ export function App() {
           </button>
         </div>
       )}
+      <ImportProgressStrip importing={importing} />
       {readyVideo && (
         <div className="export-progress export-ready" role="status">
           <Check size={14} className="export-ready-check" />

@@ -1,4 +1,11 @@
-import { ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input } from 'mediabunny';
+import {
+  ALL_FORMATS,
+  AudioBufferSink,
+  BlobSource,
+  CanvasSink,
+  Input,
+  type InputAudioTrack,
+} from 'mediabunny';
 import { FPS } from './timeline-model';
 import { validateCursorImages, type CursorTrack } from './cursor';
 import type { Transcript } from './transcribe';
@@ -144,14 +151,52 @@ export async function readBackgroundImage(file: File): Promise<Asset> {
   throw new Error('Choose a PNG, JPEG or WebP image.');
 }
 
+/** What a long read reports to and takes from its caller. */
+export type ReadOptions = {
+  /** Aborting stops the read at its next audio buffer; nothing is kept. */
+  signal?: AbortSignal;
+  /** The part of the audio decoded so far, 0 to 1. */
+  onProgress?: (ratio: number) => void;
+};
+
+// The loudest sample in each waveform bin, decoded buffer by buffer.
+async function readPeaks(
+  audio: InputAudioTrack,
+  peaks: Float32Array,
+  durationSeconds: number,
+  { signal, onProgress }: ReadOptions,
+): Promise<void> {
+  let sliceStart = performance.now();
+  for await (const { buffer, timestamp } of new AudioBufferSink(audio).buffers()) {
+    signal?.throwIfAborted();
+    // Decoded buffers arrive as microtasks, which starve rendering and clicks: yield to the event
+    // loop every 30 ms so the progress bar paints and Cancel can be pressed.
+    if (performance.now() - sliceStart > 30) {
+      await new Promise((resolve) => setTimeout(resolve));
+      signal?.throwIfAborted();
+      sliceStart = performance.now();
+    }
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) {
+        const bin = Math.floor((timestamp + i / buffer.sampleRate) * WAVE_RATE);
+        if (bin >= 0 && bin < peaks.length) peaks[bin] = Math.max(peaks[bin], Math.abs(samples[i]));
+      }
+    }
+    onProgress?.(Math.min(1, timestamp / durationSeconds));
+  }
+}
+
 /** Read metadata and decoded waveform locally. No media is uploaded.
- * @throws When the container or media codec cannot be decoded by this browser.
+ * @throws When the container or media codec cannot be decoded by this browser, or the abort
+ * itself when `options.signal` is aborted before the read ends.
  */
 export async function readMedia(
   file: Blob,
   name: string,
   id: string = crypto.randomUUID(),
   cursor?: CursorTrack,
+  options: ReadOptions = {},
 ): Promise<Asset> {
   await validateCursorImages(cursor);
   const mime = imageMime(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
@@ -172,17 +217,9 @@ export async function readMedia(
     if (audio) {
       if (!(await audio.canDecode()))
         throw new Error('The audio codec is not supported in this browser.');
-      for await (const { buffer, timestamp } of new AudioBufferSink(audio).buffers()) {
-        for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-          const samples = buffer.getChannelData(channel);
-          for (let i = 0; i < samples.length; i++) {
-            const bin = Math.floor((timestamp + i / buffer.sampleRate) * WAVE_RATE);
-            if (bin >= 0 && bin < peaks.length)
-              peaks[bin] = Math.max(peaks[bin], Math.abs(samples[i]));
-          }
-        }
-      }
+      await readPeaks(audio, peaks, durationSeconds, options);
     }
+    options.signal?.throwIfAborted();
     if (video && !(await video.canDecode()))
       throw new Error('The video codec is not supported in this browser.');
     let thumbnail = '';
