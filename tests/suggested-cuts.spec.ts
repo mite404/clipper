@@ -1,9 +1,19 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { DEFAULT_TRACKS } from '../src/timeline-model';
 
 type Saved = {
+  version: number;
   media: { id: string; transcript?: unknown }[];
-  clips: { id: string; track: string; start: number; duration: number }[];
+  tracks: unknown;
+  clips: {
+    id: string;
+    assetId?: string;
+    track: string;
+    start: number;
+    duration: number;
+    offset?: number;
+  }[];
 };
 
 const status = (page: Page) => page.locator('.app-footer [role="status"]');
@@ -19,8 +29,9 @@ async function save(page: Page) {
 
 // Reopens the demo with a transcript on its voice source: speech, a filler beside a silence
 // (frames 36 to 117), more speech, and a second silence (frames 153 to 237).
-async function withTranscript(page: Page) {
+async function withTranscript(page: Page, tweak?: (file: Saved) => void) {
   const file = await save(page);
+  tweak?.(file);
   file.media.find((m) => m.id === 'voice')!.transcript = {
     model: 'whisper-tiny.en@794207f',
     segments: [
@@ -123,4 +134,30 @@ test('a muted voice track offers nothing', async ({ page }) => {
   await page.getByRole('button', { name: 'Mute Voiceover', exact: true }).click();
   await expect(section(page)).toContainText('Transcribe a voice source');
   await expect(page.locator('.cut-band')).toHaveCount(0);
+});
+
+test('an audible voice clip with no transcript blocks the cuts over it until it is muted', async ({
+  page,
+}) => {
+  await withTranscript(page, (file) => {
+    // A second registered voice track makes the file version 4.
+    file.version = 4;
+    file.tracks = [
+      ...DEFAULT_TRACKS,
+      { id: 'voice2', label: 'Voice 2', kind: 'audio', gain: 1, voice: true },
+    ];
+    file.clips.push({
+      id: 'v2',
+      assetId: 'music',
+      track: 'voice2',
+      start: 0,
+      duration: 360,
+      offset: 0,
+    });
+  });
+  // Its speech is unknown, so none of the first voice's silences may be cut out from under it.
+  await expect(section(page)).toContainText('No fillers or silences found');
+  await expect(rows(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Mute Voice 2', exact: true }).click();
+  await expect(rows(page)).toHaveCount(2);
 });

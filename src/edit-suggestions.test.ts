@@ -256,6 +256,14 @@ describe('timelineCuts', () => {
     sources: Parameters<typeof timelineCuts>[1] = [{ id: 'talk', transcript: talk }],
   ) => timelineCuts(clips, sources, PAD);
 
+  it('ignores a malformed transcript on a source no clip uses', () => {
+    const unused = { id: 'unused', transcript: { segments: [seg(3, 1)] } };
+    expect(cuts([clip('a')], [{ id: 'talk', transcript: talk }, unused])).toEqual(
+      cuts([clip('a')]),
+    );
+    expect(() => cuts([clip('a', { assetId: 'unused' })], [unused])).toThrow(RangeError);
+  });
+
   it('rounds a cut inward to whole frames and keeps its reasons', () => {
     expect(cuts([clip('a')])).toEqual([{ clipId: 'a', start: 43, end: 97, reasons: ['silence'] }]);
     const filler = { segments: [seg(0, 1, 'hi'), seg(1, 1.5, 'um'), seg(1.5, 2.5, 'ok')] };
@@ -340,6 +348,65 @@ describe('voiceCuts', () => {
     ]);
   });
 
+  it('blocks the whole span of an audible voice clip with no transcript, as possible speech', () => {
+    const clips = [clip('a', 'voice', 'talk'), clip('c', 'voice2', 'untranscribed')];
+    expect(found(clips)).toEqual([]);
+    // A shorter one blocks only what it covers, and a muted one nothing.
+    const part = { ...clips[1], start: 60, duration: 30 };
+    expect(found([clips[0], part])).toEqual([[33, 60, 'silence']]);
+    expect(found(clips, ['voice2'])).toEqual([[33, 87, 'silence']]);
+  });
+
+  it('blocks a transcribed clip only where it speaks, not past where its speech ends', () => {
+    const short = { id: 'short', transcript: { segments: [seg(0, 0.5, 'hi')] } };
+    const clips = [clip('a', 'voice', 'talk'), clip('b', 'voice2', 'short')];
+    const cuts = voiceCuts(clips, tracks, [], [], [...sources, short]);
+    expect(cuts.map((c) => [c.start, c.end, ...c.reasons])).toEqual([[33, 87, 'silence']]);
+    // Its own speech still blocks, padding included: 0 to 0.5 s and 0.1 s of margin is frame 18.
+    const late = { id: 'late', transcript: { segments: [seg(1.5, 2, 'hi')] } };
+    const over = voiceCuts(
+      [clips[0], clip('b', 'voice2', 'late')],
+      tracks,
+      [],
+      [],
+      [...sources, late],
+    );
+    expect(over.map((c) => [c.start, c.end])).toEqual([
+      [33, 42],
+      [63, 87],
+    ]);
+  });
+
+  it('does not block on another clip filler, which is a cut itself', () => {
+    const filler = { id: 'f', transcript: { segments: [seg(0, 1, 'hi'), seg(1.5, 2, 'um')] } };
+    const clips = [clip('a', 'voice', 'talk'), clip('b', 'voice2', 'f')];
+    const cuts = voiceCuts(clips, tracks, [], [], [...sources, filler]);
+    expect(cuts.map((c) => [c.start, c.end, ...c.reasons])).toEqual([
+      [33, 87, 'filler', 'silence'],
+    ]);
+  });
+
+  it('blocks only inside the span of the clip that speaks, not where its source maps outside', () => {
+    const where = (f: Partial<Clip>, from: number, to: number) => {
+      const source = { id: 'x', transcript: { segments: [seg(from, to, 'hi')] } };
+      const clips = [clip('a', 'voice', 'talk'), { ...clip('b', 'voice2', 'x'), ...f }];
+      return voiceCuts(clips, tracks, [], [], [...sources, source]).map((c) => [c.start, c.end]);
+    };
+    // Speech after the clip's retained source maps past its end, over the cut: not blocked.
+    expect(where({ start: 0, duration: 30, offset: 60 }, 3.5, 4)).toEqual([[33, 87]]);
+    // Speech from before its start maps before it: only the part inside it blocks.
+    expect(where({ start: 40, duration: 30, offset: 60 }, 1.5, 2.5)).toEqual([
+      [33, 40],
+      [58, 87],
+    ]);
+  });
+
+  it('does not let a clip on a non-voice track block, transcribed or not', () => {
+    expect(found([clip('a', 'voice', 'talk'), clip('m', 'music', 'untranscribed')])).toEqual([
+      [33, 87, 'silence'],
+    ]);
+  });
+
   it('is empty without a transcript', () => {
     expect(voiceCuts([clip('a', 'voice', 'talk')], tracks, [], [], [{ id: 'talk' }])).toEqual([]);
   });
@@ -360,6 +427,12 @@ describe('suggestedCuts', () => {
       cuts: [],
       state: 'unreadable',
     });
+  });
+
+  it('is not unreadable because of a malformed transcript on an unused source', () => {
+    const bad = { id: 'unused', transcript: { segments: [{ start: 3, end: 1, text: 'x' }] } };
+    const talk = { segments: [seg(0, 1, 'hello'), seg(3, 4, 'world')] };
+    expect(run([{ id: 'talk', transcript: talk }, bad]).state).toBe('ready');
   });
 
   it('is ready with its cuts, or ready and empty for a transcript with nothing to cut', () => {

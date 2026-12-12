@@ -1,6 +1,6 @@
 import { outPoint, timelineAt } from './retime';
 import { voiceUses } from './subtitles';
-import { FPS, type Clip, type Track, type TrackDef } from './timeline-model';
+import { audible, FPS, isVoice, type Clip, type Track, type TrackDef } from './timeline-model';
 
 /** A transcript segment, in source seconds: the shape of the transcriber's `TranscriptSegment`. */
 type Segment = { start: number; end: number; text: string };
@@ -20,6 +20,8 @@ type Options = {
 
 // A segment made only of these words is a filler. Whole words, lower case, no punctuation.
 const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'er', 'erm']);
+// The distance a suggestion keeps from real speech, in seconds, unless an option says otherwise.
+const PADDING = 0.1;
 // Float slack for `seconds` subtractions such as 3.2 - 2.2, which is 1.0000000000000004.
 const EPS = 1e-9;
 
@@ -130,7 +132,7 @@ const listed = (runs: Run[]): Suggestion[] =>
  * an option is negative or not finite.
  */
 export function suggestCuts(segments: Segment[], options: Options = {}): Suggestion[] {
-  const { minSilence = 1, padding = 0.1 } = options;
+  const { minSilence = 1, padding = PADDING } = options;
   const sorted = checked(segments, minSilence, padding).sort(
     (a, b) => a.start - b.start || a.end - b.end,
   );
@@ -150,7 +152,8 @@ export type TimelineCut = { clipId: string; start: number; end: number; reasons:
  * so a cut never takes a frame of speech at either edge. A cut that comes out empty is dropped, as
  * is every cut of a clip whose source has no transcript. Clips sharing a source each get their own.
  * In clip order, then time.
- * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad transcript or option.
+ * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad option, or a bad transcript on a
+ * source one of the clips plays.
  */
 export function timelineCuts(
   clips: Clip[],
@@ -158,8 +161,10 @@ export function timelineCuts(
   options: Options = {},
 ): TimelineCut[] {
   const found = new Map<string, Suggestion[]>(); // source id → its cuts in source seconds
+  const used = new Set(clips.map((clip) => clip.assetId));
+  // A source no clip plays is not read, so its transcript cannot fail the clips that are.
   for (const { id, transcript } of sources)
-    if (transcript) found.set(id, suggestCuts(transcript.segments, options));
+    if (transcript && used.has(id)) found.set(id, suggestCuts(transcript.segments, options));
   return clips.flatMap((clip) =>
     (found.get(clip.assetId) ?? []).flatMap(({ start, end, reasons }) => {
       const [from, to] = [Math.max(start * FPS, clip.offset), Math.min(end * FPS, outPoint(clip))];
@@ -176,12 +181,31 @@ export function timelineCuts(
 /** A cut on the timeline, in whole frames `[start, end)`, with every reason that found it. */
 export type VoiceCut = { start: number; end: number; reasons: Reason[] };
 
+// What a voice clip cannot give up: all of it while its source has no transcript, since any of it
+// may be speech, otherwise each non-filler segment with the suggestions' padding, outward to whole
+// frames. A filler is a cut, so it does not block. The segments are valid: `timelineCuts` read them.
+function speech(clip: Clip, segments: Segment[] | undefined): Span[] {
+  const to = clip.start + clip.duration;
+  if (!segments) return [{ start: clip.start, end: to }];
+  return segments
+    .filter(({ text }) => !isFiller(text))
+    .flatMap((segment) => {
+      const first = Math.max(
+        clip.start,
+        Math.floor(timelineAt(clip, (segment.start - PADDING) * FPS) + EPS),
+      );
+      const last = Math.min(to, Math.ceil(timelineAt(clip, (segment.end + PADDING) * FPS) - EPS));
+      return last > first ? [{ start: first, end: last }] : [];
+    });
+}
+
 /**
- * The cuts to offer for the dialogue on the audible voice tracks: each voice clip's `timelineCuts`,
- * merged where they overlap or touch. A frame where another voice clip is speaking is never
- * offered, so a cut takes only what every voice clip over it agrees is quiet. Clips on other
- * tracks, muted tracks and sources without a transcript contribute nothing.
- * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad transcript.
+ * The cuts to offer for the dialogue on the audible voice tracks: each transcribed voice clip's
+ * `timelineCuts`, merged where they overlap or touch. A cut never covers speech of another voice
+ * clip: its non-filler segments block, and a clip with no transcript blocks its whole span, as any
+ * of it may be speech. Clips on other tracks and muted tracks contribute nothing.
+ * @throws {TypeError | RangeError} As `suggestCuts` does, for a bad transcript of a source an
+ * audible voice clip plays.
  */
 export function voiceCuts(
   clips: Clip[],
@@ -190,18 +214,16 @@ export function voiceCuts(
   solo: Track[],
   sources: { id: string; transcript?: { segments: Segment[] } }[],
 ): VoiceCut[] {
-  const voice = voiceUses(clips, tracks, muted, solo, sources).map(({ clip }) => clip);
+  const lanes = new Set(
+    tracks.filter((t) => isVoice(t) && audible(t.id, muted, solo)).map((t) => t.id),
+  );
+  const voice = clips.filter((clip) => lanes.has(clip.track));
   const found = timelineCuts(voice, sources);
-
-  // Speech: each clip's span less its own cuts. Frames are whole, so only a real overlap blocks.
-  const speech = voice.flatMap((clip) =>
-    without(
-      { start: clip.start, end: clip.start + clip.duration, reasons: new Set() },
-      found.filter((cut) => cut.clipId === clip.id),
-    ),
+  const blocking = voice.flatMap((clip) =>
+    speech(clip, sources.find((source) => source.id === clip.assetId)?.transcript?.segments),
   );
   const offered = merge(found.map((cut) => ({ ...cut, reasons: new Set(cut.reasons) })));
-  return listed(offered.flatMap((run) => without(run, speech)));
+  return listed(offered.flatMap((run) => without(run, blocking)));
 }
 
 /** What the dialogue offers: cuts, nothing yet (no audible transcribed voice), or a bad transcript. */
