@@ -117,6 +117,8 @@ describe('validateMask', () => {
       mask(),
       mask({ kind: 'spotlight', opacity: 0.4 }),
       mask({ start: 0, duration: MASK_LIMITS.minFrames, opacity: 1 }),
+      // A derived range keeps a mask cut to one frame exactly, so it must load.
+      mask({ start: 0, duration: 1, opacity: 1 }),
       mask({ x: 0, y: 0, width: 1, height: 1 }),
       mask({ start: MAX_FRAMES - 10, duration: 10 }),
       strong('blur', 0.03),
@@ -154,7 +156,6 @@ describe('validateMask', () => {
       [{ start: -1 }, /mask\.start/],
       [{ start: 1.5 }, /mask\.start/],
       [{ duration: 0 }, /mask\.duration/],
-      [{ duration: MASK_LIMITS.minFrames - 1 }, /mask\.duration/],
       [{ duration: 7.5 }, /mask\.duration/],
       [{ start: MAX_FRAMES - 5, duration: 10 }, /24 hours/],
       [{ x: -0.01 }, /mask\.x/],

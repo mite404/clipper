@@ -499,13 +499,26 @@ describe('sliceEdit masks', () => {
     expect('masks' in none).toBe(false);
   });
 
-  it('grows a piece under the minimum inside the range instead of dropping what it hides', () => {
-    // Two frames of mask at the front and at the back of the range: each still covers them.
-    const masks = [mask('front', 25, 7), mask('back', 98, 10)];
-    const { edit: sliced } = sliceEdit(edit({ masks }), { start: 30, end: 100 });
+  it('keeps a piece cut short exactly as cut, never widening its window', () => {
+    // The review's case: opaque spotlights left over [30, 60) and right over [60, 90). The range
+    // 58..79 keeps 2 frames of the left one; grown to 6 it would open the left window over
+    // frames that show only the right one.
+    const spot = (id: string, start: number, x: number) => ({
+      ...mask(id, start, 30),
+      kind: 'spotlight' as const,
+      x,
+      width: 0.5,
+    });
+    const { edit: sliced } = sliceEdit(
+      edit({ masks: [spot('left', 30, 0), spot('right', 60, 0.5)] }),
+      {
+        start: 58,
+        end: 80,
+      },
+    );
     expect(sliced.masks?.map((m) => [m.id, m.start, m.duration])).toEqual([
-      ['front', 0, 6],
-      ['back', 64, 6],
+      ['left', 0, 2],
+      ['right', 2, 20],
     ]);
   });
 });

@@ -1,5 +1,5 @@
 import { CAPTION_MIN_FRAMES } from './captions';
-import { MASK_LIMITS, validateMask, type Mask } from './masks';
+import { validateMask, type Mask } from './masks';
 import type { Edit } from './project';
 import type { Caption, Captions } from './subtitle-style';
 import { sliceText } from './subtitles';
@@ -29,18 +29,12 @@ export function rebaseSpans<T extends { start: number; duration: number }>(
 
 /**
  * The masks clipped to `range` and moved so it starts at frame 0, like {@link rebaseSpans}. A piece
- * cut under `MASK_LIMITS.minFrames` grows to the minimum inside the range rather than being
- * dropped, so every frame a mask hid stays hidden; a range shorter than the minimum leaves the
- * mask running past its end.
+ * is kept exactly as cut, however short: growing it would open a spotlight's window, or move a
+ * cover, over frames it never covered.
  * @throws {RangeError} When a moved mask fails `validateMask`.
  */
 export function rebaseMasks(masks: readonly Mask[] = [], range: FrameRange): Mask[] {
-  const length = range.end - range.start;
-  return rebaseSpans(masks, range).map((mask) => {
-    const duration = Math.max(mask.duration, MASK_LIMITS.minFrames);
-    const start = Math.max(0, Math.min(mask.start, length - duration));
-    return validateMask({ ...mask, start, duration });
-  });
+  return rebaseSpans(masks, range).map(validateMask);
 }
 
 const fail = (message: string): never => {

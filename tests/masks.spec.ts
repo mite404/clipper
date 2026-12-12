@@ -282,12 +282,9 @@ test('export redacts the same rect as Copy frame', async ({ page }) => {
   expect(exported[0]).toBeLessThanOrEqual(12);
 });
 
-test('the preview paints the masks of a reopened version 6 project, and saves them back', async ({
-  page,
-}) => {
-  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
-  const masks = [{ id: 'm', kind: 'solid', start: 0, duration: 90, ...RECT, opacity: 1 }];
-  const text = await page.evaluate(
+// A version 6 project of one flat grey still on the screen lane for 90 frames, with `masks`.
+const stillProject = (page: Page, masks: object[]) =>
+  page.evaluate(
     ([masks, layout]) => {
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = [640, 360];
@@ -313,33 +310,94 @@ test('the preview paints the masks of a reopened version 6 project, and saves th
     },
     [masks, LAYOUT] as const,
   );
-  page.on('dialog', (dialog) => void dialog.accept());
+
+// Opens a project file's text and waits for it to land.
+async function openProject(page: Page, text: string) {
+  // Replacing an open project asks first; a second open adds a second listener, so either may answer.
+  page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
   await page.getByLabel('Open local project').setInputFiles({
     name: 'masks.clipper.json',
     mimeType: 'application/json',
     buffer: Buffer.from(text),
   });
   await expect(page.locator('.app-footer [role="status"]')).toContainText('Project reopened');
-  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('30');
-  // The preview's grey level at a panel point, read off the screen.
+}
+
+// The preview's grey level at a panel point, read off the screen.
+async function previewLevel(page: Page, { x, y }: Probe) {
   const box = (await page.getByTestId('screen-mask').boundingBox())!;
-  const level = async ({ x, y }: Probe) => {
-    const clip = { x: box.x + x * box.width, y: box.y + y * box.height, width: 1, height: 1 };
-    const png = await page.screenshot({ clip });
-    return page.evaluate(async (data) => {
-      const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
-      const bitmap = await createImageBitmap(blob);
-      const read = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-      read.drawImage(bitmap, 0, 0);
-      return read.getImageData(0, 0, 1, 1).data[0];
-    }, png.toString('base64'));
-  };
+  const clip = { x: box.x + x * box.width, y: box.y + y * box.height, width: 1, height: 1 };
+  const png = await page.screenshot({ clip });
+  return page.evaluate(async (data) => {
+    const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+    const bitmap = await createImageBitmap(blob);
+    const read = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+    read.drawImage(bitmap, 0, 0);
+    return read.getImageData(0, 0, 1, 1).data[0];
+  }, png.toString('base64'));
+}
+
+test('the preview paints the masks of a reopened version 6 project, and saves them back', async ({
+  page,
+}) => {
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  const masks = [{ id: 'm', kind: 'solid', start: 0, duration: 90, ...RECT, opacity: 1 }];
+  await openProject(page, await stillProject(page, masks));
+  await page.getByRole('slider', { name: 'Timeline playhead' }).fill('30');
+  const level = (probe: Probe) => previewLevel(page, probe);
   await expect.poll(() => level(inside)).toBeLessThanOrEqual(8);
   expect(await level(outside)).toBeGreaterThan(150);
   const saving = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save project', exact: true }).click();
   const saved = JSON.parse(await readFile((await (await saving).path())!, 'utf8'));
   expect(saved).toMatchObject({ version: 6, masks });
+});
+
+test('a saved range keeps a two-frame spotlight exactly, never opening it over the next one', async ({
+  page,
+}) => {
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  // The review's case: opaque spotlights on the left half over [30, 60) and the right over [60, 90),
+  // and the range 58..79, which keeps 2 frames of the left one.
+  const spot = (id: string, start: number, x: number) => ({
+    id,
+    kind: 'spotlight',
+    start,
+    duration: 30,
+    x,
+    y: 0,
+    width: 0.5,
+    height: 1,
+    opacity: 1,
+  });
+  await openProject(page, await stillProject(page, [spot('left', 30, 0), spot('right', 60, 0.5)]));
+  const playhead = page.getByRole('slider', { name: 'Timeline playhead' });
+  await page.getByTestId('track-screen').getByRole('button').first().click();
+  await playhead.fill('58');
+  await page.keyboard.press('i');
+  await playhead.fill('79');
+  await page.keyboard.press('o');
+  const saving = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save range', exact: true }).click();
+  const range = await readFile((await (await saving).path())!, 'utf8');
+  const saved = JSON.parse(range) as { masks: { id: string; start: number; duration: number }[] };
+  expect(saved.masks.map((m) => [m.id, m.start, m.duration])).toEqual([
+    ['left', 0, 2],
+    ['right', 2, 20],
+  ]);
+
+  // Reopened, frame 2 is the right spotlight's alone and frame 1 still the left one's.
+  await openProject(page, range);
+  const [left, right] = [
+    { x: 0.25, y: 0.5 },
+    { x: 0.75, y: 0.5 },
+  ];
+  await playhead.fill('2');
+  await expect.poll(() => previewLevel(page, right)).toBeGreaterThan(150);
+  expect(await previewLevel(page, left)).toBeLessThanOrEqual(8);
+  await playhead.fill('1');
+  await expect.poll(() => previewLevel(page, left)).toBeGreaterThan(150);
+  expect(await previewLevel(page, right)).toBeLessThanOrEqual(8);
 });
 
 // drawFrame of a screen panel showing `image` (a flat colour, or 4 px stripes of two) over a

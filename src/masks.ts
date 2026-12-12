@@ -54,7 +54,9 @@ export type Mask = MaskBase &
   );
 
 /**
- * Smallest mask: whole frames and fractions of the panel; nothing a viewer could not see. Strength
+ * Smallest mask: whole frames and fractions of the panel; nothing a viewer could not see.
+ * `minFrames` is the shortest mask a person makes; a saved range or teaser can cut one shorter,
+ * down to a single frame, and that still loads. Strength
  * runs from half a percent of the panel width, a light softening, to a tenth of it, a heavy one.
  * That is a visual range, not a privacy guarantee: large text can stay recognizable at the maximum
  * and a small label can stay readable at the minimum. Use `solid` at opacity 1 to fully cover the
@@ -144,8 +146,8 @@ export function validateMask(mask: Mask): Mask {
   if (!(MASK_KINDS as readonly string[]).includes(mask.kind))
     fail('kind', `one of ${MASK_KINDS.join(', ')}`);
   if (!Number.isInteger(mask.start) || mask.start < 0) fail('start', 'a whole frame from 0');
-  if (!Number.isInteger(mask.duration) || mask.duration < MASK_LIMITS.minFrames)
-    fail('duration', `a whole number of at least ${MASK_LIMITS.minFrames} frames`);
+  if (!Number.isInteger(mask.duration) || mask.duration < 1)
+    fail('duration', 'a whole number of frames from 1');
   if (mask.start + mask.duration > MAX_FRAMES) fail('start', 'inside the 24 hours of timeline');
   between(mask.x, 0, 1, 'x');
   between(mask.y, 0, 1, 'y');

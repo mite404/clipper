@@ -269,6 +269,25 @@ describe('masks', () => {
     expect(edit.masks?.[0]).not.toBe(part.edit.masks?.[0]);
   });
 
+  it('keeps a two-frame piece of a teaser part exactly, next to the following part', () => {
+    // The review's teaser: 58..59 then 60..79 over spotlights at [30, 60) and [60, 90).
+    const spots: Edit = {
+      ...masked,
+      masks: [
+        { ...mask, id: 'left', kind: 'spotlight', x: 0, width: 0.5 },
+        { ...mask, id: 'right', kind: 'spotlight', start: 60, x: 0.5, width: 0.5 },
+      ],
+    };
+    const parts = [
+      sliceEdit(spots, { start: 58, end: 60 }),
+      sliceEdit(spots, { start: 60, end: 80 }),
+    ];
+    expect(assembleProgram(parts).edit.masks?.map((m) => [m.start, m.duration])).toEqual([
+      [0, 2],
+      [2, 20],
+    ]);
+  });
+
   it('cuts a mask that runs past its part, so it never covers the next part', () => {
     const { edit } = assembleProgram([
       { edit: { ...masked, clips: [clip({ id: 's', duration: 40 })] }, frames: 45 },
