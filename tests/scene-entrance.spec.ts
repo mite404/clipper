@@ -9,21 +9,32 @@ test('the timing inspector reads animation shorthand in frames and overrides its
   await page.route('**/scenes/agent-flow.html', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: '<style>.scene{width:1920px;height:1080px} #text-heading{animation:fade 400ms ease-in 200ms both}@keyframes fade{from{opacity:0}}</style><main class="scene"><h1 id="text-heading">Heading</h1></main>',
+      body: `<style>.scene{width:1920px;height:1080px}
+        #text-heading{animation:fade 400ms ease-in 200ms both}
+        #text-before{animation-duration:2s;animation:fade 400ms ease-in 200ms both}
+        #text-after{animation:fade 400ms ease-in 200ms both;animation-duration:2s}
+        @keyframes fade{from{opacity:0}}</style><main class="scene">
+        <h1 id="text-heading">Heading</h1><h1 id="text-before">Before</h1><h1 id="text-after">After</h1></main>`,
     }),
   );
   await page.goto('/');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await page.getByRole('button', { name: 'New slide' }).click();
-  const layer = page.locator('canvas #text-heading');
-  await layer.click();
-  const duration = page.getByLabel('Animation duration');
-  await expect(duration).toHaveValue('12');
-  await expect(page.getByLabel('Animation delay')).toHaveValue('6');
-  await duration.fill('24');
-  await duration.press('Enter');
-  await expect(layer).toHaveCSS('animation-duration', '0.8s');
-  await expect(layer).toHaveCSS('animation-delay', '0.2s');
+  for (const [id, initial] of [
+    ['heading', '12'],
+    ['before', '12'],
+    ['after', '60'],
+  ] as const) {
+    const layer = page.locator(`canvas #text-${id}`);
+    await layer.click();
+    const duration = page.getByLabel('Animation duration');
+    await expect(duration).toHaveValue(initial);
+    await expect(page.getByLabel('Animation delay')).toHaveValue('6');
+    await duration.fill('24');
+    await duration.press('Enter');
+    await expect(layer).toHaveCSS('animation-duration', '0.8s');
+    await expect(layer).toHaveCSS('animation-delay', '0.2s');
+  }
 });
 
 test('the entrance graph preserves imported easing until a preset or handle changes it', async ({

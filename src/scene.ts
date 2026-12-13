@@ -55,8 +55,11 @@ function ruleBody(scene: string, selector: string) {
 }
 
 // A declaration of `property` in a rule body; the lead keeps `left` out of `padding-left`.
-const declaration = (property: string) =>
-  new RegExp(`(^|[;\\s])(${escape(property)}\\s*:\\s*)([^;]+)`);
+const declaration = (property: string, includeAnimation = false) =>
+  new RegExp(
+    `(^|[;\\s])((?:${escape(property)}${includeAnimation ? '|animation' : ''})\\s*:\\s*)([^;]+)`,
+    'g',
+  );
 
 /** The value `selector`'s own rule declares for `property` in the scene text, if any. */
 export function getDecl(scene: string, selector: string, property: string): string | undefined {
@@ -69,7 +72,7 @@ export function getDecl(scene: string, selector: string, property: string): stri
     style.cssText = body;
     return style.getPropertyValue(property) || undefined;
   }
-  return declaration(property).exec(body)?.[3]?.trim();
+  return [...body.matchAll(declaration(property))].at(-1)?.[3]?.trim();
 }
 
 /** `selector`'s own rule as it stands in the scene text, for showing beside its controls. */
@@ -181,8 +184,12 @@ export function setDecl(scene: string, selector: string, property: string, value
       () => `${selector} { ${property}: ${value}; }\n</style>`,
     );
   const body = scene.slice(at.start, at.end);
-  const found = declaration(property).exec(masked(body));
-  const edited = found ? withValue(body, found, value) : withDecl(body, property, value);
+  const candidates = declaration(property, property.startsWith('animation-'));
+  const last = [...masked(body).matchAll(candidates)].at(-1);
+  // If the shorthand wins, keep its other timing values and append a longhand override.
+  const edited = last?.[2]?.startsWith(property)
+    ? withValue(body, last, value)
+    : withDecl(body, property, value);
   return scene.slice(0, at.start) + edited + scene.slice(at.end);
 }
 
