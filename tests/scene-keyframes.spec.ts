@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
+// Slide editing crashes the old headless shell's renderer; see tests/infographics.spec.ts.
+test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
+
 async function act(page: Page, ref: string, action: string, ...args: unknown[]) {
   await page.getByRole('region', { name: 'Infographics', exact: true }).waitFor();
   const result = await page.evaluate(

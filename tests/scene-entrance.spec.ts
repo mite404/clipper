@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+// Slide editing crashes the old headless shell's renderer; see tests/infographics.spec.ts.
+test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
+
 test('the timing inspector reads animation shorthand in frames and overrides its duration', async ({
   page,
 }) => {
