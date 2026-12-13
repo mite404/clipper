@@ -759,4 +759,9 @@ test('a prompt can target one of two identically named layers without changing i
     page.getByRole('status').filter({ hasText: 'Conflicting layer identity' }),
   ).toBeVisible();
   expect(await scene(page)).toBe(accepted);
+  await act(page, 'Layers', 'setValue', await first.getAttribute('data-layer-id'));
+  await act(page, 'Layer text', 'setValue', 'QA edit');
+  await expect(page.getByRole('button', { name: 'Undo prompt change' })).toBeDisabled();
+  await expect(first).toHaveText('QA edit');
+  await expect(second).toHaveText('Investigate');
 });

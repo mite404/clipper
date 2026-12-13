@@ -37,7 +37,6 @@ import {
   layerOf,
   packScene,
   parseScene,
-  setSceneRate,
   supportsHtmlInCanvas,
   usePlayback,
   useStage,
@@ -340,7 +339,7 @@ function useSceneHistory(
   scene: ReturnType<typeof parseScene>,
   edit: (change: (s: string) => string) => void,
 ) {
-  const [past, setPast] = useState<{ html: string; label: string }[]>([]);
+  const [past, setPast] = useState<{ html: string; updated: string; label: string }[]>([]);
   const latest = useRef(html);
   useEffect(() => {
     latest.current = html;
@@ -352,17 +351,17 @@ function useSceneHistory(
   return {
     requireCurrent,
     undoLabel: before?.label ?? SCENE_CONTROLS.undo,
-    canUndo: !!before,
+    canUndo: before?.updated === html,
     replace: (next: string, label: string = SCENE_CONTROLS.undo) => {
       requireCurrent();
       const updated = cleanScene(next, scene.layers, scene.rate);
-      setPast((p) => [...p, { html, label }]);
+      setPast((p) => [...p, { html, updated, label }]);
       edit(() => updated);
     },
     undo: () => {
-      if (!before) return;
+      if (before?.updated !== html) return;
       setPast((p) => p.slice(0, -1));
-      edit(() => setSceneRate(before.html, scene.rate));
+      edit((current) => (current === before.updated ? before.html : current));
     },
   };
 }
