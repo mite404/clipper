@@ -557,7 +557,7 @@ async function openExportFixture(page: Page, seconds = 0.1) {
   await page.route('**/scenes/agent-flow.html', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><html><head><style>.scene{width:1920px;height:1080px;background:#24af50;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
+      body: `<!doctype html><html><head><style>main.scene{width:1920px;height:1080px;background:#24af50!important;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
     }),
   );
   await page.goto('/');
@@ -610,6 +610,44 @@ for (const [format, tag] of [
   });
 }
 
+test('a prompt accepted mid-export cannot splice new artwork into the MOV', async ({ page }) => {
+  const dialog = await openExportFixture(page, 1);
+  await dialog.getByRole('button', { name: 'Close export' }).click();
+  const next = (await scene(page)).replace('background:#fff', 'background:red');
+  let reply!: () => Promise<void>;
+  await page.route('**/chat/completions', (route) => {
+    reply = () =>
+      route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: next } }] } });
+  });
+  await page.getByRole('button', { name: 'Toggle scene chat' }).click();
+  await page
+    .getByRole('textbox', { name: 'Describe the scene or a change' })
+    .fill('Make the panel red');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await page.getByRole('button', { name: 'Export slide', exact: true }).click();
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download file' }).click();
+  await expect(dialog.getByRole('status')).toHaveText(/Rendering [1-9]\d*%/);
+  await reply();
+  await expect.poll(() => scene(page)).toContain('background:red');
+  await expect(dialog.getByRole('status')).toHaveText(/Rendering/);
+  const path = (await (await downloaded).path())!;
+  const frames = execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    path,
+    '-vf',
+    'format=rgb24,crop=1:1:64:64',
+    '-f',
+    'rawvideo',
+    '-',
+  ]);
+  expect(frames).toHaveLength(30 * 3);
+  expect(Math.min(...frames)).toBeGreaterThan(245);
+  await expect(page.locator('canvas #panel')).toHaveCSS('background-color', 'rgb(255, 0, 0)');
+});
+
 test('canceling a running MOV export writes nothing and restores the preview', async ({ page }) => {
   const files: string[] = [];
   page.on('download', (file) => files.push(file.suggestedFilename()));
@@ -643,6 +681,89 @@ test('canceling Save As leaves the portable HTML available for download', async 
   expect(html).toContain('data:font/woff2;base64,');
   expect(html).toContain('id="panel"');
   expect(files).toEqual(['Slide 1.html']);
+});
+
+test('opening Video preserves stored slide source; preview and export omit only unsupported CSS', async ({
+  page,
+}) => {
+  const original = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
+    'font-size: 64px;',
+    'text-shadow: 0 0 1px black; font-size: 64px;',
+  );
+  const saved = (html: string) =>
+    JSON.stringify(
+      { slides: [{ id: 'old', name: 'Saved', html }], open: 'old', lastRate: '30' },
+      null,
+      2,
+    );
+  await page.goto('/');
+  await page.evaluate((value) => localStorage.setItem('clipper.slides', value), saved(original));
+  await page.reload();
+  const card = page.getByRole('button', { name: 'Edit slide Saved' });
+  await expect(card).toBeVisible();
+  const stamped = await scene(page);
+  expect(stamped.replace(/ data-layer-id="[a-f\d-]{36}"/g, '')).toBe(original);
+  expect(stamped).toContain('data-layer-id=');
+  await page.evaluate((value) => localStorage.setItem('clipper.slides', value), saved(stamped));
+  await page.reload();
+  await expect(card).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('clipper.slides'))).toBe(saved(stamped));
+  await card.dblclick();
+  const heading = page.locator('canvas #text-heading');
+  await expect(heading).toHaveCSS('font-size', '64px');
+  await expect(heading).toHaveCSS('position', 'absolute');
+  await expect(heading).toHaveCSS('text-shadow', 'none');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download slide .html' }).click();
+  const exported = await readFile((await (await download).path())!, 'utf8');
+  expect(exported).toContain('font-size: 64px;');
+  expect(exported).not.toContain('text-shadow');
+  await heading.click();
+  await page.getByRole('textbox', { name: 'Layer name' }).fill('Heading');
+  await expect(
+    page.getByText('Unsupported scene CSS. The slide was not changed.', { exact: true }).first(),
+  ).toBeVisible();
+  expect(await scene(page)).toBe(stamped);
+});
+
+test('a lossy prompt reply is refused without changing the scene or its history', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const heading = page.locator('canvas #text-heading');
+  await expect(heading).toHaveCSS('font-size', '64px');
+  const before = await scene(page);
+  let content = '';
+  await page.route('**/chat/completions', (route) =>
+    route.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } }),
+  );
+  await act(page, 'Toggle scene chat', 'press');
+  for (const [proposal, reason] of [
+    [
+      before.replace('font-size: 64px;', 'font-size: 64px; text-shadow: 1px 1px black;'),
+      /unsupported.*CSS.*not changed/i,
+    ],
+    [
+      '<style>body{color:rgb(123,45,67)}</style><main class="scene"><p>Inherits page color</p></main>',
+      /color.*\.scene/i,
+    ],
+    [
+      '<style>/* class="scene" */ .scene-title{color:green}</style><title>No artwork</title>',
+      /scene root/i,
+    ],
+  ] as const) {
+    content = proposal;
+    await page
+      .getByRole('textbox', { name: 'Describe the scene or a change' })
+      .fill('Update the heading');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page.locator('.ig-prompt .ig-note')).toContainText(reason);
+    expect(await scene(page)).toBe(before);
+    await expect(heading).toHaveCSS('font-size', '64px');
+  }
+  await expect(page.getByRole('button', { name: 'Undo prompt change' })).toBeDisabled();
 });
 
 test('imported scene artwork and its portable HTML make no external requests', async ({
@@ -804,7 +925,15 @@ test('a prompt can target one of two identically named layers without changing i
   ).toBeVisible();
   expect(await scene(page)).toBe(accepted);
   await act(page, 'Layers', 'setValue', await first.getAttribute('data-layer-id'));
+  let release!: () => Promise<void>;
+  await page.route('**/chat/completions', (route) => {
+    release = () =>
+      route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: accepted } }] } });
+  });
+  await ask('Change the heading again');
   await act(page, 'Layer text', 'setValue', 'QA edit');
+  await release();
+  await expect(page.locator('.ig-prompt .ig-note')).toContainText('The slide changed');
   await expect(page.getByRole('button', { name: 'Undo prompt change' })).toBeDisabled();
   await expect(first).toHaveText('QA edit');
   await expect(second).toHaveText('Investigate');

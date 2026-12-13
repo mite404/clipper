@@ -1,6 +1,7 @@
 // The Infographics stage: a scene file mounted in a shadow root, drawn into a canvas with
 // Chromium's HTML-in-Canvas API, held on one clock, and rendered frame by frame to ProRes.
 import { useEffect, useRef, useState } from 'react';
+import { serialize, sourceRoot } from './scene-source';
 import { BufferTarget, CanvasSource, MovOutputFormat, Output } from 'mediabunny';
 import { SCENE, fontsIn, localCss, sceneRate, rateFps, toFrames, type SceneRate } from './scene';
 import { SCENE_FONTS, type SceneFace } from './scene-fonts';
@@ -53,6 +54,9 @@ const PRORES = {
   },
 } as const;
 
+const scenePolicy =
+  "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+
 const fontUrl = (face: SceneFace) => `${import.meta.env.BASE_URL}fonts/scene/${face.file}`;
 
 // Clipper's scene fonts, known to the page: each file loads the first time a scene uses its family.
@@ -92,13 +96,12 @@ export async function packScene(html: string): Promise<string> {
   renderTypedText(doc);
   const policy = doc.createElement('meta');
   policy.httpEquiv = 'Content-Security-Policy';
-  policy.content =
-    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+  policy.content = scenePolicy;
   const encoding = doc.createElement('meta');
   encoding.setAttribute('charset', 'utf-8');
   doc.head.prepend(policy, encoding);
-  const fonts = fontsIn(serialize(doc));
-  if (fonts.length === 0) return serialize(doc);
+  const fonts = fontsIn(serialize(doc.documentElement));
+  if (fonts.length === 0) return serialize(doc.documentElement);
   const faces = await Promise.all(
     fonts.flatMap(({ family, faces }) => faces.map((face) => embedded(family, face))),
   );
@@ -106,7 +109,7 @@ export async function packScene(html: string): Promise<string> {
   const style = doc.createElement('style');
   style.textContent = `\n/* Fonts embedded by Clipper: ${credit}. */\n${faces.join('\n')}\n`;
   doc.head.append(style);
-  return serialize(doc);
+  return serialize(doc.documentElement);
 }
 
 /** The ProRes flavour an export writes: 4444 keeps the canvas's transparency, 422 drops it. */
@@ -124,36 +127,81 @@ function svgAttribute({ name, value }: Attr) {
   return ['fill', 'stroke'].includes(name) && /^(?:#[\da-f]+|[a-z]+)$/i.test(value);
 }
 
-function cleanElement(el: Element) {
+function refuse(feature: string): never {
+  throw new Error(`Unsupported ${feature}. The slide was not changed.`);
+}
+
+function checkedCss(css: string, strict: boolean) {
+  const kept = localCss(css);
+  if (strict && kept !== css) refuse('scene CSS');
+  return kept;
+}
+
+function cleanElement(el: Element, strict: boolean) {
   const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
   if (el.hasAttribute('is') || !(svg ? sceneSvg : sceneHtml).has(el.localName)) {
+    if (strict) refuse(`element <${el.localName}>`);
     el.remove();
     return;
   }
+  cleanAttributes(el, svg, strict);
+}
+
+function cleanAttributes(el: Element, svg: boolean, strict: boolean) {
   for (const attr of [...el.attributes]) {
     const { name, value } = attr;
-    if (name === 'style') attr.value = localCss(value);
-    else if (!/^(?:class|id|data-[\w-]+)$/.test(name) && !(svg && svgAttribute(attr)))
+    if (name === 'style') attr.value = checkedCss(value, strict);
+    else if (!/^(?:class|id|data-[\w-]+)$/.test(name) && !(svg && svgAttribute(attr))) {
+      if (strict) refuse(`attribute ${name}`);
       el.removeAttributeNode(attr);
+    }
   }
 }
 
-function cleanDoc(html: string): Document {
+function requireSceneEnvelope(fragment: Element, root: Element | null) {
+  if (!root) refuse('slide without a .scene root');
+  for (const el of fragment.querySelectorAll('*')) {
+    if (root.contains(el)) continue;
+    if (el.matches('head, body, style:not([data-type-render]), title') && !el.attributes.length)
+      continue;
+    if (el.matches('body[style]')) refuse('page styles; set color on .scene instead');
+    if (el.matches('meta[charset]') && el.attributes.length === 1) continue;
+    refuse(`element <${el.localName}> outside the artwork`);
+  }
+}
+
+// The canvas mounts .scene without the standalone page around it. Reject page text colors that
+// would depend on those missing ancestors instead of silently showing a different slide.
+function requireSceneColors(css: string, doc: Document) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  for (const rule of sheet.cssRules) {
+    if (!(rule instanceof CSSStyleRule) || !rule.style.color) continue;
+    if (doc.body.matches(rule.selectorText) || doc.documentElement.matches(rule.selectorText))
+      refuse('page text color; set color on .scene instead');
+  }
+}
+
+function copyLocalStyles(fragment: Element, doc: Document, strict: boolean) {
+  for (const input of fragment.querySelectorAll('style:not([data-type-render])')) {
+    const style = doc.createElement('style');
+    style.textContent = checkedCss(input.textContent, strict);
+    if (strict) requireSceneColors(style.textContent, doc);
+    doc.head.append(style);
+  }
+}
+
+function cleanDoc(html: string, strict = false): Document {
   // A template's contents cannot fetch. Transfer only sanitized artwork into a fresh document.
-  const template = document.createElement('template');
-  template.innerHTML = html;
-  const fragment = template.content;
+  const fragment = sourceRoot(html);
   const doc = document.implementation.createHTMLDocument(
     fragment.querySelector('title')?.textContent ?? 'Slide',
   );
-  for (const input of fragment.querySelectorAll('style:not([data-type-render])')) {
-    const style = doc.createElement('style');
-    style.textContent = localCss(input.textContent);
-    doc.head.append(style);
-  }
+  copyLocalStyles(fragment, doc, strict);
   const root = fragment.querySelector('.scene');
+  if (strict) requireSceneEnvelope(fragment, root);
   if (root) {
-    for (const el of [root, ...root.querySelectorAll('*')]) cleanElement(el);
+    for (const el of [root, ...root.querySelectorAll('*')]) cleanElement(el, strict);
     if (fragment.contains(root)) doc.body.append(root);
   }
   for (const layer of doc.querySelectorAll(
@@ -163,9 +211,12 @@ function cleanDoc(html: string): Document {
   return doc;
 }
 
-const serialize = (doc: Document) => `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
+/** Validate the proposal without changing its source. @throws if the stage would omit artwork. */
+export function requireEditableScene(html: string) {
+  cleanDoc(html, true);
+}
 
-function convertEntrances(doc: Document, html: string) {
+function convertEntrances(doc: Element, html: string) {
   const root = doc.querySelector<HTMLElement>('.scene');
   if (!root) return html;
   const fps = rateFps(sceneRate(root.dataset.fps));
@@ -175,14 +226,6 @@ function convertEntrances(doc: Document, html: string) {
     Math.max(1, toFrames(Number(root.dataset.duration) || 10, fps)),
     fps,
   ).html;
-}
-
-/** Stamp pre-identity slides once on load, leaving already saved identities untouched. */
-export function restoreLayerIds(html: string) {
-  const doc = cleanDoc(html);
-  const missing = doc.querySelectorAll('.scene [id]:not([data-layer-id])');
-  for (const el of missing) el.setAttribute('data-layer-id', crypto.randomUUID());
-  return convertEntrances(doc, serialize(doc));
 }
 
 function identifyLayer(
@@ -206,7 +249,7 @@ function identifyLayer(
  * @throws if a reply repeats a selector or claims another layer's identity.
  */
 export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
-  const doc = cleanDoc(html);
+  const doc = sourceRoot(html);
   doc.querySelector('.scene')?.setAttribute('data-fps', rate);
   const prior = new Map(previous.map((layer) => [layer.id, layer]));
   const seen = new Set<string>();
@@ -222,7 +265,7 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
 
 /** Change the scene cadence without retiming its CSS animations. */
 export function setSceneRate(html: string, rate: SceneRate) {
-  const doc = cleanDoc(html);
+  const doc = sourceRoot(html);
   doc.querySelector('.scene')?.setAttribute('data-fps', rate);
   return serialize(doc);
 }
@@ -234,7 +277,7 @@ export function setLayerLabel(
   attribute: 'data-layer-name' | 'data-clip-color',
   value: string,
 ) {
-  const doc = cleanDoc(html);
+  const doc = sourceRoot(html);
   const el = doc.querySelector(`[data-layer-id="${CSS.escape(uid)}"]`);
   if (!el) return html;
   if (value) el.setAttribute(attribute, value);
@@ -279,6 +322,10 @@ export function parseScene(html: string): Parsed {
 }
 
 const shadowOf = (host: HTMLElement) => host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+
+/** The media-pool iframe shares the stage's sanitized artwork and the portable slide's CSP. */
+export const thumbnailHtml = ({ css, body }: Parsed) =>
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${scenePolicy}"><style>${css}</style>${body}`;
 
 // Mounts the scene. Alpha drops only the scene's own background, so what is left is what was
 // drawn: inline and important, which no rule in the scene outranks.

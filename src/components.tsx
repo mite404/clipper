@@ -48,7 +48,7 @@ import { WAVE_RATE, stillAt, type Asset } from './media';
 import { extractStream, listStreams, type SourceStream } from './stream-extract';
 import type { Transcript } from './transcribe';
 import type { MeterState } from './audio-meter';
-import { parseScene } from './scene-stage';
+import { parseScene, thumbnailHtml } from './scene-stage';
 import type { Slide } from './slides';
 import { FPS, clock } from './timeline-model';
 
@@ -662,12 +662,19 @@ export function SlideCard({
   onOpen: () => void;
   onRemove: () => void;
 }) {
-  const { frames, fps } = useMemo(() => parseScene(slide.html), [slide.html]);
+  const scene = useMemo(() => parseScene(slide.html), [slide.html]);
+  const { frames, fps } = scene;
   return (
     <div className={`asset slide-card ${thumbnail ? '' : 'compact'}`} onDoubleClick={onOpen}>
       {thumbnail && (
         <div className="asset-image">
-          <iframe sandbox="" srcDoc={slide.html} title="" tabIndex={-1} aria-hidden="true" />
+          <iframe
+            sandbox=""
+            srcDoc={thumbnailHtml(scene)}
+            title=""
+            tabIndex={-1}
+            aria-hidden="true"
+          />
         </div>
       )}
       <div className="asset-name">

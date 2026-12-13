@@ -65,6 +65,17 @@ describe('scene css stays local', () => {
     expect(localCss('@import "local.css";')).toBe('');
   });
 
+  it('keeps neighboring declarations and keyframes when filtering a mixed sheet', () => {
+    const motion = '@keyframes fade{from{opacity:0}to{opacity:1}}';
+    const valid = 'color:red;font-family:"A;B";opacity:1';
+    const mixed = 'color:red;text-shadow:none;font-family:"A;B";color:unknown(1);opacity:1';
+    expect(localCss(mixed)).toBe(valid);
+    expect(localCss(`@media print{.other{width:1px}}${motion}.a{${mixed}}`)).toBe(
+      `${motion}.a{${valid}}`,
+    );
+    expect(localCss(`.a{${mixed}} /* < */`)).toBe('');
+  });
+
   it('shows a layer rule as written', () => {
     expect(getRule(scene, '#shape-box-1')).toMatch(
       /^#shape-box-1 \{\n {2}left: 280px;\n[\s\S]*;\n\}$/,

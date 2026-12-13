@@ -1,7 +1,13 @@
 // An infographic scene is one HTML file: a `.scene` element, a <style>, and nothing else. The file's
 // text is the only copy of the scene, so every inspector edit and model reply is a text edit here.
 
-import { tokenize, TokenType } from '@csstools/css-tokenizer';
+import { tokenize, TokenType, type CSSToken } from '@csstools/css-tokenizer';
+import {
+  isSimpleBlockNode,
+  isTokenNode,
+  parseListOfComponentValues,
+  type ComponentValue,
+} from '@csstools/css-parser-algorithms';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import VOCABULARY from './scene-vocabulary.json';
 import { FPS } from './timeline-model';
@@ -93,32 +99,51 @@ const sceneProperties = new Set(
   ).split(' '),
 );
 
-/** Keep a scene stylesheet or inline declaration list only if it uses the local drawing grammar. */
+const refusedTokens = new Set([TokenType.URL, TokenType.BadURL, TokenType.BadString]);
+
+function allowed(tokens: CSSToken[]) {
+  const significant = tokens.filter(
+    ([type]) => type !== TokenType.Comment && type !== TokenType.Whitespace,
+  );
+  return significant.every((token, index) => {
+    if (token[0] === TokenType.Colon) {
+      const property = significant[index - 1];
+      return (
+        property?.[0] === TokenType.Ident && sceneProperties.has(property[4].value.toLowerCase())
+      );
+    }
+    if (token[0] === TokenType.Function) return sceneFunctions.has(token[4].value.toLowerCase());
+    if (token[0] === TokenType.AtKeyword) return token[4].value.toLowerCase() === 'keyframes';
+    return !refusedTokens.has(token[0]);
+  });
+}
+
+// Component values keep quoted semicolons, functions and nested blocks together. A disallowed
+// at-rule consumes its block; its declarations never escape into the surrounding rule list.
+function localParts(nodes: ComponentValue[]): string {
+  const kept: string[] = [];
+  let part: ComponentValue[] = [];
+  const flush = (suffix: string) => {
+    if (allowed(part.flatMap((node) => node.tokens()))) kept.push(part.join('') + suffix);
+    part = [];
+  };
+  for (const node of nodes) {
+    if (isSimpleBlockNode(node) && node.startToken[0] === TokenType.OpenCurly) {
+      const body = localParts(node.value);
+      if (body.trim()) flush(`{${body}}`);
+      else part = [];
+    } else if (isTokenNode(node) && node.value[0] === TokenType.Semicolon) flush(';');
+    else part.push(node);
+  }
+  flush('');
+  return kept.join('');
+}
+
+/** Keep local declarations in a stylesheet or inline style. A literal `<` refuses the whole input. */
 export function localCss(css: string): string {
   if (css.includes('<')) return '';
-  let ident = '';
-  for (const token of tokenize({ css })) {
-    switch (token[0]) {
-      case TokenType.Comment:
-      case TokenType.Whitespace:
-        continue;
-      case TokenType.Colon:
-        if (!sceneProperties.has(ident)) return '';
-        break;
-      case TokenType.Function:
-        if (!sceneFunctions.has(token[4].value.toLowerCase())) return '';
-        break;
-      case TokenType.AtKeyword:
-        if (token[4].value.toLowerCase() !== 'keyframes') return '';
-        break;
-      case TokenType.URL:
-      case TokenType.BadURL:
-      case TokenType.BadString:
-        return '';
-    }
-    ident = token[0] === TokenType.Ident ? token[4].value.toLowerCase() : '';
-  }
-  return css;
+  const tokens = tokenize({ css });
+  return allowed(tokens) ? css : localParts(parseListOfComponentValues(tokens));
 }
 
 // The rule body with a declaration's value swapped: only the value changes.

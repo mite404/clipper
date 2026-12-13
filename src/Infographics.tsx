@@ -37,6 +37,7 @@ import {
   layerOf,
   packScene,
   parseScene,
+  requireEditableScene,
   supportsHtmlInCanvas,
   usePlayback,
   useStage,
@@ -153,7 +154,7 @@ function ScenePrompt({
   onRemove: () => void;
   choice: Choice;
   onChoice: (next: Choice) => void;
-  onScene: (next: string) => void;
+  onScene: (next: string) => boolean;
   onPreview: (next: string) => void;
 }) {
   const { preset, model, key } = choice;
@@ -179,12 +180,13 @@ function ScenePrompt({
           )
     )
       .then((scene) => {
+        requireEditableScene(scene);
         if (reference) {
           onPreview(scene);
           setNote('Review this layer edit on the stage.');
           return;
         }
-        onScene(scene);
+        if (!onScene(scene)) throw new Error('The slide was not changed.');
         setDraft('');
         // The reply's names, checked against the shared vocabulary.
         const flags = [
@@ -337,7 +339,7 @@ function useLayerReview(
 function useSceneHistory(
   html: string,
   scene: ReturnType<typeof parseScene>,
-  edit: (change: (s: string) => string) => void,
+  edit: (change: (s: string) => string) => boolean,
 ) {
   const [past, setPast] = useState<{ html: string; updated: string; label: string }[]>([]);
   const latest = useRef(html);
@@ -355,13 +357,14 @@ function useSceneHistory(
     replace: (next: string, label: string = SCENE_CONTROLS.undo) => {
       requireCurrent();
       const updated = cleanScene(next, scene.layers, scene.rate);
+      if (!edit(() => updated)) return false;
       setPast((p) => [...p, { html, updated, label }]);
-      edit(() => updated);
+      return true;
     },
     undo: () => {
       if (before?.updated !== html) return;
-      setPast((p) => p.slice(0, -1));
-      edit((current) => (current === before.updated ? before.html : current));
+      if (edit((current) => (current === before.updated ? before.html : current)))
+        setPast((p) => p.slice(0, -1));
     },
   };
 }

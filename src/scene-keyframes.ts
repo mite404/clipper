@@ -1,4 +1,5 @@
 import { frameTime, getDecl, getTiming, setDecl, setTiming } from './scene';
+import { serialize, sourceRoot } from './scene-source';
 import { curveAt, ZOOM_CURVES, type ZoomCurve } from './timeline-model';
 import { characterCount } from './typed-text';
 import { typingLane, typingRanges, type TypingRange, type TypingLane } from './typing-ranges';
@@ -97,7 +98,7 @@ function readTracks(el: Element): Tracks {
 export function propertyTracks(html: string) {
   const tracks = new Map<string, Tracks>();
   if (!html.includes(wrapperAttr)) return tracks;
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = sourceRoot(html);
   for (const el of doc.querySelectorAll(`.scene [${wrapperAttr}]`))
     tracks.set(el.getAttribute(wrapperAttr)!, readTracks(el));
   return tracks;
@@ -269,7 +270,7 @@ function keySpan(tracks: Tracks | undefined, fps: number) {
 
 // Every keyframe of layer `uid`, `by` frames later.
 function shiftKeys(html: string, uid: string, by: number, fps: number) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = sourceRoot(html);
   const wrapper = doc.querySelector(`.scene [${wrapperAttr}="${CSS.escape(uid)}"]`);
   const style = doc.querySelector('style');
   if (!wrapper || !style) return html;
@@ -282,7 +283,7 @@ function shiftKeys(html: string, uid: string, by: number, fps: number) {
     );
   }
   writeCss(style, uid, readTracks(wrapper));
-  return `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
+  return serialize(doc);
 }
 
 /**
@@ -360,7 +361,7 @@ function trackWrapper(layer: Element, uid: string) {
 }
 
 export function editProperty(html: string, uid: string, property: Property, change: Change) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = sourceRoot(html);
   const layer = doc.querySelector(`.scene [data-layer-id="${CSS.escape(uid)}"]`);
   const style = doc.querySelector('style');
   if (!layer || !style) return html;
@@ -392,7 +393,7 @@ export function editProperty(html: string, uid: string, property: Property, chan
   writeCss(style, uid, tracks);
   if (!wrapper.hasAttribute('data-typing-ranges') && !PROPERTIES.some((p) => tracks[p].length))
     wrapper.replaceWith(...wrapper.childNodes);
-  return `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
+  return serialize(doc);
 }
 
 /** Apply character bounds without retiming keys. A new range copies its source's timing once. */
@@ -402,7 +403,7 @@ export function setTypingRanges(
   ranges: TypingRange[],
   source: TypingLane = 'type',
 ) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = sourceRoot(html);
   const layer = doc.querySelector(`[data-layer-id="${CSS.escape(uid)}"]`);
   if (!layer || !layer.id.startsWith('text-')) return html;
   const wrapper = trackWrapper(layer, uid);
@@ -426,5 +427,5 @@ export function setTypingRanges(
   );
   wrapper.style.display = 'contents';
   writeCss(doc.querySelector('style')!, uid, readTracks(wrapper));
-  return `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
+  return serialize(doc);
 }

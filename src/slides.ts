@@ -2,7 +2,8 @@
 // one scene file's text, kept on this device.
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@ui-sdk/react/toast';
-import { cleanScene, restoreLayerIds, setSceneRate } from './scene-stage';
+import { cleanScene, requireEditableScene, setSceneRate } from './scene-stage';
+import { restoreLayerIds } from './scene-source';
 import { sceneRate, type SceneRate } from './scene';
 
 export type Slide = { id: string; name: string; html: string };
@@ -23,28 +24,31 @@ const isDeck = (value: unknown): value is Deck =>
 
 // The deck this device kept: its slides that still read as slides, or an empty deck. A stale
 // `open` is harmless, since the first slide stands in for it.
-function stored(): Deck {
+function stored() {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(STORE) ?? 'null');
-    if (!isDeck(kept)) return EMPTY;
-    return {
-      ...kept,
-      lastRate: sceneRate(kept.lastRate),
-      slides: kept.slides
-        .filter(isSlide)
-        .map((slide) => ({ ...slide, html: restoreLayerIds(slide.html) })),
-    };
+    if (isDeck(kept)) {
+      let migrated = false;
+      const slides = kept.slides.filter(isSlide).map((slide) => {
+        const html = restoreLayerIds(slide.html);
+        migrated ||= html !== slide.html;
+        return { ...slide, html };
+      });
+      return { deck: { ...kept, lastRate: sceneRate(kept.lastRate), slides }, migrated };
+    }
   } catch {
-    return EMPTY;
+    /* Leave unreadable storage untouched. */
   }
+  return { deck: EMPTY, migrated: false };
 }
 
 /** The project's slides and the one open in Infographics, with the edits the pool and the mode make. */
 export function useSlides() {
-  const [deck, setDeck] = useState(stored);
+  const [initial] = useState(stored);
+  const [deck, setDeck] = useState(initial.deck);
 
   useEffect(() => {
-    if (deck === EMPTY) return; // Opening the video editor alone must not write a deck.
+    if (deck === initial.deck && !initial.migrated) return;
     // ponytail: localStorage holds about 5 MB. Move slides to IndexedDB, or into the project file,
     // when a deck outgrows it.
     try {
@@ -54,7 +58,7 @@ export function useSlides() {
         duration: Infinity,
       });
     }
-  }, [deck]);
+  }, [deck, initial]);
 
   const add = useCallback(
     (name: string, html: string) => {
@@ -65,12 +69,23 @@ export function useSlides() {
   );
   const open = useCallback((id: string) => setDeck((d) => ({ ...d, open: id })), []);
   const edit = useCallback(
-    (id: string, change: (html: string) => string) =>
-      setDeck((d) => ({
-        ...d,
-        slides: d.slides.map((s) => (s.id === id ? { ...s, html: change(s.html) } : s)),
-      })),
-    [],
+    (id: string, change: (html: string) => string) => {
+      const slide = deck.slides.find((s) => s.id === id);
+      if (!slide) return false;
+      try {
+        const html = change(slide.html);
+        requireEditableScene(html);
+        setDeck((d) => ({
+          ...d,
+          slides: d.slides.map((s) => (s === slide ? { ...s, html } : s)),
+        }));
+        return true;
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'The slide was not changed.');
+        return false;
+      }
+    },
+    [deck.slides],
   );
   const remove = useCallback((slide: Slide) => {
     setDeck((d) => ({
@@ -90,7 +105,7 @@ export function useSlides() {
     slides: deck.slides,
     lastRate: deck.lastRate,
     setRate: (rate: SceneRate, slide?: Slide) => {
-      if (slide) edit(slide.id, (html) => setSceneRate(html, rate));
+      if (slide && !edit(slide.id, (html) => setSceneRate(html, rate))) return;
       setDeck((d) => ({ ...d, lastRate: rate }));
     },
     /** The slide Infographics shows: the one last opened, else the first. */
