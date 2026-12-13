@@ -23,7 +23,9 @@ export const rateFps = (rate: SceneRate) => (rate === '23.976' ? 24000 / 1001 : 
 export const toFrames = (seconds: number, fps: number) => Math.round(seconds * fps);
 
 /** Whole frames → the CSS time that lands on them: 21 → "0.7s". */
-export const frameTime = (frames: number, fps: number) => `${+(frames / fps).toFixed(4)}s`;
+// Rounded down, never up: a clip that began a hair after its frame would miss its own first frame.
+export const frameTime = (frames: number, fps: number) =>
+  `${Math.floor((frames / fps) * 1e4 + 1e-6) / 1e4}s`;
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -112,7 +114,7 @@ export function setDecl(scene: string, selector: string, property: string, value
 
 /** "0.6s" | "600ms" | "280px" | "0.72" → number, in seconds for times; `fallback` for anything else. */
 export function toNumber(value: string | undefined, fallback: number): number {
-  const text = value ?? '';
+  const text = value?.split(',')[0]?.trim() ?? '';
   const parsed = parseFloat(text);
   if (Number.isNaN(parsed)) return fallback;
   return text.endsWith('ms') ? parsed / 1000 : parsed;
@@ -143,8 +145,26 @@ export function setTiming(
   end: number,
   fps: number = FPS,
 ): string {
-  const delayed = setDecl(scene, `#${id}`, 'animation-delay', frameTime(start, fps));
-  return setDecl(delayed, `#${id}`, 'animation-duration', frameTime(end - start, fps));
+  const selector = `#${id}`;
+  const delays = getDecl(scene, selector, 'animation-delay')?.split(',') ?? [];
+  const durations = getDecl(scene, selector, 'animation-duration')?.split(',') ?? [];
+  const shift =
+    end - start === toFrames(toNumber(durations[0], 0), fps)
+      ? start - toFrames(toNumber(delays[0], 0), fps)
+      : 0;
+  const later = delays.slice(1).map((t) => frameTime(toFrames(toNumber(t, 0), fps) + shift, fps));
+  const delayed = setDecl(
+    scene,
+    selector,
+    'animation-delay',
+    [frameTime(start, fps), ...later].join(', '),
+  );
+  return setDecl(
+    delayed,
+    selector,
+    'animation-duration',
+    [frameTime(end - start, fps), ...durations.slice(1).map((t) => t.trim())].join(', '),
+  );
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
@@ -259,6 +279,10 @@ keep every animation inside the duration. Keyframes declare only "from", so a la
 lines as inline SVG paths with pathLength="1" and animate stroke-dashoffset. Keep everything else in
 the file as it is unless asked to change it. A request for a new slide replaces the layers and
 removes the rules they no longer use.
+
+For typed-on text use animation-name: typewriter on a text layer with a duration and delay.
+Write the complete plain text once. Clipper creates the character rendering and editable keys.
+Keep existing clipper-clip visibility windows and keyed wrappers intact on unrelated edits.
 
 Match the user's layer name to data-layer-name (or the HTML id if unnamed). Use the selected
 data-layer-id to distinguish identical names. Preserve each retained layer's data-layer-id and HTML id;

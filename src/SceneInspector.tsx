@@ -7,6 +7,7 @@ import { SlideExportDialog } from './SlideExportDialog';
 import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
+import { clipOf, setClip } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
   NumberInput,
@@ -263,8 +264,17 @@ function Target({
 }
 
 // Timing in frames, as the timeline shows it; the scene file keeps the CSS time that lands on them.
-function Parameters({ html, id, frames, fps, onEdit }: Layer & { frames: number; fps: number }) {
+function Parameters({
+  html,
+  id,
+  uid,
+  frames,
+  fps,
+  onEdit,
+}: Layer & { uid: string; frames: number; fps: number }) {
   const selector = `#${id}`;
+  const clip = clipOf(html, id, fps);
+  const length = clip ? clip.end - clip.start : 0;
   const easing = getDecl(html, selector, 'animation-timing-function') ?? 'ease';
   const curve = readCurve(easing);
   const decl = (property: string, value: string) =>
@@ -276,30 +286,40 @@ function Parameters({ html, id, frames, fps, onEdit }: Layer & { frames: number;
         name={SCENE_CONTROLS.duration}
         value={toFrames(getNumber(html, selector, 'animation-duration', 0), fps)}
         min={1}
-        max={frames}
+        max={frames - (clip?.start ?? 0)}
         step={1}
         unit="f"
-        onChange={(value) => decl('animation-duration', frameTime(value, fps))}
+        onChange={(value) =>
+          clip
+            ? onEdit((scene) => setClip(scene, id, uid, clip.start, clip.start + value, fps))
+            : decl('animation-duration', frameTime(value, fps))
+        }
       />
       <NumberParam
         label="delay"
         name={SCENE_CONTROLS.delay}
         value={toFrames(getNumber(html, selector, 'animation-delay', 0), fps)}
         min={0}
-        max={frames}
+        max={frames - length}
         step={1}
         unit="f"
-        onChange={(value) => decl('animation-delay', frameTime(value, fps))}
+        onChange={(value) =>
+          clip
+            ? onEdit((scene) => setClip(scene, id, uid, value, value + length, fps))
+            : decl('animation-delay', frameTime(value, fps))
+        }
       />
-      <RampCurve
-        key={id}
-        label="Entrance"
-        choiceLabel={SCENE_CONTROLS.easing}
-        curve={curve}
-        presets={entrancePresets}
-        nonCubic={curve ? undefined : easing}
-        onChange={(next) => decl('animation-timing-function', cssEasing(next))}
-      />
+      {!clip && (
+        <RampCurve
+          key={id}
+          label="Entrance"
+          choiceLabel={SCENE_CONTROLS.easing}
+          curve={curve}
+          presets={entrancePresets}
+          nonCubic={curve ? undefined : easing}
+          onChange={(next) => decl('animation-timing-function', cssEasing(next))}
+        />
+      )}
     </Section>
   );
 }
@@ -329,7 +349,14 @@ export function LayerInspector({
     <>
       <Target html={html} layer={selected} onEdit={onEdit} host={host} />
       <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onEdit} />
-      <Parameters html={html} id={selected.id} frames={frames} fps={fps} onEdit={onEdit} />
+      <Parameters
+        html={html}
+        id={selected.id}
+        uid={selected.uid}
+        frames={frames}
+        fps={fps}
+        onEdit={onEdit}
+      />
       <Section title="CSS">
         <pre className="ig-rule">{getRule(html, `#${selected.id}`) ?? 'No rule yet.'}</pre>
       </Section>

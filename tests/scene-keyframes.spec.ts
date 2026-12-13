@@ -209,6 +209,174 @@ test('scale edits keep the linear keys of a slide saved by the position-only edi
   await expect(square).toHaveCSS('left', '140px');
 });
 
+test('typed text holds its layout, retimes by characters per second and exports whole letters', async ({
+  page,
+}) => {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<style>.scene{width:1920px;height:1080px;background:black} #text-heading {position:absolute;left:100px;top:100px;width:100px;color:white;font:40px monospace;text-align:center;white-space:pre-wrap;animation-name:typewriter;animation-duration:0.4s;animation-delay:0s;animation-timing-function:steps(4,end)}</style><main class="scene" data-duration="0.6"><p id="text-heading">A B\nC</p><div id="shape-box-1"></div></main>`,
+    }),
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await act(page, 'Toggle text-heading properties', 'press');
+  const seek = (frame: number) => act(page, 'Scene frame', 'setValue', frame);
+  const letters = page.locator('canvas #text-heading [data-glyph]');
+  const snapshot = () =>
+    letters.evaluateAll((els) =>
+      els.map((el) => ({
+        x: el.getBoundingClientRect().x,
+        y: el.getBoundingClientRect().y,
+        v: getComputedStyle(el).opacity,
+      })),
+    );
+  await seek(0);
+  await expect(letters).toHaveCount(4);
+  const initial = await snapshot();
+  for (const frame of [0, 2, 3, 6, 9, 12]) {
+    await seek(frame);
+    expect(await snapshot()).toEqual(
+      initial.map((box, i) => ({ ...box, v: i < Math.floor(frame / 3) ? '1' : '0' })),
+    );
+  }
+  await seek(3);
+  await expect(page.getByLabel('Characters per second')).toHaveValue('10');
+  await page.getByLabel('Characters per second').fill('20');
+  await page.getByLabel('Characters per second').press('Enter');
+  await expect(
+    page.getByRole('button', {
+      name: 'Seek text-heading txt animate keyframe at frame 6',
+      exact: true,
+    }),
+  ).toBeVisible();
+  const download = page.waitForEvent('download');
+  await act(page, 'Download slide .html', 'press');
+  const standalone = await page.context().newPage();
+  await standalone.setContent(await readFile((await (await download).path())!, 'utf8'));
+  await standalone.evaluate(() =>
+    document.getAnimations().forEach((a) => {
+      a.pause();
+      a.currentTime = 100;
+    }),
+  );
+  expect(
+    await standalone
+      .locator('#text-heading [data-glyph]')
+      .evaluateAll((els) => els.map((e) => getComputedStyle(e).opacity)),
+  ).toEqual(['1', '1', '0', '0']);
+  await standalone.close();
+  await act(page, 'Export slide', 'press');
+  const movie = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: 'Download file' }).click();
+  const pixels = execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    (await (await movie).path())!,
+    '-vf',
+    'crop=100:190:100:100,format=gray',
+    '-f',
+    'rawvideo',
+    '-',
+  ]);
+  const ink = (frame: number) =>
+    pixels.subarray(frame * 19000, (frame + 1) * 19000).filter((v) => v > 150).length;
+  expect(ink(0)).toBe(0);
+  expect(ink(3)).toBeGreaterThan(40);
+  expect(ink(6)).toBeGreaterThan(2 * ink(3));
+  await act(page, 'Layer text', 'setValue', 'ABCD E');
+  await expect(letters).toHaveCount(6);
+  await expect(page.getByLabel('Characters per second')).toHaveValue('30');
+  await act(page, 'Animation duration', 'setValue', 4);
+  await act(page, 'Animation delay', 'setValue', 5);
+  for (const frame of [5, 11])
+    await expect(
+      page.getByRole('button', {
+        name: `Seek text-heading txt animate keyframe at frame ${frame}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  await seek(4);
+  await expect(
+    page.getByRole('button', { name: 'Add txt animate keyframe', exact: true }),
+  ).toBeDisabled();
+  await act(page, 'Toggle shape-box-1 properties', 'press');
+  await expect(
+    page.getByRole('button', { name: 'Key shape-box-1 txt animate', exact: true }),
+  ).toHaveCount(0);
+});
+
+test('two character ranges type simultaneously with independent keys and visible gaps', async ({
+  page,
+}) => {
+  await page.route('**/scenes/agent-flow.html', (r) =>
+    r.fulfill({
+      contentType: 'text/html',
+      body: `<style>.scene {width:1920px;height:1080px} #text-heading {animation-name:typewriter;animation-duration:0.4s;animation-delay:0s}</style><main class="scene" data-duration="1"><p id="text-heading">ABCD:EFGHI</p></main>`,
+    }),
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await act(page, 'Toggle text-heading properties', 'press');
+  await page.getByRole('button', { name: 'Add typing range' }).click({ timeout: 3000 });
+  const first = page.getByRole('region', { name: 'txt animate 1–5 keyframes' });
+  await first.getByLabel('Last character').fill('4');
+  await first.getByLabel('Last character').press('Enter');
+  const seek = (frame: number) => act(page, 'Scene frame', 'setValue', frame);
+  const drawn = () =>
+    page.locator('canvas #text-heading [data-glyph]').evaluateAll((els) =>
+      els
+        .filter((el) => getComputedStyle(el).opacity === '1')
+        .map((el) => el.textContent)
+        .join(''),
+    );
+  await seek(0);
+  await expect.poll(drawn).toBe(':');
+  await seek(6);
+  await expect.poll(drawn).toBe('AB:EF');
+  const second = page.getByRole('region', { name: 'txt animate 6–10 keyframes' });
+  const speed = second.getByLabel('Characters per second');
+  await speed.fill('25');
+  await speed.press('Enter');
+  await expect(
+    page.getByRole('button', {
+      name: 'Seek text-heading txt animate 6–10 keyframe at frame 6',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect.poll(drawn).toBe('AB:EFGHI');
+  const downloaded = page.waitForEvent('download');
+  await act(page, 'Download slide .html', 'press');
+  const file = await readFile((await (await downloaded).path())!, 'utf8');
+  const portable = await page.context().newPage();
+  await portable.setContent(file);
+  expect(
+    await portable.evaluate(() => {
+      document.getAnimations().forEach((a) => {
+        a.pause();
+        a.currentTime = 100;
+      });
+      return [...document.querySelectorAll('[data-glyph]')]
+        .filter((el) => getComputedStyle(el).opacity === '1')
+        .map((el) => el.textContent)
+        .join('');
+    }),
+  ).toBe('A:EF');
+  await portable.close();
+  await act(page, 'Animation duration', 'setValue', 13);
+  await act(page, 'Animation delay', 'setValue', 3);
+  await seek(9);
+  await expect.poll(drawn).toBe('AB:EFGHI');
+  await act(page, 'Layer text', 'setValue', 'ABC');
+  await expect(
+    page.getByRole('group', { name: 'text-heading txt animate empty keyframes' }),
+  ).toHaveCount(1);
+  await expect.poll(drawn).toBe('A');
+});
+
 test('a MOV contains both interpolated position and scale on the middle frame', async ({
   page,
 }) => {

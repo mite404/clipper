@@ -4,7 +4,7 @@ import { Button } from '@ui-sdk/react/button';
 import { graphicBehavior, SCENE_CONTROLS } from './agent';
 import { Choice } from './components';
 import { SCENE } from './scene';
-import { editProperty, propertyTracks, valuesAt } from './scene-keyframes';
+import { clipOf, editProperty, propertyTracks, valuesAt } from './scene-keyframes';
 import { layerAt, type Layer } from './scene-stage';
 
 type Props = {
@@ -87,7 +87,10 @@ function movement(html: string, el: Element, dx: number, dy: number, arrival: nu
   const x = parseFloat(style.left),
     y = parseFloat(style.top);
   if (!Number.isFinite(x + y)) throw new Error('Movement needs a positioned layer.');
-  const start = Math.max(0, arrival - Math.round(fps));
+  const clip = clipOf(html, el.id, fps);
+  if (clip && (arrival < clip.start || arrival >= clip.end))
+    throw new Error('Choose a landing frame inside the clip.');
+  const start = Math.max(clip?.start ?? 0, arrival - Math.round(fps));
   const track = propertyTracks(html).get(uid);
   const hasDeparture = track?.position.some(({ time }) => {
     const frame = Math.round(time * fps);

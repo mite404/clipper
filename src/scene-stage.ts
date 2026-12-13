@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { BufferTarget, CanvasSource, MovOutputFormat, Output } from 'mediabunny';
 import { SCENE, fontsIn, localCss, sceneRate, rateFps, toFrames, type SceneRate } from './scene';
 import { SCENE_FONTS, type SceneFace } from './scene-fonts';
+import { convertTyping } from './scene-keyframes';
+import { registerTypeProperty, renderTypedText } from './typed-text';
 
 // HTML-in-Canvas (Chrome 157+) is not in TypeScript's DOM types yet.
 type DrawableCanvas = HTMLCanvasElement & { requestPaint: () => void };
@@ -74,6 +76,11 @@ async function embedded(family: string, face: SceneFace) {
  * @throws when a font file cannot be loaded
  */
 export async function packScene(html: string): Promise<string> {
+  if (html.includes('data-type-points')) {
+    const doc = cleanDoc(html);
+    renderTypedText(doc);
+    html = serialize(doc);
+  }
   const fonts = fontsIn(html);
   if (fonts.length === 0) return html;
   const faces = await Promise.all(
@@ -105,6 +112,11 @@ function dropUnsafe(element: Element) {
 
 function cleanDoc(html: string): Document {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('style[data-type-render]').forEach((el) => el.remove());
+  for (const layer of doc.querySelectorAll(
+    '[data-type-points] > [data-layer-id]:has([data-glyph])',
+  ))
+    layer.replaceChildren(layer.textContent);
   doc.querySelectorAll(BLOCKED).forEach((node) => node.remove());
   doc.querySelectorAll('*').forEach(dropUnsafe);
   doc
@@ -118,12 +130,27 @@ function cleanDoc(html: string): Document {
 
 const serialize = (doc: Document) => `<!doctype html>\n${doc.documentElement.outerHTML}\n`;
 
+function convertEntrances(doc: Document, html: string) {
+  const root = doc.querySelector<HTMLElement>('.scene');
+  if (!root) return html;
+  const fps = rateFps(sceneRate(root.dataset.fps));
+  return convertTyping(
+    html,
+    root.querySelectorAll('[data-layer-id]'),
+    Math.max(1, toFrames(Number(root.dataset.duration) || 10, fps)),
+    fps,
+  ).html;
+}
+
 /** Stamp pre-identity slides once on load, leaving already saved identities untouched. */
 export function restoreLayerIds(html: string) {
   const doc = cleanDoc(html);
   const missing = doc.querySelectorAll('.scene [id]:not([data-layer-id])');
   for (const el of missing) el.setAttribute('data-layer-id', crypto.randomUUID());
-  return missing.length ? serialize(doc) : html;
+  return convertEntrances(
+    doc,
+    missing.length || html.includes('data-type-render') ? serialize(doc) : html,
+  );
 }
 
 function identifyLayer(
@@ -158,7 +185,7 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
     // An explicitly empty identity starts a new layer even if it reuses a CSS selector.
     identifyLayer(el, el.getAttribute('data-layer-id') === '' ? undefined : prior.get(el.id));
   }
-  return serialize(doc);
+  return convertEntrances(doc, serialize(doc));
 }
 
 /** Change the scene cadence without retiming its CSS animations. */
@@ -204,6 +231,7 @@ export const layerOf = (element: Element): Layer => ({
 /** Scene text → what the stage mounts and the timeline lists. */
 export function parseScene(html: string): Parsed {
   const doc = cleanDoc(html);
+  renderTypedText(doc);
   const root = doc.querySelector<HTMLElement>('.scene') ?? doc.body;
   const body = root.outerHTML;
   const rate = sceneRate(root.dataset.fps);
@@ -223,6 +251,7 @@ const shadowOf = (host: HTMLElement) => host.shadowRoot ?? host.attachShadow({ m
 // Mounts the scene. Alpha drops only the scene's own background, so what is left is what was
 // drawn: inline and important, which no rule in the scene outranks.
 function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
+  if (scene.body.includes('data-glyph')) registerTypeProperty();
   const template = document.createElement('template');
   template.innerHTML = `<style>:host { all: initial; display: block; }\n${scene.css}</style>${scene.body}`;
   if (alpha)
@@ -242,12 +271,22 @@ function seek({ canvas, host }: Stage, frame: number, fps: number) {
 }
 
 // The selection ring, drawn over the scene in canvas pixels.
-function ring(context: CanvasRenderingContext2D, canvas: HTMLCanvasElement, layer: Element) {
+// A layer's bounding box in its clip colour: solid for the selected layer, dashed for the others.
+function ring(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  layer: Element,
+  colour: string,
+  selected: boolean,
+) {
   const frame = canvas.getBoundingClientRect();
   const box = layer.getBoundingClientRect();
   const scale = SCENE.width / frame.width; // → canvas pixels per CSS pixel
-  context.strokeStyle = '#ffb347';
-  context.lineWidth = 2 * scale;
+  // Off its clip the element is not on screen, so it has no box.
+  if (getComputedStyle(layer).visibility === 'hidden') return;
+  context.setLineDash(selected ? [] : [8 * scale, 6 * scale]);
+  context.strokeStyle = colour;
+  context.lineWidth = (selected ? 2 : 1) * scale;
   context.strokeRect(
     (box.left - frame.left) * scale,
     (box.top - frame.top) * scale,
@@ -337,10 +376,17 @@ async function renderMov(
  * held paused on frame `now`, so the preview and the export draw frames the same way. An export renders
  * the scene as it stood when it began: edits made meanwhile show once it ends.
  */
-export function useStage(scene: Parsed, alpha: boolean, selected: string | null, now: number) {
+export function useStage(
+  scene: Parsed,
+  alpha: boolean,
+  selected: string | null,
+  now: number,
+  boxes = true,
+) {
   const canvasRef = useRef<DrawableCanvas>(null);
   const hostRef = useRef<HTMLDivElement>(null);
-  const outline = useRef<string | null>(null); // the layer the paint handler rings; none in export
+  // The layers the paint handler boxes, and the selected one among them; none in export.
+  const outline = useRef<{ layers: Layer[]; selected: string | null } | null>(null);
   const exporting = useRef(false);
   const [progress, setProgress] = useState<number | null>(null);
   const idle = progress === null;
@@ -358,8 +404,10 @@ export function useStage(scene: Parsed, alpha: boolean, selected: string | null,
     const paint = () => {
       context.reset();
       context.drawElementImage(host, 0, 0, SCENE.width, SCENE.height);
-      const layer = outline.current && shadowOf(host).getElementById(outline.current);
-      if (layer) ring(context, canvas, layer);
+      for (const { id, clipColor } of outline.current?.layers ?? []) {
+        const layer = shadowOf(host).getElementById(id);
+        if (layer) ring(context, canvas, layer, clipColor, id === outline.current?.selected);
+      }
     };
     canvas.addEventListener('paint', paint);
     // A font that arrives after the first paint changes the layout: draw again.
@@ -381,9 +429,9 @@ export function useStage(scene: Parsed, alpha: boolean, selected: string | null,
   useEffect(() => {
     const mounted = stage();
     if (!mounted || exporting.current) return;
-    outline.current = selected;
+    outline.current = boxes ? { layers: scene.layers, selected } : null;
     seek(mounted, now, scene.fps);
-  }, [now, scene, alpha, selected, idle]);
+  }, [now, scene, alpha, selected, boxes, idle]);
 
   const exportMov = async (withAlpha: boolean, signal: AbortSignal) => {
     const mounted = stage();
@@ -399,7 +447,7 @@ export function useStage(scene: Parsed, alpha: boolean, selected: string | null,
     } finally {
       exporting.current = false;
       mount(mounted.host, scene, alpha);
-      outline.current = selected;
+      outline.current = boxes ? { layers: scene.layers, selected } : null;
       seek(mounted, now, scene.fps);
       setProgress(null);
     }

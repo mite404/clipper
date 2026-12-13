@@ -404,7 +404,14 @@ function Editor({
   const scene = useMemo(() => parseScene(shown), [shown]);
   const now = Math.min(Math.floor(time), scene.frames - 1);
   const { selected, uid, outline } = selection(scene, picked, picking);
-  const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now);
+  const [boxes, setBoxes] = useState(true);
+  const { canvasRef, hostRef, progress, exportMov } = useStage(
+    scene,
+    alpha,
+    outline,
+    now,
+    boxes && !picking,
+  );
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
   const { requireCurrent, replace, undo, undoLabel, canUndo } = useSceneHistory(html, scene, edit);
@@ -486,6 +493,8 @@ function Editor({
             chatOpen={chat.open}
             onToggleChat={chat.toggle}
             onAttach={attach}
+            boxes={boxes}
+            onBoxes={setBoxes}
           />
         </div>
       </MobilePreview>

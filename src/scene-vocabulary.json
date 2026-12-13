@@ -102,6 +102,12 @@
   ],
   "motions": [
     {
+      "name": "typewriter",
+      "meaning": "Text appears one whole character at a time. Clipper supplies the animation.",
+      "from": "",
+      "alsoCalled": ["types on", "typed out", "type on"]
+    },
+    {
       "name": "fade",
       "meaning": "Appears in place.",
       "from": "opacity: 0",

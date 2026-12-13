@@ -23,8 +23,8 @@ import {
 } from '@ui-sdk/react/slider';
 import { Toggle } from '@ui-sdk/react/toggle';
 import { SCENE_CONTROLS, timingLabel } from './agent';
-import { getTiming, setTiming } from './scene';
-import { PROPERTIES as properties, propertyTracks, editProperty } from './scene-keyframes';
+import { getTiming } from './scene';
+import { propertiesFor, propertyTracks, editProperty, setClip, laneName } from './scene-keyframes';
 import { PropertyLane, PropertyWatch, runPropertyKey } from './ScenePropertyLane';
 import type { Layer } from './scene-stage';
 import { runTimelineZoomKey, TimelineScale, useTimelineScale } from './Timeline';
@@ -258,7 +258,12 @@ export function SceneTimeline({
             <ListboxItem
               key={layer.uid}
               value={layer.uid}
-              style={{ borderInlineStartColor: layer.clipColor }}
+              style={
+                {
+                  borderInlineStartColor: layer.clipColor,
+                  '--ig-lanes': propertiesFor(layer.id, tracks.get(layer.uid)).length,
+                } as CSSProperties
+              }
               data-open={expanded.has(layer.uid) || undefined}
             >
               <code>{layer.name || layer.id}</code> {layer.preview}
@@ -278,15 +283,16 @@ export function SceneTimeline({
                 <ChevronRight size={13} />
               </Button>
               {expanded.has(layer.uid) &&
-                properties.map((property) => (
+                propertiesFor(layer.id, tracks.get(layer.uid)).map((property) => (
                   <PropertyWatch
                     key={property}
                     id={layer.id}
                     property={property}
+                    name={laneName(property, tracks.get(layer.uid))}
                     keyed={
                       !!tracks
                         .get(layer.uid)
-                        ?.[property].some((k) => Math.round(k.time * fps) === now)
+                        ?.[property]?.some((k) => Math.round(k.time * fps) === now)
                     }
                     select={() => flushSync(() => onSelect(layer.uid))}
                   />
@@ -297,6 +303,7 @@ export function SceneTimeline({
       </div>
       <div className="ig-tracks">
         {layers.map((layer) => {
+          // The clip: the frames this element is on screen for. Its keyframes sit inside it.
           const window = getTiming(html, layer.id, fps);
           return (
             <Fragment key={layer.uid}>
@@ -312,16 +319,16 @@ export function SceneTimeline({
                     window={window}
                     frames={frames}
                     onWindow={(start, end) =>
-                      onEdit((text) => setTiming(text, layer.id, start, end, fps))
+                      onEdit((text) => setClip(text, layer.id, layer.uid, start, end, fps))
                     }
                   />
                 )}
               </div>
               {expanded.has(layer.uid) &&
-                properties.map((property) => (
+                propertiesFor(layer.id, tracks.get(layer.uid)).map((property) => (
                   <PropertyLane
                     key={property}
-                    property={property}
+                    name={laneName(property, tracks.get(layer.uid))}
                     id={layer.id}
                     move={(from, frame, values) =>
                       onEdit((scene) =>

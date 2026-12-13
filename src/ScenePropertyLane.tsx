@@ -1,10 +1,8 @@
 import { useState, type PointerEvent } from 'react';
 import { Timer } from 'lucide-react';
 import { Button } from '@ui-sdk/react/button';
-import type { PROPERTIES } from './scene-keyframes';
-
-type Property = (typeof PROPERTIES)[number];
-const letters = { position: 'P', scale: 'S', opacity: 'T' };
+import { type Property } from './scene-keyframes';
+const letters = { position: 'P', scale: 'S', opacity: 'T', reveal: 'R' };
 const mac = /Mac/.test(navigator.platform);
 
 /** Applies the After Effects key chord to the selected layer's inspector draft. */
@@ -29,11 +27,13 @@ export function runPropertyKey(event: KeyboardEvent) {
 export function PropertyWatch({
   id,
   property,
+  name,
   keyed,
   select,
 }: {
   id: string;
   property: Property;
+  name: string;
   keyed: boolean;
   select: () => void;
 }) {
@@ -42,21 +42,21 @@ export function PropertyWatch({
       <Button
         type="submit"
         form={`key-${property}`}
-        aria-label={`Key ${id} ${property}`}
+        aria-label={`Key ${id} ${name}`}
         aria-pressed={keyed}
-        title={`${keyed ? 'Remove' : 'Add'} ${property} keyframe · ${mac ? 'Option' : 'Alt+Shift'}+${letters[property]}`}
+        title={`${keyed ? 'Remove' : 'Add'} ${name} keyframe${property in letters ? ` · ${mac ? 'Option' : 'Alt+Shift'}+${letters[property as keyof typeof letters]}` : ''}`}
         onClick={select}
       >
         <Timer size={13} />
       </Button>
-      {property}
+      {name}
     </div>
   );
 }
 
 /** A click seeks; a horizontal drag changes one key's time on release. */
 export function PropertyLane({
-  property,
+  name,
   id,
   keys,
   frames,
@@ -65,7 +65,7 @@ export function PropertyLane({
   seek,
   move,
 }: {
-  property: Property;
+  name: string;
   id: string;
   keys: readonly { time: number; values: number[] }[];
   frames: number;
@@ -83,14 +83,10 @@ export function PropertyLane({
     );
   };
   return (
-    <div
-      className="ig-track ig-property-lane"
-      role="group"
-      aria-label={`${id} ${property} keyframes`}
-    >
+    <div className="ig-track ig-property-lane" role="group" aria-label={`${id} ${name} keyframes`}>
       {keys.map(({ time, values }) => {
         const frame = Math.round(time * fps);
-        const label = `Seek ${id} ${property} keyframe at frame ${frame}`;
+        const label = `Seek ${id} ${name} keyframe at frame ${frame}`;
         const dragging = drag?.from === frame;
         const at = dragging ? drag.at : frame;
         return (

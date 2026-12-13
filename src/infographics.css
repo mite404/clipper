@@ -406,6 +406,9 @@
 .ig-pick-dock button[aria-pressed='true'] svg {
   fill: currentColor;
 }
+.ig-pick-dock button[aria-label='Show bounding boxes'] svg {
+  fill: none; /* a filled dashed square reads as a solid block */
+}
 .ig-pick-actions {
   gap: 6px;
   padding: 6px;
@@ -974,7 +977,7 @@
   cursor: default;
 }
 .ig-layers [data-open] {
-  margin-bottom: calc(3 * var(--ig-row));
+  margin-bottom: calc(var(--ig-lanes) * var(--ig-row));
 }
 .ig-layers [data-slot='listbox-item'] code {
   margin-right: 6px;

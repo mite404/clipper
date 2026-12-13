@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { MessageSquare, MousePointer2 } from 'lucide-react';
+import { MessageSquare, MousePointer2, SquareDashed } from 'lucide-react';
 import { graphicBehavior } from './agent';
 
 type Props = {
@@ -10,11 +10,24 @@ type Props = {
   onAttach: (element: Element) => void;
   chatOpen: boolean;
   onToggleChat: () => void;
+  /** Whether the selected layer's bounding box is drawn over the preview. */
+  boxes: boolean;
+  onBoxes: (shown: boolean) => void;
 };
 
 const layer = '[data-layer-id]';
 const nameOf = (el: Element) =>
   el.getAttribute('data-layer-name') || el.textContent?.trim().slice(0, 40) || el.id;
+
+function nearTarget(target: Element, e: PointerEvent) {
+  const b = target.getBoundingClientRect();
+  return (
+    e.clientX >= b.left - 6 &&
+    e.clientX <= b.right + 6 &&
+    e.clientY >= b.top - 6 &&
+    e.clientY <= b.bottom + 6
+  );
+}
 
 function navigate(root: ShadowRoot, current: Element | null, key: string) {
   if (!current) return root.querySelector(layer);
@@ -28,8 +41,90 @@ function navigate(root: ShadowRoot, current: Element | null, key: string) {
   return siblings[(i + siblings.length) % siblings.length] ?? current;
 }
 
+function PickOverlay({
+  target,
+  picked,
+  box,
+  bar,
+  close,
+  onAttach,
+}: {
+  target: Element | null;
+  picked: boolean;
+  box: RefObject<HTMLDivElement | null>;
+  bar: RefObject<HTMLDivElement | null>;
+  close: () => void;
+  onAttach: Props['onAttach'];
+}) {
+  return (
+    <>
+      {target && (
+        <div className="ig-target" ref={box} data-picked={picked}>
+          <span>{`${target.localName} · ${nameOf(target)}`}</span>
+        </div>
+      )}
+      {picked && target && (
+        <div className="ig-pick-actions" ref={bar}>
+          <span>{nameOf(target)}</span>
+          <Button
+            onClick={() => {
+              close();
+              onAttach(target);
+            }}
+          >
+            Add to prompt
+          </Button>
+          <Button onClick={close}>Cancel</Button>
+        </div>
+      )}
+      {!picked && (
+        <span className="ig-pick-hint" aria-live="polite">
+          {target ? nameOf(target) : 'Pick a layer'} · Arrows to navigate · Enter to pick · Esc
+        </span>
+      )}
+    </>
+  );
+}
+
+function followTarget(
+  target: Element,
+  outline: HTMLElement,
+  panel: HTMLElement,
+  actions: HTMLElement | null,
+) {
+  let raf = 0;
+  const place = () => {
+    const r = target.getBoundingClientRect(),
+      p = panel.getBoundingClientRect();
+    Object.assign(outline.style, {
+      left: `${r.left - p.left}px`,
+      top: `${r.top - p.top}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+      borderRadius: getComputedStyle(target).borderRadius,
+    });
+    if (actions)
+      Object.assign(actions.style, {
+        left: `${Math.max(4, Math.min(r.left - p.left, p.width - actions.offsetWidth - 4))}px`,
+        top: `${Math.max(4, Math.min(r.bottom - p.top + 6, p.height - actions.offsetHeight - 4))}px`,
+      });
+    raf = requestAnimationFrame(place);
+  };
+  place();
+  return () => cancelAnimationFrame(raf);
+}
+
 /** Design Workshop's opt-in reference picker, operating on scene layers instead of page elements. */
-export function ScenePicker({ host, active, onActive, onAttach, chatOpen, onToggleChat }: Props) {
+export function ScenePicker({
+  host,
+  active,
+  onActive,
+  onAttach,
+  chatOpen,
+  onToggleChat,
+  boxes,
+  onBoxes,
+}: Props) {
   const [target, aim] = useState<Element | null>(null);
   const [picked, stage] = useState(false);
   const dock = useRef<HTMLDivElement>(null);
@@ -43,29 +138,7 @@ export function ScenePicker({ host, active, onActive, onAttach, chatOpen, onTogg
 
   useLayoutEffect(() => {
     if (!active || !target || !box.current) return;
-    const panel = dock.current!.parentElement!;
-    const outline = box.current;
-    let raf = 0;
-    const place = () => {
-      const r = target.getBoundingClientRect(),
-        p = panel.getBoundingClientRect();
-      Object.assign(outline.style, {
-        left: `${r.left - p.left}px`,
-        top: `${r.top - p.top}px`,
-        width: `${r.width}px`,
-        height: `${r.height}px`,
-        borderRadius: getComputedStyle(target).borderRadius,
-      });
-      const actions = bar.current;
-      if (actions)
-        Object.assign(actions.style, {
-          left: `${Math.max(4, Math.min(r.left - p.left, p.width - actions.offsetWidth - 4))}px`,
-          top: `${Math.max(4, Math.min(r.bottom - p.top + 6, p.height - actions.offsetHeight - 4))}px`,
-        });
-      raf = requestAnimationFrame(place);
-    };
-    place();
-    return () => cancelAnimationFrame(raf);
+    return followTarget(target, box.current, dock.current!.parentElement!, bar.current);
   }, [active, target, picked]);
 
   useEffect(() => {
@@ -77,16 +150,7 @@ export function ScenePicker({ host, active, onActive, onAttach, chatOpen, onTogg
     const move = (e: PointerEvent) => {
       if (picked) return;
       const next = hit(e);
-      if (target && !target.contains(next)) {
-        const b = target.getBoundingClientRect();
-        if (
-          e.clientX >= b.left - 6 &&
-          e.clientX <= b.right + 6 &&
-          e.clientY >= b.top - 6 &&
-          e.clientY <= b.bottom + 6
-        )
-          return;
-      }
+      if (target && !target.contains(next) && nearTarget(target, e)) return;
       aim(next);
     };
     const pick = (e: MouseEvent) => {
@@ -137,29 +201,15 @@ export function ScenePicker({ host, active, onActive, onAttach, chatOpen, onTogg
   }, [picked]);
   return (
     <>
-      {active && target && (
-        <div className="ig-target" ref={box} data-picked={picked}>
-          <span>{`${target.localName} · ${nameOf(target)}`}</span>
-        </div>
-      )}
-      {active && picked && target && (
-        <div className="ig-pick-actions" ref={bar}>
-          <span>{nameOf(target)}</span>
-          <Button
-            onClick={() => {
-              close();
-              onAttach(target);
-            }}
-          >
-            Add to prompt
-          </Button>
-          <Button onClick={close}>Cancel</Button>
-        </div>
-      )}
-      {active && !picked && (
-        <span className="ig-pick-hint" aria-live="polite">
-          {target ? nameOf(target) : 'Pick a layer'} · Arrows to navigate · Enter to pick · Esc
-        </span>
+      {active && (
+        <PickOverlay
+          target={target}
+          picked={picked}
+          box={box}
+          bar={bar}
+          close={close}
+          onAttach={onAttach}
+        />
       )}
       <div className="ig-pick-dock" ref={dock}>
         <Button
@@ -175,6 +225,14 @@ export function ScenePicker({ host, active, onActive, onAttach, chatOpen, onTogg
           }}
         >
           <MousePointer2 size={17} />
+        </Button>
+        <Button
+          aria-label="Show bounding boxes"
+          title="Toggle bounding boxes"
+          aria-pressed={boxes}
+          onClick={() => onBoxes(!boxes)}
+        >
+          <SquareDashed size={17} />
         </Button>
         <Button
           aria-label="Toggle scene prompt"

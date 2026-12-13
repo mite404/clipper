@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { characterCount, visibleCount, typingEnd, typingRate } from './typed-text';
 import {
   fontsIn,
   getDecl,
@@ -18,6 +19,15 @@ import {
 } from './scene';
 
 const scene = readFileSync('public/scenes/agent-flow.html', 'utf8');
+
+it('types whole graphemes, counts spaces, and retimes within the last available frame', () => {
+  const count = characterCount('e\u0301 👩🏽‍💻\r\nZ');
+  expect(count).toBe(4);
+  expect([0, 24.99, 25, 100].map((p) => visibleCount(count, p))).toEqual([0, 0, 1, 4]);
+  expect(typingRate(4, 12, 30)).toBe(10);
+  expect(typingEnd(4, 20, 30, 5, 19)).toBe(11);
+  expect(typingEnd(4, 2, 30, 5, 19)).toBe(19);
+});
 
 describe('scene text edits', () => {
   it('reads a layer rule, not a longer selector or a longer property', () => {
