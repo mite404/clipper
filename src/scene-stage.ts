@@ -24,8 +24,20 @@ export type Parsed = {
   layers: Layer[];
 };
 
-// A scene is HTML and CSS only, and a model may have written it: nothing that runs or loads stays.
-const BLOCKED = 'script, iframe, object, embed, link, base, meta[http-equiv], form, foreignObject';
+// Only inert text, geometry and grouping elements can enter the editor or the standalone slide.
+const sceneHtml = new Set(
+  'main section article header footer div p span b strong i em small br h1 h2 h3 h4 h5 h6 ul ol li'.split(
+    ' ',
+  ),
+);
+const sceneSvg = new Set(
+  'svg g path line polyline polygon circle ellipse rect text tspan'.split(' '),
+);
+const geometry = new Set(
+  'viewBox preserveAspectRatio pathLength d points x y x1 x2 y1 y2 cx cy r rx ry width height'.split(
+    ' ',
+  ),
+);
 const PRORES = {
   alpha: {
     fullCodecString: 'ap4h',
@@ -76,19 +88,25 @@ async function embedded(family: string, face: SceneFace) {
  * @throws when a font file cannot be loaded
  */
 export async function packScene(html: string): Promise<string> {
-  if (html.includes('data-type-points')) {
-    const doc = cleanDoc(html);
-    renderTypedText(doc);
-    html = serialize(doc);
-  }
-  const fonts = fontsIn(html);
-  if (fonts.length === 0) return html;
+  const doc = cleanDoc(html);
+  renderTypedText(doc);
+  const policy = doc.createElement('meta');
+  policy.httpEquiv = 'Content-Security-Policy';
+  policy.content =
+    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+  const encoding = doc.createElement('meta');
+  encoding.setAttribute('charset', 'utf-8');
+  doc.head.prepend(policy, encoding);
+  const fonts = fontsIn(serialize(doc));
+  if (fonts.length === 0) return serialize(doc);
   const faces = await Promise.all(
     fonts.flatMap(({ family, faces }) => faces.map((face) => embedded(family, face))),
   );
   const credit = fonts.map(({ family, license }) => `${family} (${license})`).join(', ');
-  const style = `<style>\n/* Fonts embedded by Clipper: ${credit}. */\n${faces.join('\n')}\n</style>`;
-  return html.replace(/<\/head>|$/, (head) => `${style}\n${head}`); // → once: before </head>, else at the end
+  const style = doc.createElement('style');
+  style.textContent = `\n/* Fonts embedded by Clipper: ${credit}. */\n${faces.join('\n')}\n`;
+  doc.head.append(style);
+  return serialize(doc);
 }
 
 /** The ProRes flavour an export writes: 4444 keeps the canvas's transparency, 422 drops it. */
@@ -101,30 +119,47 @@ export function supportsHtmlInCanvas() {
   return (canvas as unknown as { content?: string }).content === 'drawable';
 }
 
-// A handler, or a link or source that is not a `#fragment` inside the file itself.
-const unsafe = ({ name, value }: Attr) =>
-  /^on/i.test(name) || (/(^|:)(href|src|srcset)$/i.test(name) && !value.startsWith('#'));
+function svgAttribute({ name, value }: Attr) {
+  if (geometry.has(name)) return /^[\w.,+\s%-]+$/.test(value);
+  return ['fill', 'stroke'].includes(name) && /^(?:#[\da-f]+|[a-z]+)$/i.test(value);
+}
 
-function dropUnsafe(element: Element) {
-  for (const attribute of [...element.attributes].filter(unsafe))
-    element.removeAttribute(attribute.name);
+function cleanElement(el: Element) {
+  const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
+  if (el.hasAttribute('is') || !(svg ? sceneSvg : sceneHtml).has(el.localName)) {
+    el.remove();
+    return;
+  }
+  for (const attr of [...el.attributes]) {
+    const { name, value } = attr;
+    if (name === 'style') attr.value = localCss(value);
+    else if (!/^(?:class|id|data-[\w-]+)$/.test(name) && !(svg && svgAttribute(attr)))
+      el.removeAttributeNode(attr);
+  }
 }
 
 function cleanDoc(html: string): Document {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  doc.querySelectorAll('style[data-type-render]').forEach((el) => el.remove());
+  // A template's contents cannot fetch. Transfer only sanitized artwork into a fresh document.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const fragment = template.content;
+  const doc = document.implementation.createHTMLDocument(
+    fragment.querySelector('title')?.textContent ?? 'Slide',
+  );
+  for (const input of fragment.querySelectorAll('style:not([data-type-render])')) {
+    const style = doc.createElement('style');
+    style.textContent = localCss(input.textContent);
+    doc.head.append(style);
+  }
+  const root = fragment.querySelector('.scene');
+  if (root) {
+    for (const el of [root, ...root.querySelectorAll('*')]) cleanElement(el);
+    if (fragment.contains(root)) doc.body.append(root);
+  }
   for (const layer of doc.querySelectorAll(
     '[data-type-points] > [data-layer-id]:has([data-glyph])',
   ))
     layer.replaceChildren(layer.textContent);
-  doc.querySelectorAll(BLOCKED).forEach((node) => node.remove());
-  doc.querySelectorAll('*').forEach(dropUnsafe);
-  doc
-    .querySelectorAll('[style]')
-    .forEach((node) => node.setAttribute('style', localCss(String(node.getAttribute('style')))));
-  doc.querySelectorAll('style').forEach((style) => {
-    style.textContent = localCss(String(style.textContent));
-  });
   return doc;
 }
 
@@ -147,10 +182,7 @@ export function restoreLayerIds(html: string) {
   const doc = cleanDoc(html);
   const missing = doc.querySelectorAll('.scene [id]:not([data-layer-id])');
   for (const el of missing) el.setAttribute('data-layer-id', crypto.randomUUID());
-  return convertEntrances(
-    doc,
-    missing.length || html.includes('data-type-render') ? serialize(doc) : html,
-  );
+  return convertEntrances(doc, serialize(doc));
 }
 
 function identifyLayer(

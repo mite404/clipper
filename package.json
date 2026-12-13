@@ -35,6 +35,7 @@
     "onnxruntime-web": "1.31.1"
   },
   "dependencies": {
+    "@csstools/css-tokenizer": "4.0.3",
     "@huggingface/transformers": "4.3.2",
     "@mediabunny/aac-encoder": "1.66.0",
     "@remotion/player": "^4.0.543",

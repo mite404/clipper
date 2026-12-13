@@ -56,12 +56,13 @@ describe('scene text edits', () => {
 });
 
 describe('scene css stays local', () => {
-  it('drops remote urls and imports, keeps data and fragment urls', () => {
-    const css = `@import url("https://x.test/a.css");
-a { background: url(https://x.test/p.png); mask: url('#m'); cursor: url(data:image/png;base64,AA); }`;
-    expect(localCss(css)).toBe(
-      `\na { background: none; mask: url('#m'); cursor: url(data:image/png;base64,AA); }`,
-    );
+  it('accepts the drawing vocabulary but rejects resource tokens in any declaration', () => {
+    const drawing = '@keyframes fade { from { opacity: 0 } } .box { color: rgb(1 2 3) }';
+    expect(localCss(drawing)).toBe(drawing);
+    for (const value of ['url(local.png)', 'url("local.png")', 'image-set("local.png" 1x)'])
+      for (const property of ['background', 'fill', 'clip-path', '--return-head'])
+        expect(localCss(`.box { ${property}: ${value} }`)).toBe('');
+    expect(localCss('@import "local.css";')).toBe('');
   });
 
   it('shows a layer rule as written', () => {

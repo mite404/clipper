@@ -642,6 +642,47 @@ test('canceling Save As leaves the portable HTML available for download', async 
   expect(files).toEqual(['Slide 1.html']);
 });
 
+test('imported scene artwork and its portable HTML make no external requests', async ({
+  page,
+  context,
+}) => {
+  const external = 'https://assets.invalid/scene';
+  const requests: string[] = [];
+  await context.route(`${external}**`, (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<link rel="stylesheet" href="${external}.css"><meta http-equiv="refresh" content="0;url=${external}.html">
+      <style>@import "${external}.css";</style><style>.scene { width:1920px; height:1080px; color:green }</style>
+      <main class="scene"><p id="text-heading" style="background:image-set('${external}.png' 1x)">Local title</p>
+      <img srcset="${external}.png 1x"><video poster="${external}.jpg"></video>
+      <svg><image href="${external}.svg"/><path stroke="url(${external}.svg)"/></svg></main>`,
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  await expect(page.locator('canvas #text-heading')).toHaveCSS('color', 'rgb(0, 128, 0)');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download slide .html' }).click();
+  const html = await readFile((await (await download).path())!, 'utf8');
+  expect(html).not.toContain(external);
+  const url = await page.evaluate(
+    (text) => URL.createObjectURL(new Blob([text], { type: 'text/html' })),
+    html,
+  );
+  await page.goto(url);
+  await expect(page.locator('#text-heading')).toHaveCSS('color', 'rgb(0, 128, 0)');
+  await expect(page.locator('head > meta').first()).toHaveAttribute(
+    'content',
+    /default-src 'none'/,
+  );
+  expect(requests).toEqual([]);
+});
+
 test('Save As reports a denied write and can retry to the selected file', async ({ page }) => {
   await page.addInitScript(() => {
     let first = true;

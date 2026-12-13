@@ -1,6 +1,7 @@
 // An infographic scene is one HTML file: a `.scene` element, a <style>, and nothing else. The file's
 // text is the only copy of the scene, so every inspector edit and model reply is a text edit here.
 
+import { tokenize, TokenType } from '@csstools/css-tokenizer';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import VOCABULARY from './scene-vocabulary.json';
 import { FPS } from './timeline-model';
@@ -71,12 +72,53 @@ export function getRule(scene: string, selector: string): string | undefined {
   return `${selector} {${body}}`.replaceAll(`\n${pad}`, '\n');
 }
 
-/**
- * Scene CSS that cannot reach another origin: `@import` is dropped and every `url()` that is not
- * a `data:` or `#fragment` reference becomes `none`. A model may have written the scene.
- */
+// Scene styles describe geometry, paint and timing. They have no resource references, environment
+// lookups or user-defined functions. Token names are decoded by the CSS Syntax tokenizer.
+const sceneFunctions = new Set(
+  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child'
+    .toLowerCase()
+    .split(' '),
+);
+
+const sceneProperties = new Set(
+  (
+    'position inset top left right bottom width height min-width max-width min-height max-height ' +
+    'display box-sizing margin padding overflow visibility z-index gap place-items align-items justify-content ' +
+    'flex flex-direction flex-wrap grid-template-columns grid-template-rows ' +
+    'background background-color color border border-color border-width border-style border-radius box-shadow ' +
+    'font font-family font-size font-weight font-style line-height letter-spacing white-space text-align text-transform ' +
+    'opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
+    'animation animation-name animation-delay animation-duration animation-fill-mode animation-timing-function ' +
+    'animation-direction animation-iteration-count --clipper-typed --return-head'
+  ).split(' '),
+);
+
+/** Keep a scene stylesheet or inline declaration list only if it uses the local drawing grammar. */
 export function localCss(css: string): string {
-  return css.replace(/@import[^;]+;/g, '').replace(/url\(\s*(?!['"]?(?:data:|#))[^)]*\)/gi, 'none');
+  if (css.includes('<')) return '';
+  let ident = '';
+  for (const token of tokenize({ css })) {
+    switch (token[0]) {
+      case TokenType.Comment:
+      case TokenType.Whitespace:
+        continue;
+      case TokenType.Colon:
+        if (!sceneProperties.has(ident)) return '';
+        break;
+      case TokenType.Function:
+        if (!sceneFunctions.has(token[4].value.toLowerCase())) return '';
+        break;
+      case TokenType.AtKeyword:
+        if (token[4].value.toLowerCase() !== 'keyframes') return '';
+        break;
+      case TokenType.URL:
+      case TokenType.BadURL:
+      case TokenType.BadString:
+        return '';
+    }
+    ident = token[0] === TokenType.Ident ? token[4].value.toLowerCase() : '';
+  }
+  return css;
 }
 
 // The rule body with a declaration's value swapped: only the value changes.
