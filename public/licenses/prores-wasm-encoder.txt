@@ -1,0 +1,17 @@
+Clipper local ProRes encoder notices
+
+prores-wasm-encoder 1.0.3 by Olivier Estevez, unmodified.
+License: GNU Lesser General Public License version 2.1 or later.
+The full license accompanies this notice in prores-wasm-encoder-lgpl.txt.
+
+Corresponding source, including the encoder core and build instructions:
+https://github.com/OlivierEstevez/ProRes-WASM-encoder/tree/7a2ddb35dcf0af2ac7a233e8c4cfd423cce4f045
+
+The encoder derives from FFmpeg's proresenc_kostya.c by Anatoliy Wasserman
+and Konstantin Shishkov. Its integer DCT derives from libjpeg's jfdctint.c.
+This software is based in part on the work of the Independent JPEG Group.
+
+The upstream project credits the Apple QuickTime File Format specification,
+h264-mp4-encoder, mp4-wasm, and Detetiive (logo design). Apple ProRes and
+ProRes are trademarks of Apple Inc. Apple does not endorse or certify this
+independent encoder.
