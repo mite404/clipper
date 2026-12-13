@@ -1034,7 +1034,8 @@
 .ig-bar [data-slot='slider-thumb'] {
   width: 9px;
   height: 100%;
-  z-index: 2;
+  /* Above the grip even after a drag, when the slider writes an inline z-index: 1 on that thumb. */
+  z-index: 1;
   transform: translateX(50%);
   display: grid;
   place-items: center;
@@ -1060,7 +1061,7 @@
   position: absolute;
   top: 3px;
   height: 17px;
-  z-index: 1;
+  z-index: 0;
   padding: 0 12px;
   overflow: hidden;
   color: #fff;

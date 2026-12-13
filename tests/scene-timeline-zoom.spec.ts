@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+// Slide editing crashes the old headless shell's renderer; see tests/infographics.spec.ts.
+test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
+
 test('the slide scale, zoom keys and fit share one display-only timeline scale', async ({
   page,
 }) => {
@@ -50,4 +53,44 @@ test('the slide scale, zoom keys and fit share one display-only timeline scale',
   expect(await width()).toBeCloseTo(fitWidth, 0);
   await expect(scale).toHaveAttribute('aria-valuetext', '1.0 times fit');
   await expect(frame).toHaveValue(at);
+});
+
+test('a layer bar trims at the same edge again after a trim, without moving', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const timeline = page.getByRole('region', { name: 'Timeline', exact: true });
+  const bar = timeline
+    .locator('.ig-track')
+    .filter({ has: page.locator('.ig-bar-grip', { hasText: 'shape-box-1' }) });
+  const start = bar.getByRole('slider', { name: 'shape-box-1 start' });
+  const end = bar.getByRole('slider', { name: 'shape-box-1 end' });
+  const indicator = bar.locator('[data-slot="slider-indicator"]');
+  await expect(end).toBeVisible();
+  const from = await start.inputValue();
+  // Drag 8px in from each edge in turn, twice per edge; each drag trims and never moves the bar.
+  for (const [edge, dx] of [
+    ['end', -8],
+    ['end', -8],
+    ['start', 8],
+    ['start', 8],
+  ] as const) {
+    const box = (await indicator.boundingBox())!;
+    const x = edge === 'end' ? box.x + box.width - 2 : box.x + 2;
+    const y = box.y + box.height / 2;
+    const before = [Number(await start.inputValue()), Number(await end.inputValue())];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 4 });
+    await page.mouse.up();
+    const after = [Number(await start.inputValue()), Number(await end.inputValue())];
+    if (edge === 'end') {
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).toBeLessThan(before[1]);
+    } else {
+      expect(after[0]).toBeGreaterThan(before[0]);
+      expect(after[1]).toBe(before[1]);
+    }
+  }
+  expect(Number(await start.inputValue())).toBeGreaterThan(Number(from));
 });
