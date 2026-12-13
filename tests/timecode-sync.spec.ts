@@ -250,3 +250,116 @@ test('a read that finishes after the timeline changed plans against the old clip
   await expect(dialog(page)).toContainText('The timeline changed');
   await expect(dialog(page).getByRole('button', { name: 'Move 1 clip' })).toBeDisabled();
 });
+
+// Sync with audio waveforms: the voice source is 40 s of irregular tone bursts with no timecode,
+// and the music source is the same audio from 3 s in, so music belongs 90 frames after the voice
+// clip. The voice clip runs 30 s, so the two share 27 s of audio; music starts out at 150.
+const bursts = (name: string, from: number) => {
+  const file = path.join(dir, name);
+  const tone = '0.8*sin(2*PI*440*t)*gt(sin(7.3*t)*sin(3.1*t+1)*sin(1.7*t+2),0.15)';
+  execFileSync('ffmpeg', [
+    ...['-v', 'error', '-y', '-f', 'lavfi', '-i', `aevalsrc='${tone}':s=8000:d=40`],
+    ...['-ss', String(from), '-c:a', 'pcm_s16le', '-ac', '1', file],
+  ]);
+  return `data:audio/wav;base64,${readFileSync(file).toString('base64')}`;
+};
+const BURSTS = bursts('bursts.wav', 0);
+const LATER = bursts('later.wav', 3);
+const SILENT = (() => {
+  const file = path.join(dir, 'silent.wav');
+  execFileSync('ffmpeg', [
+    ...['-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '37'],
+    ...['-c:a', 'pcm_s16le', file],
+  ]);
+  return `data:audio/wav;base64,${readFileSync(file).toString('base64')}`;
+})();
+const audioItem = (page: Page) => page.getByRole('menuitem', { name: 'Sync with audio waveforms' });
+const audioDialog = (page: Page) => page.getByRole('dialog', { name: 'Sync with audio waveforms' });
+
+async function openAudio(page: Page, music = LATER) {
+  await page.goto('/?agent-test');
+  await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
+  const file = await save(page);
+  file.media.find((m) => m.id === 'voice')!.data = BURSTS;
+  file.media.find((m) => m.id === 'music')!.data = music;
+  Object.assign(
+    file.clips.find((c) => c.id === 'a1')!,
+    { duration: 900 },
+  );
+  Object.assign(
+    file.clips.find((c) => c.id === 'a2')!,
+    { start: 150 },
+  );
+  await page.getByLabel('Open local project').setInputFiles({
+    name: 'bursts.clipper.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(status(page)).toContainText('Project reopened');
+}
+
+test('audio sync asks first, then moves the second clip by its offset as one Undo', async ({
+  page,
+}) => {
+  await openAudio(page);
+  await clip(page, 'a1').click();
+  await clip(page, 'a1').click({ button: 'right' });
+  await expect(audioItem(page)).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await pick(page, ['a2']);
+  await audioItem(page).click();
+  const box = audioDialog(page);
+  await expect(box.getByRole('list', { name: 'Clips that move' })).toContainText('2.00 s earlier');
+  await expect(box.getByRole('button', { name: 'Move 1 clip' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(box).toBeHidden();
+  await expect(status(page)).toContainText('Synced 1 clip by audio');
+  expect(await starts(page)).toMatchObject({ a1: 0, a2: 90 });
+  await undo(page).click();
+  expect(await starts(page)).toMatchObject({ a1: 0, a2: 150 });
+  await expect(undo(page)).toBeDisabled();
+});
+
+test('audio sync with no match moves nothing and says why', async ({ page }) => {
+  await openAudio(page, SILENT);
+  await pick(page, ['a2']);
+  await audioItem(page).click();
+  const box = audioDialog(page);
+  await expect(box).toContainText('Nothing can be moved');
+  await expect(box.getByRole('list', { name: 'Clips that stay' })).toContainText('has no audio');
+  await expect(box.getByRole('button', { name: /^Move/ })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(box).toBeHidden();
+  expect(await starts(page)).toMatchObject({ a1: 0, a2: 150 });
+});
+
+test('Cancel while the audio is matched stops the worker and moves nothing', async ({ page }) => {
+  // A sync worker that never answers, so the plan is still running when Cancel is pressed.
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    Object.assign(window, { stoppedSyncs: 0 });
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!String(url).includes('sync.worker')) return;
+        this.postMessage = () => {};
+        const stop = this.terminate.bind(this);
+        this.terminate = () => {
+          Reflect.set(window, 'stoppedSyncs', Reflect.get(window, 'stoppedSyncs') + 1);
+          stop();
+        };
+      }
+    };
+  });
+  await openAudio(page);
+  await pick(page, ['a2']);
+  await audioItem(page).click();
+  const box = audioDialog(page);
+  await expect(box).toContainText('Matching audio');
+  await expect(box.getByRole('button', { name: /^Move/ })).toHaveCount(0);
+  await box.getByRole('button', { name: 'Cancel' }).click();
+  await expect(box).toBeHidden();
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'stoppedSyncs'))).toBe(1);
+  expect(await starts(page)).toMatchObject({ a1: 0, a2: 150 });
+  await expect(undo(page)).toBeDisabled();
+});

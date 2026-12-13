@@ -4414,7 +4414,7 @@ export function App() {
             <ClipEditContext value={agentEdit}>
               <ClipHideMenu
                 onToggle={toggleHidden}
-                onSync={(id) => void sync.start(id)}
+                onSync={(id, mode) => void sync.start(id, mode)}
                 onActiveSpeaker={startSpeaker}
               >
                 <PlayheadTimeline

@@ -1,17 +1,21 @@
 import { useEffect, useRef } from 'react';
+import type { AudioSyncPlan } from './audio-sync';
 import type { Asset } from './media';
 import type { ReadUrls } from './sync-apply';
 import type { SyncPlan } from './timecode-sync';
 import { FPS, timecode, type Clip, type TrackDef } from './timeline-model';
 import './sync-dialog.css';
 
+/** What a sync lines clips up by: their recorded timecode, or their audio waveforms. */
+export type SyncMode = 'timecode' | 'audio';
+
 /**
- * A plan, the clips it was made against and the URLs its timecodes were read from: it applies only
+ * A plan, the clips it was made against and the URLs its sources were read from: it applies only
  * while those are still the clips and the sources.
  */
-export type SyncView = { plan: SyncPlan; clips: Clip[]; urls: ReadUrls };
+export type SyncView = { plan: SyncPlan | AudioSyncPlan; clips: Clip[]; urls: ReadUrls };
 
-type Reason = SyncPlan['unplaced'][number]['reason'];
+type Reason = AudioSyncPlan['unplaced'][number]['reason'];
 // Said after a clip's name: "Interview cam has no timecode".
 const WHY: Record<Reason, string> = {
   'no-timecode': 'has no timecode',
@@ -22,6 +26,12 @@ const WHY: Record<Reason, string> = {
   locked: 'is on a locked track',
   occupied: 'would land on a clip that stays',
   'selected-clash': 'would land on another clip being moved',
+  'no-audio': 'has no audio',
+  'too-short': 'shares under 10 s of audio with it',
+};
+const TITLE: Record<SyncMode, string> = {
+  timecode: 'Sync with timecode',
+  audio: 'Sync with audio waveforms',
 };
 
 // What the plan's clips are called and where they sit. Every ID in a plan is one of its clips.
@@ -83,6 +93,7 @@ function MoveList({ view, names }: { view: SyncView; names: Names }) {
             {timecode(names.start(move.clipId))} to {timecode(move.start)}
           </span>
           <span>{shift(move.start - names.start(move.clipId))}</span>
+          {'uncertain' in move && move.uncertain && <span>Uncertain audio match</span>}
         </li>
       ))}
     </ul>
@@ -118,21 +129,32 @@ function Notes({ view, stale }: { view: SyncView; stale: boolean }) {
   );
 }
 
-// Move has focus when there is something to move, so Enter confirms and Escape cancels.
+// Cancel while there is a plan to apply or one being made, else Close; focused when nothing moves.
+function CloseButton({ moves, planning }: { moves: number; planning: boolean }) {
+  return (
+    <button className="secondary-button" data-autofocus={moves ? undefined : ''}>
+      {moves || planning ? 'Cancel' : 'Close'}
+    </button>
+  );
+}
+
+// Move has focus when there is something to move, so Enter confirms and Escape cancels. While the
+// plan is made, Cancel stops it.
 function Actions({
-  moves,
+  view,
   stale,
+  planning,
   onApply,
 }: {
-  moves: number;
+  view: SyncView | null;
   stale: boolean;
+  planning: boolean;
   onApply: () => void;
 }) {
+  const moves = view?.plan.moves.length ?? 0;
   return (
     <form method="dialog" className="export-dialog-actions">
-      <button className="secondary-button" data-autofocus={moves ? undefined : ''}>
-        {moves ? 'Cancel' : 'Close'}
-      </button>
+      <CloseButton moves={moves} planning={planning} />
       {moves > 0 && (
         <button
           className="save-button"
@@ -148,8 +170,9 @@ function Actions({
   );
 }
 
-// A modal dialog that is open while `view` is set, with focus on its [data-autofocus] control.
-function useModal(view: SyncView | null) {
+// A modal dialog that is open while `view` is set or a plan is being made, with focus on its
+// [data-autofocus] control.
+function useModal(view: SyncView | boolean) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -173,28 +196,52 @@ function Body(props: { view: SyncView; assets: Asset[]; tracks: TrackDef[]; stal
   );
 }
 
+// The plan, or while it is made, that it is being made.
+function Content({
+  view,
+  planning,
+  ...rest
+}: {
+  view: SyncView | null;
+  planning: boolean;
+  assets: Asset[];
+  tracks: TrackDef[];
+  stale: boolean;
+}) {
+  return (
+    <>
+      {planning && <p role="status">Matching audio…</p>}
+      {view && <Body view={view} {...rest} />}
+    </>
+  );
+}
+
 /**
- * What syncing by timecode would do, always shown before anything moves: the clips that move with
- * where from and to, how many linked clips ride along, and the clips that stay with why. Move
- * has focus, so Enter confirms and Escape cancels. A plan made against clips that have since
- * changed cannot be applied. With nothing to move there is only Close. Display only: the caller
- * applies the plan.
+ * What syncing by timecode or audio would do, always shown before anything moves: the clips that
+ * move with where from and to, how many linked clips ride along, and the clips that stay with why.
+ * An audio plan opens the dialog while it is made, and Cancel stops it. Move has focus, so Enter
+ * confirms and Escape cancels. A plan made against clips that have since changed cannot be
+ * applied. With nothing to move there is only Close. Display only: the caller applies the plan.
  */
 export function SyncDialog({
+  mode = 'timecode',
   view,
+  planning = false,
   stale,
   onApply,
   onClose,
   ...rest
 }: {
+  mode?: SyncMode;
   view: SyncView | null;
+  planning?: boolean;
   assets: Asset[];
   tracks: TrackDef[];
   stale: boolean;
   onApply: () => void;
   onClose: () => void;
 }) {
-  const dialog = useModal(view);
+  const dialog = useModal(view ?? planning);
   return (
     <dialog
       ref={dialog}
@@ -202,9 +249,9 @@ export function SyncDialog({
       className="export-dialog sync-dialog"
       onClose={onClose}
     >
-      <h2 id="sync-title">Sync with timecode</h2>
-      {view && <Body view={view} stale={stale} {...rest} />}
-      <Actions moves={view?.plan.moves.length ?? 0} stale={stale} onApply={onApply} />
+      <h2 id="sync-title">{TITLE[mode]}</h2>
+      <Content view={view} planning={planning} stale={stale} {...rest} />
+      <Actions view={view} stale={stale} planning={planning} onApply={onApply} />
     </dialog>
   );
 }

@@ -43,6 +43,7 @@ import { AgentClip } from './clip-primitive';
 import { moveZoom, resizeZoom } from './zoom-generation';
 import { moveCaption, resizeCaption } from './captions';
 import type { Caption } from './subtitle-style';
+import type { SyncMode } from './SyncDialog';
 import {
   FPS,
   MAX_FRAMES,
@@ -1456,9 +1457,9 @@ function selectOrPick(
 
 /**
  * Wraps a Timeline so each clip opens a context menu (right-click or Shift+F10): hide or show
- * that clip, disabled on a locked lane, and with `onSync`, Sync with timecode, which needs two
- * or more clips picked, the clicked one among them, then Cut to active speaker over the whole
- * stringout. A Timeline outside it has no clip menu.
+ * that clip, disabled on a locked lane, and with `onSync`, Sync with timecode and Sync with audio
+ * waveforms, which need two or more clips picked, the clicked one among them, then Cut to active
+ * speaker over the whole stringout. A Timeline outside it has no clip menu.
  */
 export function ClipHideMenu({
   onToggle,
@@ -1467,7 +1468,7 @@ export function ClipHideMenu({
   children,
 }: {
   onToggle: (id: string) => void;
-  onSync?: (id: string) => void;
+  onSync?: (id: string, mode: SyncMode) => void;
   onActiveSpeaker: () => void;
   children: ReactNode;
 }) {
@@ -1482,9 +1483,17 @@ export function ClipHideMenu({
                 {payload.hidden ? 'Show clip' : 'Hide clip'}
               </MenuItem>
               {onSync && (
-                <MenuItem disabled={!payload.sync} onSelect={() => onSync(payload.id)}>
-                  Sync with timecode
-                </MenuItem>
+                <>
+                  <MenuItem
+                    disabled={!payload.sync}
+                    onSelect={() => onSync(payload.id, 'timecode')}
+                  >
+                    Sync with timecode
+                  </MenuItem>
+                  <MenuItem disabled={!payload.sync} onSelect={() => onSync(payload.id, 'audio')}>
+                    Sync with audio waveforms
+                  </MenuItem>
+                </>
               )}
               <MenuItem onSelect={onActiveSpeaker}>Cut to active speaker</MenuItem>
             </>
