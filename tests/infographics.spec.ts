@@ -5,7 +5,10 @@ import { readFile } from 'node:fs/promises';
 // Prototype: every Infographics control is a named ui-sdk part, so an agent finds it in the
 // bridge's snapshot and runs it, and each change lands in the scene file's text.
 
-test.use({ launchOptions: { executablePath: process.env.CHROME_PATH } });
+// ponytail: these journeys run in new headless. On Chromium 159 the old headless shell's renderer
+// dies on a release CHECK (SIGTRAP) mid-edit in 35 of 40 runs, while new headless, which shares
+// Chrome's renderer path, passed 40 of 40. Drop `channel` once the shell stops crashing.
+test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
 type Entry = { label?: string; offPage?: boolean; text?: string[] };
 type Bridge = {
