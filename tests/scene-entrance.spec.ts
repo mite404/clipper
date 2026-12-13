@@ -1,5 +1,28 @@
 import { expect, test } from '@playwright/test';
 
+test('the timing inspector reads animation shorthand in frames and overrides its duration', async ({
+  page,
+}) => {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<style>.scene{width:1920px;height:1080px} #text-heading{animation:fade 400ms ease-in 200ms both}@keyframes fade{from{opacity:0}}</style><main class="scene"><h1 id="text-heading">Heading</h1></main>',
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const layer = page.locator('canvas #text-heading');
+  await layer.click();
+  const duration = page.getByLabel('Animation duration');
+  await expect(duration).toHaveValue('12');
+  await expect(page.getByLabel('Animation delay')).toHaveValue('6');
+  await duration.fill('24');
+  await duration.press('Enter');
+  await expect(layer).toHaveCSS('animation-duration', '0.8s');
+  await expect(layer).toHaveCSS('animation-delay', '0.2s');
+});
+
 test('the entrance graph preserves imported easing until a preset or handle changes it', async ({
   page,
 }) => {

@@ -61,12 +61,15 @@ const declaration = (property: string) =>
 /** The value `selector`'s own rule declares for `property` in the scene text, if any. */
 export function getDecl(scene: string, selector: string, property: string): string | undefined {
   const at = ruleBody(scene, selector);
-  return (
-    at &&
-    declaration(property)
-      .exec(masked(scene.slice(at.start, at.end)))?.[3]
-      ?.trim()
-  );
+  if (!at) return undefined;
+  const body = masked(scene.slice(at.start, at.end));
+  if (property.startsWith('animation-') && declaration('animation').test(body)) {
+    // Let the browser expand the shorthand and resolve later longhand overrides in source order.
+    const style = document.createElement('span').style;
+    style.cssText = body;
+    return style.getPropertyValue(property) || undefined;
+  }
+  return declaration(property).exec(body)?.[3]?.trim();
 }
 
 /** `selector`'s own rule as it stands in the scene text, for showing beside its controls. */
