@@ -73,7 +73,16 @@ describe('scene css stays local', () => {
     expect(localCss(`@media print{.other{width:1px}}${motion}.a{${mixed}}`)).toBe(
       `${motion}.a{${valid}}`,
     );
-    expect(localCss(`.a{${mixed}} /* < */`)).toBe('');
+    expect(localCss(`.a{${mixed}} /* < */`)).toContain(`.a{${valid}}`);
+  });
+
+  it('keeps artwork on either side of a less-than token without serializing markup', () => {
+    const sheet = '.a{font-size:64px;/* </style> */font-family:"</style>";opacity:1}';
+    const result = localCss(sheet);
+    expect(result).toContain('font-size:64px');
+    expect(result).toContain('opacity:1');
+    expect(result).not.toMatch(/<|font-family/);
+    expect(localCss('left:5px;width:2 < 3;top:6px')).toBe('left:5px;top:6px');
   });
 
   it('shows a layer rule as written', () => {

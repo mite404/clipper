@@ -688,7 +688,7 @@ test('opening Video preserves stored slide source; preview and export omit only 
 }) => {
   const original = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
     'font-size: 64px;',
-    'text-shadow: 0 0 1px black; font-size: 64px;',
+    '/* mobile width < 600px */ text-shadow: 0 0 1px black; font-size: 64px;',
   );
   const saved = (html: string) =>
     JSON.stringify(
@@ -718,6 +718,7 @@ test('opening Video preserves stored slide source; preview and export omit only 
   const exported = await readFile((await (await download).path())!, 'utf8');
   expect(exported).toContain('font-size: 64px;');
   expect(exported).not.toContain('text-shadow');
+  expect(exported).not.toContain('width < 600px');
   await heading.click();
   await page.getByRole('textbox', { name: 'Layer name' }).fill('Heading');
   await expect(

@@ -109,6 +109,7 @@ function allowed(tokens: CSSToken[]) {
     ([type]) => type !== TokenType.Comment && type !== TokenType.Whitespace,
   );
   return significant.every((token, index) => {
+    if (token[1].includes('<')) return false;
     if (token[0] === TokenType.Colon) {
       const property = significant[index - 1];
       return (
@@ -142,11 +143,14 @@ function localParts(nodes: ComponentValue[]): string {
   return kept.join('');
 }
 
-/** Keep local declarations in a stylesheet or inline style. A literal `<` refuses the whole input. */
+/** Keep local declarations without emitting literal `<` into a serialized style element. */
 export function localCss(css: string): string {
-  if (css.includes('<')) return '';
   const tokens = tokenize({ css });
-  return allowed(tokens) ? css : localParts(parseListOfComponentValues(tokens));
+  if (!css.includes('<') && allowed(tokens)) return css;
+  for (const token of tokens) {
+    if (token[0] === TokenType.Comment && token[1].includes('<')) token[1] = '/**/';
+  }
+  return localParts(parseListOfComponentValues(tokens));
 }
 
 // The rule body with a declaration's value swapped: only the value changes.
