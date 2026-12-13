@@ -132,19 +132,21 @@ table, not a second browser implementation.
 
 `performance` runs five repetitions against a fresh production build with tracing and video disabled
 and the original 1x device scale. Do not run other browser/build jobs alongside that measurement.
-Its existing 4× CPU-throttled assertions require actual video advancement within one second and rAF
-p75 below 42ms over five seconds (a steady 30 fps; p95 is logged but not asserted, as it flips on
-one burst of host contention), and neither the worst frame nor the worst long task may reach 250 ms.
-These bounds and the first-advance check apply to the first, cold play. If its cadence slips, the
-play is replayed from frame 0 up to three times and passes when one replay holds, annotated
-`cadence replay` in the results. The cursor-follow variant also turns on shape stabilization,
-rotation, the Rapid animation style and a focused automatic zoom. `all` includes one uninstrumented
-run of each variant; it does not replace the uninstrumented five-run gate. No command checks
-physical speaker output, rewind or export App commit counts, scrubbing with very large telemetry
-(REF-37), or any real OpenScreen recording. REF-20 checks bound observable rewind readout changes at
-1×, 2× and 4× and compare the paused readout with camera media time. `editor` also checks held-frame
-stepping and the zero boundary, then real export progress, cancellation and download on retry. These
-DOM checks do not measure React render counts or encoding speed.
+Its 4× CPU-throttled assertions apply to the first, cold play: actual video advancement within one
+second, then two bounds read from a trace of the renderer main thread's own CPU time between marks
+the page sets at play start and end. No task may use 200 ms of CPU, which a busy host cannot cause,
+and the thread may be busy for less than 0.88 of the five-second play (provisional), so work added
+to every frame fails it; host starvation can lower that share, so a starved run may hide a slowdown.
+The rAF p75, p95 and worst frame and the worst long task are wall-clock times, logged but not
+asserted. A trace without both marks or without thread CPU time in the play fails the test. The
+cursor-follow variant also turns on shape stabilization, rotation, the Rapid animation style and a
+focused automatic zoom. `all` includes one uninstrumented run of each variant; it does not replace
+the uninstrumented five-run gate. No command checks physical speaker output, rewind or export App
+commit counts, scrubbing with very large telemetry (REF-37), or any real OpenScreen recording.
+REF-20 checks bound observable rewind readout changes at 1×, 2× and 4× and compare the paused
+readout with camera media time. `editor` also checks held-frame stepping and the zero boundary, then
+real export progress, cancellation and download on retry. These DOM checks do not measure React
+render counts or encoding speed.
 
 ## Evidence
 

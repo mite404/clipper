@@ -2,38 +2,67 @@ import { test, expect } from '@playwright/test';
 import { motionCursorFixture } from '../src/cursor.fixture';
 import { choose, expectChoice } from './choice';
 
-// Frames land on 16.7 ms vsync steps: a healthy 4x-throttled play is steady 30 fps (33.4 ms). Over
-// 30 idle runs the worst frame was 167 ms and the worst long task 135 ms, with one busy neighbour on
-// a 2-CPU orb 167 ms and 124 ms, and with two 200 ms and 210 ms. A 300 ms stall at play start gave
-// 314 ms and 332 ms at the least, so 250 leaves 40 ms above the worst contention and 64 below it.
-const STALL_MS = 250;
-// Cadence ceiling for the slowest quarter of frames. It sits between the 2-vsync (33.4 ms) and
-// 3-vsync (50 ms) steps, so a play that holds 30 fps passes, and one that adds ~30 ms of work to
-// every frame (50 to 66.7 ms) fails. A tail percentile such as p95 sits on a step edge (100 ms), so
-// it is logged but not asserted. A busy neighbour on a 2-CPU orb slows the cadence of about one
-// play in twenty with no way to tell it from a regression in one run, so a slow play is replayed:
-// ATTEMPTS plays, and the cadence must hold in at least one.
-const CADENCE_MS = 42;
-const ATTEMPTS = 3;
+// The cold play's gates read the renderer main thread's own CPU time from a trace, not wall time,
+// so a host that steals the CPU cannot fail the stall gate and a real stall cannot hide behind it.
+// Over 4x-throttled plays on a 2-CPU orb, the longest task used 57 to 139 ms alone and 57 to 118
+// ms beside an `npm test` loop (where its wall time reached 241 ms); a 300 ms stall at play start
+// used 347 to 367 ms.
+const TASK_CPU_MS = 200;
+// The share of the play's wall time the main thread spent on CPU: 0.66 to 0.85 alone and 0.60 to
+// 0.72 beside `npm test`, then 0.93 to 0.98 once 30 ms of work is added to every frame, which drops
+// the play from 30 to 15-20 fps. The rAF loop runs on this thread, so work the app adds to every
+// frame shows here. Host starvation can lower the share, so a starved run may hide a slowdown.
+// ponytail: provisional bound from a few dozen runs; tighten once CI history shows its spread.
+const BUSY_SHARE = 0.88;
+// Marks the page sets around the play: they name the renderer and the window the gates read.
+const PLAY_MARKS = ['clipper-play-start', 'clipper-play-end'];
+const MIN_TASKS = 100; // timed main-thread tasks a five-second play has at the very least
+const MIN_PLAY_US = 4_000_000; // the play runs five seconds; less is not the whole play
 
-type Frames = { rafP75: number; rafCount: number };
-const steady = (r: Frames) => r.rafP75 < CADENCE_MS && r.rafCount > 100;
+type TraceEvent = {
+  name: string;
+  ph: string;
+  ts: number; // µs
+  dur?: number; // wall µs
+  tdur?: number; // thread CPU µs
+  pid: number;
+  tid: number;
+  args?: { name?: string };
+};
 
-// Cadence tips over whenever the host steals a burst of frames, so a slow play is replayed from the
-// start and fails only when no attempt holds it. A real regression slows every replay. A pass that
-// needed a replay is logged and annotated, so a drifting orb never goes unnoticed.
-async function replayUntilSteady<T extends Frames>(
-  first: T,
-  replay: (attempt: number) => Promise<T>,
-): Promise<T> {
-  let last = first;
-  let attempts = 1;
-  for (; !steady(last) && attempts < ATTEMPTS; attempts++) last = await replay(attempts + 1);
-  const held = steady(last) ? `held on attempt ${attempts}` : 'never held';
-  console.log(JSON.stringify({ cadenceAttempts: attempts, cadenceHeld: steady(last) }));
-  if (attempts > 1)
-    test.info().annotations.push({ type: 'cadence replay', description: `${held} of ${ATTEMPTS}` });
-  return last;
+const lacks = (detail: string) => new Error(`The trace lacks thread CPU time: ${detail}.`);
+
+// trace → the longest task's CPU and the busy share of the thread that set PLAY_MARKS, over the
+// tasks that overlap the window between them. Chrome omits the CPU time of a task too short to
+// measure (under 10 µs of wall time, even beside `npm test`), so such a task counts at its wall
+// time, which can only push a gate toward failing. Throws unless both marks are on one thread at
+// least MIN_PLAY_US apart with MIN_TASKS timed tasks between them and no task of 1 ms or more
+// without CPU time, so a trace that cannot be read fails the gates instead of passing them.
+function mainThreadCpu(events: TraceEvent[]): { taskCpuMs: number; busyShare: number } {
+  const [start, end] = PLAY_MARKS.map((name) => events.find((e) => e.name === name));
+  if (!start || !end) throw lacks('the play marks are missing');
+  if (start.pid !== end.pid || start.tid !== end.tid)
+    throw lacks('the play marks are on two threads');
+  const window = end.ts - start.ts; // → µs
+  if (!(window >= MIN_PLAY_US)) throw lacks(`the play window is ${window} µs`);
+  const tasks = events.filter(
+    (e) =>
+      e.pid === start.pid &&
+      e.tid === start.tid &&
+      e.name === 'RunTask' &&
+      e.ph === 'X' &&
+      e.ts < end.ts &&
+      e.ts + (e.dur ?? 0) > start.ts,
+  );
+  const timed = tasks.filter((t) => typeof t.tdur === 'number').length;
+  const untimed = tasks.filter((t) => typeof t.tdur !== 'number' && (t.dur ?? 0) >= 1000).length;
+  if (timed < MIN_TASKS || untimed)
+    throw lacks(`${timed} timed and ${untimed} untimed tasks of 1 ms or more in the play`);
+  const cpuOf = (t: TraceEvent) => t.tdur ?? t.dur ?? 0; // → µs
+  return {
+    taskCpuMs: Math.max(...tasks.map(cpuOf)) / 1000,
+    busyShare: tasks.reduce((sum, t) => sum + cpuOf(t), 0) / window,
+  };
 }
 
 type Perf = {
@@ -44,11 +73,71 @@ type Perf = {
   longTasks: { startTime: number; duration: number }[];
 };
 
+// Synthetic traces: a decoy renderer listed first, then the play's renderer with its marks five
+// seconds apart and 200 tasks of 23.75 ms CPU each, busy for 0.95 of the play.
+test.describe('mainThreadCpu reads only the marked play', () => {
+  const play = { pid: 2, tid: 7 };
+  const decoy = { pid: 1, tid: 1 };
+  const trace = (): TraceEvent[] => [
+    { name: 'thread_name', ph: 'M', ts: 0, ...decoy, args: { name: 'CrRendererMain' } },
+    ...Array.from({ length: 200 }, (_, i) => ({
+      name: 'RunTask',
+      ph: 'X',
+      ts: 1_000_000 + i * 25_000,
+      dur: 100,
+      tdur: 100,
+      ...decoy,
+    })),
+    { name: 'thread_name', ph: 'M', ts: 0, ...play, args: { name: 'CrRendererMain' } },
+    { name: PLAY_MARKS[0], ph: 'R', ts: 1_000_000, ...play },
+    ...Array.from({ length: 200 }, (_, i) => ({
+      name: 'RunTask',
+      ph: 'X',
+      ts: 1_000_000 + i * 25_000,
+      dur: 24_000,
+      tdur: 23_750,
+      ...play,
+    })),
+    { name: PLAY_MARKS[1], ph: 'R', ts: 6_000_000, ...play },
+  ];
+  const without = (drop: (e: TraceEvent) => boolean) => trace().filter((e) => !drop(e));
+
+  test('measures the renderer holding the marks, not the first one listed', () => {
+    const cpu = mainThreadCpu(trace());
+    expect(cpu.busyShare).toBeCloseTo(0.95, 5);
+    expect(cpu.taskCpuMs).toBeCloseTo(23.75, 5);
+  });
+
+  test('needs no animation-frame events', () => {
+    const cpu = mainThreadCpu(without((e) => e.name === 'FireAnimationFrame'));
+    expect(cpu.busyShare).toBeGreaterThan(BUSY_SHARE);
+  });
+
+  test('throws without both marks', () => {
+    for (const mark of PLAY_MARKS)
+      expect(() => mainThreadCpu(without((e) => e.name === mark))).toThrow(/lacks thread CPU/);
+  });
+
+  test('throws on an empty window', () => {
+    const shut = trace().map((e) => (e.name === PLAY_MARKS[1] ? { ...e, ts: 1_000_000 } : e));
+    expect(() => mainThreadCpu(shut)).toThrow(/lacks thread CPU/);
+    const idle = without((e) => e.name === 'RunTask' && e.pid === play.pid);
+    expect(() => mainThreadCpu(idle)).toThrow(/lacks thread CPU/);
+  });
+
+  test('throws when the marks are on two threads or its tasks have no CPU time', () => {
+    const split = trace().map((e) => (e.name === PLAY_MARKS[1] ? { ...e, ...decoy } : e));
+    expect(() => mainThreadCpu(split)).toThrow(/lacks thread CPU/);
+    const bare = trace().map(({ tdur: _cpu, ...e }) => e);
+    expect(() => mainThreadCpu(bare)).toThrow(/lacks thread CPU/);
+  });
+});
+
 for (const follow of [false, true]) {
   test(`play starts promptly without monopolizing the browser thread${follow ? ' with cursor follow' : ''}`, async ({
     page,
   }) => {
-    // Setup, then up to ATTEMPTS five-second plays, which a starved orb stretches past 30 seconds.
+    // Setup, then one traced five-second play, which a starved orb stretches well past that.
     test.setTimeout(60_000);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -116,9 +205,8 @@ for (const follow of [false, true]) {
       await expectChoice(page.getByLabel('Camera follow'), 'focused');
     }
     // Sampling is armed before the click, so a stall inside the click itself is measured too.
-    const sample = async (attempt: number) => {
+    const sample = async () => {
       await page.evaluate(() => {
-        Reflect.get(window, '__stopPerf')?.(); // → detaches the previous attempt
         const perf: Perf = { start: 0, done: false, firstAdvance: 0, frames: [], longTasks: [] };
         const observer = new PerformanceObserver((list) => {
           perf.longTasks.push(
@@ -132,6 +220,7 @@ for (const follow of [false, true]) {
             event.target.closest('[aria-label="Play composition"]');
           if (!play || perf.start) return;
           perf.start = performance.now();
+          performance.mark('clipper-play-start');
           let previous = perf.start;
           const tick = (now: number) => {
             perf.frames.push(now - previous); // → ms since the previous animation frame
@@ -142,18 +231,24 @@ for (const follow of [false, true]) {
             if (!perf.firstAdvance && video && !video.paused && video.currentTime > 0.05)
               perf.firstAdvance = now - perf.start;
             if (now - perf.start < 5000) requestAnimationFrame(tick);
-            else perf.done = true;
+            else {
+              performance.mark('clipper-play-end');
+              perf.done = true;
+            }
           };
           requestAnimationFrame(tick);
         };
         document.addEventListener('click', onClick, true);
-        Object.assign(window, {
-          __perf: perf,
-          __stopPerf: () => {
-            observer.disconnect();
-            document.removeEventListener('click', onClick, true);
-          },
-        });
+        Object.assign(window, { __perf: perf });
+      });
+      const events: TraceEvent[] = [];
+      cdp.on('Tracing.dataCollected', ({ value }) =>
+        events.push(...(value as unknown as TraceEvent[])),
+      );
+      const traced = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+      await cdp.send('Tracing.start', {
+        categories: 'toplevel,blink.user_timing,disabled-by-default-devtools.timeline',
+        transferMode: 'ReportEvents',
       });
       const before = await cdp.send('Performance.getMetrics');
       await page.getByRole('button', { name: 'Play composition', exact: true }).click();
@@ -178,12 +273,15 @@ for (const follow of [false, true]) {
         };
       });
       const after = await cdp.send('Performance.getMetrics');
+      await cdp.send('Tracing.end');
+      await traced;
+      const cpu = mainThreadCpu(events); // → { taskCpuMs, busyShare }
       const metric = (metrics: { name: string; value: number }[], name: string) =>
         metrics.find((m) => m.name === name)?.value ?? 0;
       console.log(
         JSON.stringify({
           ...result,
-          attempt,
+          ...cpu,
           scriptSeconds:
             metric(after.metrics, 'ScriptDuration') - metric(before.metrics, 'ScriptDuration'),
           taskSeconds:
@@ -194,22 +292,16 @@ for (const follow of [false, true]) {
         }),
       );
       await page.keyboard.press('k');
-      return result;
+      return { ...result, ...cpu };
     };
 
-    // The first, cold play must start promptly and never stall. A percentile hides one long
-    // freeze, so the worst frame and the worst task are bounded too.
-    const first = await sample(1);
+    // The first, cold play must start promptly, never stall and keep up its cadence. Wall-clock
+    // frame and task times are logged above, not asserted: a busy host moves them.
+    const first = await sample();
     expect(first.firstAdvance).toBeGreaterThan(0);
     expect(first.firstAdvance).toBeLessThan(1000);
-    expect(first.rafMax).toBeLessThan(STALL_MS);
-    expect(first.longTaskMax).toBeLessThan(STALL_MS);
-    const cadence = await replayUntilSteady(first, async (attempt) => {
-      await page.getByRole('slider', { name: 'Timeline playhead' }).fill('0');
-      return sample(attempt);
-    });
-    expect(cadence.rafP75).toBeLessThan(CADENCE_MS);
-    expect(cadence.rafCount).toBeGreaterThan(100);
+    expect(first.taskCpuMs).toBeLessThan(TASK_CPU_MS);
+    expect(first.busyShare).toBeLessThan(BUSY_SHARE);
   });
 }
 
