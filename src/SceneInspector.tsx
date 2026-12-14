@@ -238,6 +238,20 @@ function moveTo(
   return keyOrDecl(scene, layer, 'position', next, frame, fps);
 }
 
+function useInspectorGesture(html: string, onEdit: Edit, onSettle?: Settle) {
+  const start = useRef<string | null>(null);
+  return {
+    edit: (change: (scene: string) => string) => {
+      start.current ??= html;
+      onEdit(change);
+    },
+    settle: () => {
+      if (start.current !== null) onSettle?.(start.current);
+      start.current = null;
+    },
+  };
+}
+
 // x, y, w, h and scale. A lane with keys takes a key at the playhead and shows its value there.
 // Each interaction, such as one scrub, is one Undo step.
 function Geometry({
@@ -263,15 +277,7 @@ function Geometry({
   const find = () =>
     host.current?.shadowRoot?.getElementById(layer.id) as HTMLElement | null | undefined;
   const shown = find();
-  const start = useRef<string | null>(null); // → the scene before this interaction's first edit
-  const edit = (change: (scene: string) => string) => {
-    start.current ??= html;
-    onEdit(change);
-  };
-  const settle = () => {
-    if (start.current !== null) onSettle?.(start.current);
-    start.current = null;
-  };
+  const { edit, settle } = useInspectorGesture(html, onEdit, onSettle);
   const { position, scale, values } = geometry(
     html,
     layer,
@@ -487,14 +493,14 @@ function Parameters({
   frames,
   fps,
   onEdit,
-}: Layer & { uid: string; frames: number; fps: number }) {
+  onSettle,
+}: Layer & { uid: string; frames: number; fps: number; onSettle?: Settle }) {
   const selector = `#${id}`;
   const clip = clipOf(html, id, fps);
   const length = clip ? clip.end - clip.start : 0;
   const easing = getDecl(html, selector, 'animation-timing-function') ?? 'ease';
   const curve = readCurve(easing);
-  const decl = (property: string, value: string) =>
-    onEdit((scene) => setDecl(scene, selector, property, value));
+  const { edit, settle } = useInspectorGesture(html, onEdit, onSettle);
   return (
     <Section title="Parameters">
       <NumberParam
@@ -506,10 +512,13 @@ function Parameters({
         step={1}
         unit="f"
         onChange={(value) =>
-          clip
-            ? onEdit((scene) => setClip(scene, id, uid, clip.start, clip.start + value, fps))
-            : decl('animation-duration', frameTime(value, fps))
+          edit((scene) =>
+            clip
+              ? setClip(scene, id, uid, clip.start, clip.start + value, fps)
+              : setDecl(scene, selector, 'animation-duration', frameTime(value, fps)),
+          )
         }
+        onCommit={settle}
       />
       <NumberParam
         label="delay"
@@ -520,10 +529,13 @@ function Parameters({
         step={1}
         unit="f"
         onChange={(value) =>
-          clip
-            ? onEdit((scene) => setClip(scene, id, uid, value, value + length, fps))
-            : decl('animation-delay', frameTime(value, fps))
+          edit((scene) =>
+            clip
+              ? setClip(scene, id, uid, value, value + length, fps)
+              : setDecl(scene, selector, 'animation-delay', frameTime(value, fps)),
+          )
         }
+        onCommit={settle}
       />
       {!clip && (
         <RampCurve
@@ -533,7 +545,11 @@ function Parameters({
           curve={curve}
           presets={entrancePresets}
           nonCubic={curve ? undefined : easing}
-          onChange={(next) => decl('animation-timing-function', cssEasing(next))}
+          onChange={(next) =>
+            onEdit((scene) =>
+              setDecl(scene, selector, 'animation-timing-function', cssEasing(next)),
+            )
+          }
         />
       )}
     </Section>
@@ -580,12 +596,14 @@ export function LayerInspector({
       />
       <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onKeyEdit} />
       <Parameters
+        key={selected.uid}
         html={html}
         id={selected.id}
         uid={selected.uid}
         frames={frames}
         fps={fps}
         onEdit={onEdit}
+        onSettle={onSettle}
       />
       <Section title="CSS">
         <pre className="ig-rule">{getRule(html, `#${selected.id}`) ?? 'No rule yet.'}</pre>

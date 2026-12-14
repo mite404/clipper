@@ -94,6 +94,38 @@ const scene = async (page: Page) => {
   return slides.find((slide) => slide.id === open)?.html ?? '';
 };
 
+test('Inspector duration and delay each undo as one interaction', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const layer = page.locator('canvas #shape-box-1');
+  await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
+  const undo = page.getByRole('button', { name: 'Undo layer action' });
+  const before = await scene(page);
+  const duration = page.getByRole('textbox', { name: 'Animation duration' });
+  await duration.fill('42');
+  await duration.press('Tab');
+  await expect(duration).toHaveValue('42');
+  await expect(undo).toBeEnabled();
+  const resized = await scene(page);
+  expect(resized).not.toBe(before);
+
+  const delay = page.getByRole('textbox', { name: 'Animation delay' });
+  const originalDelay = Number(await delay.inputValue());
+  const label = page.locator('.ig-param-label').filter({ hasText: /^delay$/ });
+  const { x, y, width, height } = (await label.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 40, y + height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(delay).toHaveValue(String(originalDelay + 20));
+  await undo.click();
+  await expect.poll(() => scene(page)).toBe(resized);
+  await undo.click();
+  await expect.poll(() => scene(page)).toBe(before);
+  await expect(undo).toHaveCount(0);
+});
+
 test('a downloaded typing slide reopens with editable text and its keyframe', async ({ page }) => {
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
