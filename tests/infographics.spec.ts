@@ -730,48 +730,43 @@ test('opening Video preserves stored slide source; preview and export omit only 
   expect(await scene(page)).toBe(stamped);
 });
 
-test('a downloaded slide with a still opens again and its picture never reaches the model', async ({
+test('an opened slide keeps its layers and cadence, and no media reaches the model', async ({
   page,
 }) => {
   const still =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
   const source = (await readFile('public/scenes/agent-flow.html', 'utf8'))
     .replace('</style>', `.scene { background: url("${still}") center / cover; }\n</style>`)
+    .replace(
+      'data-fps="30">',
+      `data-fps="24">\n<div id="gif-art" style="background: url(${gif})"></div>`,
+    )
     .replace(
       'font-size: 64px;',
       'font-size: 64px; backdrop-filter: blur(40px); background: color-mix(in srgb, white 30%, transparent);',
     );
+  expect(source).toContain('gif-art');
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open slide .html' }).click();
-  await (
-    await chooser
-  ).setFiles({ name: 'Still.html', mimeType: 'text/html', buffer: Buffer.from(source) });
+  const openFile = async (name: string, text: string) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open slide .html' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'text/html', buffer: Buffer.from(text) });
+  };
+  await openFile('Still.html', source);
   await expect(page.getByRole('button', { name: 'Edit slide Still' })).toBeVisible();
   const heading = page.locator('canvas #text-heading');
   await expect(page.locator('canvas .scene')).toHaveCSS('background-image', `url("${still}")`);
   await expect(heading).toHaveCSS('backdrop-filter', 'blur(40px)');
   await expect(heading).toHaveCSS('background-color', 'color(srgb 1 1 1 / 0.3)');
-  await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Not shown in preview' })).toHaveText(
+    'Not shown in preview or export: scene CSS',
+  );
+  expect(await scene(page)).toContain('data-fps="24"');
 
-  // The download opens back into the same artwork: its page policy and packed fonts come off.
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download slide .html' }).click();
-  const packed = await readFile((await (await download).path())!, 'utf8');
-  expect(packed).toContain('Fonts embedded by Clipper');
-  const again = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open slide .html' }).click();
-  await (
-    await again
-  ).setFiles({ name: 'Again.html', mimeType: 'text/html', buffer: Buffer.from(packed) });
-  await expect(page.getByRole('button', { name: 'Edit slide Again' })).toBeVisible();
-  const reopened = await scene(page);
-  expect(reopened).toContain(still);
-  expect(reopened).not.toMatch(/http-equiv|Fonts embedded by Clipper/);
-  await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
-
+  // The whole scene goes out with short names in place of the still and the omitted GIF.
   let sent = '';
   await page.route('**/chat/completions', (route) => {
     sent = route.request().postData() ?? '';
@@ -784,10 +779,27 @@ test('a downloaded slide with a still opens again and its picture never reaches 
     .getByRole('textbox', { name: 'Describe the scene or a change' })
     .fill('Bigger heading');
   await page.getByRole('button', { name: 'Send prompt' }).click();
-  await expect(heading).toHaveCSS('font-size', '72px');
+  // The restored reply still holds the GIF the stage cannot draw, so it is refused as before.
+  await expect(page.locator('.ig-prompt .ig-note')).toContainText(/unsupported.*CSS.*not changed/i);
   expect(sent).toContain('clipper-still-1');
-  expect(sent).not.toContain('base64');
+  expect(sent).not.toMatch(/base64|R0lGOD|iVBORw/);
   expect(await scene(page)).toContain(still);
+
+  // The download opens back with the same layer identities, so its keyframes still apply.
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download slide .html' }).click();
+  const packed = await readFile((await (await download).path())!, 'utf8');
+  expect(packed).toContain('Fonts embedded by Clipper');
+  await openFile('Again.html', packed);
+  await expect(page.getByRole('button', { name: 'Edit slide Again' })).toBeVisible();
+  const reopened = await scene(page);
+  const ids = (html: string) => [...html.matchAll(/data-layer-id="([^"]+)"/g)].map((m) => m[1]);
+  expect(ids(packed).length).toBeGreaterThan(0);
+  expect(ids(reopened)).toEqual(ids(packed));
+  expect(reopened).toContain(still);
+  expect(reopened).toContain('data-fps="24"');
+  expect(reopened).not.toMatch(/http-equiv|Fonts embedded by Clipper/);
+  await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
 });
 
 test('a lossy prompt reply is refused without changing the scene or its history', async ({

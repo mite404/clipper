@@ -3,7 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { serialize, sourceRoot } from './scene-source';
 import { BufferTarget, CanvasSource, MovOutputFormat, Output } from 'mediabunny';
-import { SCENE, fontsIn, localCss, sceneRate, rateFps, toFrames, type SceneRate } from './scene';
+import {
+  SCENE,
+  SCENE_RATES,
+  fontsIn,
+  localCss,
+  sceneRate,
+  rateFps,
+  toFrames,
+  type SceneRate,
+} from './scene';
 import { SCENE_FONTS, type SceneFace } from './scene-fonts';
 import { convertTyping } from './scene-keyframes';
 import { registerTypeProperty, renderTypedText } from './typed-text';
@@ -113,16 +122,21 @@ export async function packScene(html: string): Promise<string> {
 }
 
 /**
- * A downloaded slide as editable source for a new slide: Clipper reloads its own fonts by name,
- * and the layers take fresh identities so the copy never claims another slide's layers.
+ * A downloaded slide as editable source for a new slide: Clipper reloads its own fonts by name.
+ * The slide keeps its layers, so its keyframes still find them, and its own supported cadence.
  */
-export function unpackScene(html: string): string {
+export function unpackScene(html: string) {
   const root = sourceRoot(html); // → inert <html>
   for (const el of root.querySelectorAll('meta[http-equiv], style'))
     if (el.localName === 'meta' || el.textContent.includes('Fonts embedded by Clipper'))
       el.remove();
-  for (const el of root.querySelectorAll('[data-layer-id]')) el.removeAttribute('data-layer-id');
-  return serialize(root);
+  const fps = root.querySelector('.scene')?.getAttribute('data-fps');
+  const source = serialize(root);
+  return {
+    html: source,
+    rate: SCENE_RATES.find((rate) => rate === fps), // absent → the deck's cadence
+    layers: parseScene(source).layers.filter(({ uid }) => uid), // → identities to keep
+  };
 }
 
 /** The ProRes flavour an export writes: 4444 keeps the canvas's transparency, 422 drops it. */

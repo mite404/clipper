@@ -116,6 +116,19 @@ describe('scene css stays local', () => {
     );
   });
 
+  it('keeps every kind of embedded media out of a prompt, or refuses to send it', () => {
+    const gif = `data:image/gif;base64,${'R0lGOD'.repeat(20)}`;
+    const escaped = `d\\61ta:image/gif;base64,${'R0lGOD'.repeat(20)}`;
+    expect(withoutStills(`<img src="${gif}">`).short).toBe('<img src="clipper-still-1">');
+    expect(withoutStills('<p>Big data: 2024</p>').short).toBe('<p>Big data: 2024</p>');
+    for (const text of [
+      `.p { background: url("${escaped}"); }`,
+      '.p { background: url("data:image/svg+xml,<svg onload=x>"); }',
+      'url(data:image/gif;base64,R0lG)'.replace('data:', 'd\\61ta:'),
+    ])
+      expect(() => withoutStills(text)).toThrow(/Nothing was sent/);
+  });
+
   it('shows a layer rule as written', () => {
     expect(getRule(scene, '#shape-box-1')).toMatch(
       /^#shape-box-1 \{\n {2}left: 280px;\n[\s\S]*;\n\}$/,

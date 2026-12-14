@@ -2,7 +2,7 @@
 // one scene file's text, kept on this device.
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@ui-sdk/react/toast';
-import { cleanScene, requireEditableScene, setSceneRate } from './scene-stage';
+import { cleanScene, requireEditableScene, setSceneRate, type Layer } from './scene-stage';
 import { restoreLayerIds } from './scene-source';
 import { sceneRate, type SceneRate } from './scene';
 
@@ -61,8 +61,8 @@ export function useSlides() {
   }, [deck, initial]);
 
   const add = useCallback(
-    (name: string, html: string) => {
-      const slide = { id: crypto.randomUUID(), name, html: cleanScene(html, [], deck.lastRate) };
+    (name: string, html: string, rate = deck.lastRate, layers: Layer[] = []) => {
+      const slide = { id: crypto.randomUUID(), name, html: cleanScene(html, layers, rate) };
       setDeck((d) => ({ ...d, slides: [...d.slides, slide], open: slide.id }));
     },
     [deck.lastRate],

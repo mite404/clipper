@@ -301,9 +301,10 @@ function Files({
             `${slide.name}.html`,
           ))
       }
-      onOpen={async (file) =>
-        deck.add(file.name.replace(/\.html?$/i, ''), unpackScene(await file.text()))
-      }
+      onOpen={async (file) => {
+        const { html, rate, layers } = unpackScene(await file.text());
+        deck.add(file.name.replace(/\.html?$/i, ''), html, rate, layers);
+      }}
       onNew={create}
     />
   );

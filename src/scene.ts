@@ -112,15 +112,26 @@ const embedded = (value: unknown) =>
   typeof value === 'string' && new RegExp(`^${still}$`, 'i').test(value);
 
 /**
- * The text with each embedded picture swapped for a short name, so a prompt never carries the
- * picture, and `restore` to put the pictures back into the model's reply.
+ * The text with every embedded payload, whatever its type, swapped for a short name, so a prompt
+ * never carries media; `restore` puts the payloads back into the model's reply.
+ * @throws when media remains that cannot be swapped out, so nothing is sent
  */
 export function withoutStills(text: string) {
+  const refuse = () => {
+    throw new Error(
+      'This slide holds media that cannot be left out of the prompt. Nothing was sent.',
+    );
+  };
+  // Plain-text media, such as inline SVG markup, has no payload that a short name can stand for.
+  const media = text.match(/data:[\w.+-]+\/[\w.+-]+[;,][^\s"')]*/gi) ?? [];
+  if (media.some((url) => !/;base64,/i.test(url))) refuse();
   const stills: string[] = [];
+  // A data: URL, or any long encoded run, which also catches a payload behind an escaped prefix.
   const short = text.replace(
-    new RegExp(still, 'gi'),
+    /data:[^\s"'()\\<>]+|[a-z\d+/=%]{64,}/gi,
     (found) => `clipper-still-${stills.push(found)}`,
   );
+  if (/;base64,/i.test(short)) refuse();
   const restore = (reply: string) =>
     reply.replace(/clipper-still-(\d+)/g, (name, n: string) => stills[Number(n) - 1] ?? name);
   return { short, restore };
