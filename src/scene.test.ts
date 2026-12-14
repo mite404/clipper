@@ -16,6 +16,7 @@ import {
   setText,
   setTiming,
   toNumber,
+  withoutStills,
 } from './scene';
 
 const scene = readFileSync('public/scenes/agent-flow.html', 'utf8');
@@ -83,6 +84,36 @@ describe('scene css stays local', () => {
     expect(result).toContain('opacity:1');
     expect(result).not.toMatch(/<|font-family/);
     expect(localCss('left:5px;width:2 < 3;top:6px')).toBe('left:5px;top:6px');
+  });
+
+  it('keeps embedded stills, frosted blur and tint but no address or scriptable picture', () => {
+    const jpeg = 'data:image/jpeg;base64,/9j/AA==';
+    for (const css of [
+      `.p { background: url("${jpeg}") center / cover; }`,
+      '.p { background: url(data:image/png;base64,AAAA); }',
+      '.g { backdrop-filter: blur(56px); }',
+      '.g { background: color-mix(in srgb, currentColor 40%, transparent); }',
+    ])
+      expect(localCss(css)).toBe(css);
+    for (const source of [
+      '"https://example.com/a.jpg"',
+      'https://example.com/a.jpg',
+      '"data:image/svg+xml;base64,AAAA"',
+      '"data:text/html;base64,AAAA"',
+      '"cat.jpg"',
+      `"${jpeg}#x"`,
+    ])
+      expect(localCss(`.p { background: url(${source}); }`)).toBe('');
+    expect(localCss(`@import url("${jpeg}");`)).toBe('');
+  });
+
+  it('sends a short name for each still and puts the picture back in the reply', () => {
+    const [a, b] = ['data:image/png;base64,AAAA', 'data:image/webp;base64,BBBB'];
+    const { short, restore } = withoutStills(`url("${a}") url(${b}) url("${a}")`);
+    expect(short).toBe('url("clipper-still-1") url(clipper-still-2) url("clipper-still-3")');
+    expect(restore('url("clipper-still-3") url(clipper-still-2) clipper-still-9')).toBe(
+      `url("${a}") url(${b}) clipper-still-9`,
+    );
   });
 
   it('shows a layer rule as written', () => {

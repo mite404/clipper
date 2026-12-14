@@ -87,7 +87,7 @@ export function getRule(scene: string, selector: string): string | undefined {
 // Scene styles describe geometry, paint and timing. They have no resource references, environment
 // lookups or user-defined functions. Token names are decoded by the CSS Syntax tokenizer.
 const sceneFunctions = new Set(
-  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child'
+  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child url color-mix blur'
     .toLowerCase()
     .split(' '),
 );
@@ -99,13 +99,42 @@ const sceneProperties = new Set(
     'flex flex-direction flex-wrap grid-template-columns grid-template-rows ' +
     'background background-color color border border-color border-width border-style border-radius box-shadow ' +
     'font font-family font-size font-weight font-style line-height letter-spacing white-space text-align text-transform ' +
-    'opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
+    'backdrop-filter opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
     'animation animation-name animation-delay animation-duration animation-fill-mode animation-timing-function ' +
     'animation-direction animation-iteration-count --clipper-typed --return-head'
   ).split(' '),
 );
 
-const refusedTokens = new Set([TokenType.URL, TokenType.BadURL, TokenType.BadString]);
+const refusedTokens = new Set([TokenType.BadURL, TokenType.BadString]);
+// A picture travels inside the scene text, never as an address to fetch.
+const still = 'data:image/(?:jpeg|png|webp);base64,[a-z\\d+/=]+';
+const embedded = (value: unknown) =>
+  typeof value === 'string' && new RegExp(`^${still}$`, 'i').test(value);
+
+/**
+ * The text with each embedded picture swapped for a short name, so a prompt never carries the
+ * picture, and `restore` to put the pictures back into the model's reply.
+ */
+export function withoutStills(text: string) {
+  const stills: string[] = [];
+  const short = text.replace(
+    new RegExp(still, 'gi'),
+    (found) => `clipper-still-${stills.push(found)}`,
+  );
+  const restore = (reply: string) =>
+    reply.replace(/clipper-still-(\d+)/g, (name, n: string) => stills[Number(n) - 1] ?? name);
+  return { short, restore };
+}
+
+// A value token: a scene function, or an embedded picture, which arrives as one URL token
+// unquoted or as url( then a string when quoted.
+function allowedValue(token: CSSToken, next: CSSToken | undefined) {
+  if (token[0] === TokenType.URL) return embedded(token[4].value);
+  if (token[0] !== TokenType.Function) return !refusedTokens.has(token[0]);
+  const name = token[4].value.toLowerCase();
+  if (name !== 'url') return sceneFunctions.has(name);
+  return next?.[0] === TokenType.String && embedded(next[4].value);
+}
 
 function allowed(tokens: CSSToken[]) {
   const significant = tokens.filter(
@@ -119,9 +148,8 @@ function allowed(tokens: CSSToken[]) {
         property?.[0] === TokenType.Ident && sceneProperties.has(property[4].value.toLowerCase())
       );
     }
-    if (token[0] === TokenType.Function) return sceneFunctions.has(token[4].value.toLowerCase());
     if (token[0] === TokenType.AtKeyword) return token[4].value.toLowerCase() === 'keyframes';
-    return !refusedTokens.has(token[0]);
+    return allowedValue(token, significant[index + 1]);
   });
 }
 

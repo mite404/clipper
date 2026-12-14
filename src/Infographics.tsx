@@ -28,6 +28,7 @@ import {
   misnamed,
   offVocabulary,
   sceneFromReply,
+  withoutStills,
   type SceneRate,
 } from './scene';
 import {
@@ -35,10 +36,12 @@ import {
   download,
   layerAt,
   layerOf,
+  omitted,
   packScene,
   parseScene,
   requireEditableScene,
   supportsHtmlInCanvas,
+  unpackScene,
   usePlayback,
   useStage,
 } from './scene-stage';
@@ -75,13 +78,15 @@ async function draftLayer(
       },
       {
         role: 'user',
-        content: JSON.stringify({
-          request,
-          reference: ref,
-          frames: parsed.frames,
-          rule: getRule(html, selector),
-          text: getText(html, ref.id),
-        }),
+        content: withoutStills(
+          JSON.stringify({
+            request,
+            reference: ref,
+            frames: parsed.frames,
+            rule: getRule(html, selector),
+            text: getText(html, ref.id),
+          }),
+        ).short,
       },
     ],
     [],
@@ -125,16 +130,17 @@ async function draftLayer(
 
 // One plain completion that returns the whole scene file.
 async function draftScene(model: Model, request: string, html: string, signal: AbortSignal) {
+  const { short, restore } = withoutStills(html); // pictures stay on this device
   const reply = await complete(
     model,
     [
       { role: 'system', content: SCENE_PROMPT },
-      { role: 'user', content: `${request}\n\nCurrent scene file:\n\`\`\`html\n${html}\n\`\`\`` },
+      { role: 'user', content: `${request}\n\nCurrent scene file:\n\`\`\`html\n${short}\n\`\`\`` },
     ],
     [],
     signal,
   );
-  return sceneFromReply(reply.content ?? ''); // → validated scene text
+  return sceneFromReply(restore(reply.content ?? '')); // → validated scene text
 }
 
 // The prompt box: a request and the scene file go out, a whole scene file comes back.
@@ -258,6 +264,17 @@ function ScenePrompt({
   );
 }
 
+// Names what the stage leaves out of this slide, so unsupported styling is never silently lost.
+function Omitted({ html }: { html: string }) {
+  const left = useMemo(() => omitted(html), [html]); // → feature names
+  if (left.length === 0) return null;
+  return (
+    <p className="ig-note" role="status">
+      Not shown in preview or export: {left.join(', ')}
+    </p>
+  );
+}
+
 // The slide's file controls. A new slide starts from the example scene.
 function Files({
   deck,
@@ -283,6 +300,9 @@ function Files({
             new Blob([await packScene(slide.html)], { type: 'text/html' }),
             `${slide.name}.html`,
           ))
+      }
+      onOpen={async (file) =>
+        deck.add(file.name.replace(/\.html?$/i, ''), unpackScene(await file.text()))
       }
       onNew={create}
     />
@@ -502,6 +522,7 @@ function Editor({
       </MobilePreview>
 
       <aside className="ig-side ig-inspector" aria-label="Inspector">
+        <Omitted html={shown} />
         <Button className="ig-button" disabled={!canUndo} onClick={undo}>
           <Undo2 size={12} aria-hidden="true" /> {undoLabel}
         </Button>

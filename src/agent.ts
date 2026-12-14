@@ -78,6 +78,7 @@ export const SCENE_CONTROLS = {
   exportClose: 'Close export',
   cancel: 'Cancel export',
   download: 'Download slide .html',
+  open: 'Open slide .html',
   create: 'New slide',
   undo: 'Undo prompt change',
   undoLayer: 'Undo layer action',

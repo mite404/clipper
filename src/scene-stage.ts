@@ -55,7 +55,7 @@ const PRORES = {
 } as const;
 
 const scenePolicy =
-  "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'";
 
 const fontUrl = (face: SceneFace) => `${import.meta.env.BASE_URL}fonts/scene/${face.file}`;
 
@@ -112,6 +112,19 @@ export async function packScene(html: string): Promise<string> {
   return serialize(doc.documentElement);
 }
 
+/**
+ * A downloaded slide as editable source for a new slide: Clipper reloads its own fonts by name,
+ * and the layers take fresh identities so the copy never claims another slide's layers.
+ */
+export function unpackScene(html: string): string {
+  const root = sourceRoot(html); // → inert <html>
+  for (const el of root.querySelectorAll('meta[http-equiv], style'))
+    if (el.localName === 'meta' || el.textContent.includes('Fonts embedded by Clipper'))
+      el.remove();
+  for (const el of root.querySelectorAll('[data-layer-id]')) el.removeAttribute('data-layer-id');
+  return serialize(root);
+}
+
 /** The ProRes flavour an export writes: 4444 keeps the canvas's transparency, 422 drops it. */
 export const flavour = (alpha: boolean) => PRORES[alpha ? 'alpha' : 'opaque'];
 
@@ -131,28 +144,31 @@ function refuse(feature: string): never {
   throw new Error(`Unsupported ${feature}. The slide was not changed.`);
 }
 
-function checkedCss(css: string, strict: boolean) {
+// Told about each feature the stage leaves out: a validator refuses, a drawer may list it.
+type Drop = (feature: string) => void;
+
+function checkedCss(css: string, drop: Drop) {
   const kept = localCss(css);
-  if (strict && kept !== css) refuse('scene CSS');
+  if (kept !== css) drop('scene CSS');
   return kept;
 }
 
-function cleanElement(el: Element, strict: boolean) {
+function cleanElement(el: Element, drop: Drop) {
   const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
   if (el.hasAttribute('is') || !(svg ? sceneSvg : sceneHtml).has(el.localName)) {
-    if (strict) refuse(`element <${el.localName}>`);
+    drop(`element <${el.localName}>`);
     el.remove();
     return;
   }
-  cleanAttributes(el, svg, strict);
+  cleanAttributes(el, svg, drop);
 }
 
-function cleanAttributes(el: Element, svg: boolean, strict: boolean) {
+function cleanAttributes(el: Element, svg: boolean, drop: Drop) {
   for (const attr of [...el.attributes]) {
     const { name, value } = attr;
-    if (name === 'style') attr.value = checkedCss(value, strict);
+    if (name === 'style') attr.value = checkedCss(value, drop);
     else if (!/^(?:class|id|data-[\w-]+)$/.test(name) && !(svg && svgAttribute(attr))) {
-      if (strict) refuse(`attribute ${name}`);
+      drop(`attribute ${name}`);
       el.removeAttributeNode(attr);
     }
   }
@@ -182,26 +198,26 @@ function requireSceneColors(css: string, doc: Document) {
   }
 }
 
-function copyLocalStyles(fragment: Element, doc: Document, strict: boolean) {
+function copyLocalStyles(fragment: Element, doc: Document, strict: boolean, drop: Drop) {
   for (const input of fragment.querySelectorAll('style:not([data-type-render])')) {
     const style = doc.createElement('style');
-    style.textContent = checkedCss(input.textContent, strict);
+    style.textContent = checkedCss(input.textContent, drop);
     if (strict) requireSceneColors(style.textContent, doc);
     doc.head.append(style);
   }
 }
 
-function cleanDoc(html: string, strict = false): Document {
+function cleanDoc(html: string, strict = false, drop: Drop = strict ? refuse : () => {}): Document {
   // A template's contents cannot fetch. Transfer only sanitized artwork into a fresh document.
   const fragment = sourceRoot(html);
   const doc = document.implementation.createHTMLDocument(
     fragment.querySelector('title')?.textContent ?? 'Slide',
   );
-  copyLocalStyles(fragment, doc, strict);
+  copyLocalStyles(fragment, doc, strict, drop);
   const root = fragment.querySelector('.scene');
   if (strict) requireSceneEnvelope(fragment, root);
   if (root) {
-    for (const el of [root, ...root.querySelectorAll('*')]) cleanElement(el, strict);
+    for (const el of [root, ...root.querySelectorAll('*')]) cleanElement(el, drop);
     if (fragment.contains(root)) doc.body.append(root);
   }
   for (const layer of doc.querySelectorAll(
@@ -214,6 +230,13 @@ function cleanDoc(html: string, strict = false): Document {
 /** Validate the proposal without changing its source. @throws if the stage would omit artwork. */
 export function requireEditableScene(html: string) {
   cleanDoc(html, true);
+}
+
+/** What the stage leaves out when it draws this slide, such as `scene CSS`; empty when nothing. */
+export function omitted(html: string): string[] {
+  const dropped = new Set<string>();
+  cleanDoc(html, false, (feature) => dropped.add(feature));
+  return [...dropped];
 }
 
 function convertEntrances(doc: Element, html: string) {

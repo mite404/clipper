@@ -719,12 +719,75 @@ test('opening Video preserves stored slide source; preview and export omit only 
   expect(exported).toContain('font-size: 64px;');
   expect(exported).not.toContain('text-shadow');
   expect(exported).not.toContain('width < 600px');
+  await expect(page.getByRole('status').filter({ hasText: 'Not shown in preview' })).toHaveText(
+    'Not shown in preview or export: scene CSS',
+  );
   await heading.click();
   await page.getByRole('textbox', { name: 'Layer name' }).fill('Heading');
   await expect(
     page.getByText('Unsupported scene CSS. The slide was not changed.', { exact: true }).first(),
   ).toBeVisible();
   expect(await scene(page)).toBe(stamped);
+});
+
+test('a downloaded slide with a still opens again and its picture never reaches the model', async ({
+  page,
+}) => {
+  const still =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8'))
+    .replace('</style>', `.scene { background: url("${still}") center / cover; }\n</style>`)
+    .replace(
+      'font-size: 64px;',
+      'font-size: 64px; backdrop-filter: blur(40px); background: color-mix(in srgb, white 30%, transparent);',
+    );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'Still.html', mimeType: 'text/html', buffer: Buffer.from(source) });
+  await expect(page.getByRole('button', { name: 'Edit slide Still' })).toBeVisible();
+  const heading = page.locator('canvas #text-heading');
+  await expect(page.locator('canvas .scene')).toHaveCSS('background-image', `url("${still}")`);
+  await expect(heading).toHaveCSS('backdrop-filter', 'blur(40px)');
+  await expect(heading).toHaveCSS('background-color', 'color(srgb 1 1 1 / 0.3)');
+  await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
+
+  // The download opens back into the same artwork: its page policy and packed fonts come off.
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download slide .html' }).click();
+  const packed = await readFile((await (await download).path())!, 'utf8');
+  expect(packed).toContain('Fonts embedded by Clipper');
+  const again = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await again
+  ).setFiles({ name: 'Again.html', mimeType: 'text/html', buffer: Buffer.from(packed) });
+  await expect(page.getByRole('button', { name: 'Edit slide Again' })).toBeVisible();
+  const reopened = await scene(page);
+  expect(reopened).toContain(still);
+  expect(reopened).not.toMatch(/http-equiv|Fonts embedded by Clipper/);
+  await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
+
+  let sent = '';
+  await page.route('**/chat/completions', (route) => {
+    sent = route.request().postData() ?? '';
+    const echoed = /```html\\n([\s\S]*?)\\n```/.exec(sent)![1]!;
+    const content = JSON.parse(`"${echoed}"`).replace('font-size: 64px;', 'font-size: 72px;');
+    return route.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } });
+  });
+  await act(page, 'Toggle scene chat', 'press');
+  await page
+    .getByRole('textbox', { name: 'Describe the scene or a change' })
+    .fill('Bigger heading');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(heading).toHaveCSS('font-size', '72px');
+  expect(sent).toContain('clipper-still-1');
+  expect(sent).not.toContain('base64');
+  expect(await scene(page)).toContain(still);
 });
 
 test('a lossy prompt reply is refused without changing the scene or its history', async ({

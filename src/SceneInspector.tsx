@@ -1,6 +1,6 @@
 // The Infographics inspector: the selected layer's rule as controls, then export and the slide's
 // file. Every control is a ui-sdk part named from SCENE_CONTROLS, so an agent can run each one.
-import { useState, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { toast } from '@ui-sdk/react/toast';
 import { SlideExportDialog } from './SlideExportDialog';
@@ -419,19 +419,23 @@ export function ExportControls({
   );
 }
 
-/** The slide's file: download it for a deck, or start a new slide. */
+/** The slide's file: download it for a deck, open a downloaded one, or start a new slide. */
 export function SlideFiles({
   rate,
   onRate,
   onDownload,
+  onOpen,
   onNew,
 }: {
   rate: SceneRate;
   onRate: (value: SceneRate) => void;
   /** Absent while no slide is open. May take a moment: the slide's fonts are packed into it. */
   onDownload?: () => Promise<void>;
+  /** Adds the chosen slide file as a new slide. */
+  onOpen: (file: File) => Promise<void>;
   onNew: () => void;
 }) {
+  const picker = useRef<HTMLInputElement>(null);
   return (
     <Section title="Composition">
       <div className="ig-param">
@@ -454,6 +458,20 @@ export function SlideFiles({
           {SCENE_CONTROLS.download}
         </Button>
       )}
+      <input
+        ref={picker}
+        type="file"
+        accept=".html,text/html"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void onOpen(file).catch((error: unknown) => toast.error(errorMessage(error)));
+        }}
+      />
+      <Button className="ig-button" onClick={() => picker.current?.click()}>
+        {SCENE_CONTROLS.open}
+      </Button>
       <Button className="ig-button" onClick={onNew}>
         {SCENE_CONTROLS.create}
       </Button>
