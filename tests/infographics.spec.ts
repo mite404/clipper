@@ -10,6 +10,11 @@ import { readFile } from 'node:fs/promises';
 // Chrome's renderer path, passed 40 of 40. Drop `channel` once the shell stops crashing.
 test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
+// The bundled demo slides would fill the media pool; these journeys start from an empty deck.
+test.beforeEach(({ page }) =>
+  page.route('**/scenes/demo/*', (route) => route.fulfill({ status: 404 })),
+);
+
 type Entry = { label?: string; offPage?: boolean; text?: string[] };
 type Bridge = {
   snapshot(): Entry[];

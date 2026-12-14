@@ -2,7 +2,13 @@
 // one scene file's text, kept on this device.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from '@ui-sdk/react/toast';
-import { cleanScene, requireEditableScene, setSceneRate, type Layer } from './scene-stage';
+import {
+  cleanScene,
+  requireEditableScene,
+  setSceneRate,
+  unpackScene,
+  type Layer,
+} from './scene-stage';
 import { restoreLayerIds } from './scene-source';
 import { sceneRate, type SceneRate } from './scene';
 
@@ -11,6 +17,9 @@ type Deck = { slides: Slide[]; open: string | null; lastRate: SceneRate };
 
 const STORE = 'clipper.slides';
 const EMPTY: Deck = { slides: [], open: null, lastRate: '30' };
+// The demo slides bundled beside the starter scene, as the media pool's demo clips are.
+const DEMO = ['headline', 'statistic', 'product-card'];
+const demoId = (name: string) => `demo-${name}`;
 
 const isSlide = (value: unknown): value is Slide =>
   typeof value === 'object' &&
@@ -42,11 +51,50 @@ function stored() {
   return { deck: EMPTY, migrated: false };
 }
 
+// The bundled demo slides, read as a slide opened from a file is. A file that is absent or is not
+// an editable scene is left out, so a build without them starts empty.
+async function demoSlides(rate: SceneRate): Promise<Slide[]> {
+  const settled = await Promise.allSettled(
+    DEMO.map(async (name) => {
+      const response = await fetch(`${import.meta.env.BASE_URL}scenes/demo/${name}.html`);
+      if (!response.ok) throw new Error(response.statusText);
+      const file = unpackScene(await response.text()); // → { html, rate, layers }
+      requireEditableScene(file.html);
+      const html = cleanScene(file.html, file.layers, file.rate ?? rate);
+      return { id: demoId(name), name, html };
+    }),
+  );
+  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+}
+
+// The slides with the demo ones leading in their own order, ahead of any slide made on this
+// device, which keeps its place after them.
+function demoFirst(slides: Slide[]) {
+  // → a demo slide's place in DEMO; a slide made on this device sorts after them all
+  const rank = ({ id }: Slide) =>
+    DEMO.findIndex((name) => demoId(name) === id) + 1 || DEMO.length + 1;
+  return [...slides].sort((a, b) => rank(a) - rank(b)); // stable
+}
+
+// The deck with any of `demo` it lacks added. The slide on view stays on view: the open one
+// when the deck still has it or the merge brings it, else the one standing in for it until now.
+function withDemo(deck: Deck, demo: Slide[]): Deck {
+  const fresh = demo.filter((slide) => !deck.slides.some((kept) => kept.id === slide.id));
+  const slides = demoFirst([...deck.slides, ...fresh]);
+  if (slides.every((slide, at) => slide === deck.slides[at])) return deck;
+  const shown = deck.slides.find((slide) => slide.id === deck.open) ?? deck.slides[0];
+  const open = slides.some((slide) => slide.id === deck.open) ? deck.open : (shown?.id ?? null);
+  return { ...deck, slides, open };
+}
+
 /** The project's slides and the one open in Infographics, with the edits the pool and the mode make. */
 export function useSlides() {
   const [initial] = useState(stored);
   const [deck, setDeck] = useState(initial.deck);
   const latest = useRef(initial.deck);
+  // The bundled demo slides' sources. A demo slide still equal to its source is not user data: it
+  // is read again on every load, so it never takes room from the deck in storage.
+  const bundled = useRef(new Map<string, string>());
   // Writes can arrive from a previous editor mount or before React renders the last change.
   const update = useCallback((change: (current: Deck) => Deck) => {
     latest.current = change(latest.current);
@@ -58,13 +106,22 @@ export function useSlides() {
     // ponytail: localStorage holds about 5 MB. Move slides to IndexedDB, or into the project file,
     // when a deck outgrows it.
     try {
-      localStorage.setItem(STORE, JSON.stringify(deck));
+      const slides = deck.slides.filter((slide) => bundled.current.get(slide.id) !== slide.html);
+      localStorage.setItem(STORE, JSON.stringify({ ...deck, slides }));
     } catch {
       toast.error('The slides no longer fit in this browser. Download the ones you need.', {
         duration: Infinity,
       });
     }
   }, [deck, initial]);
+
+  // A removed demo slide returns on the next load, as a removed demo clip does.
+  useEffect(() => {
+    void demoSlides(initial.deck.lastRate).then((demo) => {
+      for (const slide of demo) bundled.current.set(slide.id, slide.html);
+      update((d) => withDemo(d, demo));
+    });
+  }, [initial, update]);
 
   const add = useCallback(
     (name: string, html: string, rate = deck.lastRate, layers: Layer[] = []) => {
@@ -105,7 +162,7 @@ export function useSlides() {
       toast(`Removed slide ${slide.name}.`, {
         action: {
           label: 'Undo',
-          onAction: () => update((d) => ({ ...d, slides: [...d.slides, slide] })),
+          onAction: () => update((d) => ({ ...d, slides: demoFirst([...d.slides, slide]) })),
         },
       });
     },

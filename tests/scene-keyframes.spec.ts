@@ -5,6 +5,11 @@ import { expect, test, type Page } from '@playwright/test';
 // Slide editing crashes the old headless shell's renderer; see tests/infographics.spec.ts.
 test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
+// The bundled demo slides would fill the media pool; these journeys start from an empty deck.
+test.beforeEach(({ page }) =>
+  page.route('**/scenes/demo/*', (route) => route.fulfill({ status: 404 })),
+);
+
 async function act(page: Page, ref: string, action: string, ...args: unknown[]) {
   await page.getByRole('region', { name: 'Infographics', exact: true }).waitFor();
   const result = await page.evaluate(
