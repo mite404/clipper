@@ -3793,9 +3793,10 @@ export function App() {
             className="save-button"
             onClick={() => void saveRange()}
             disabled={projectActionsBlocked || !range}
-            title={range ? undefined : 'Set In and Out first'}
+            title={range ? 'Save range' : 'Set In and Out first'}
           >
-            <Clapperboard size={14} /> Save range
+            <Clapperboard size={14} aria-hidden="true" />
+            <span className="header-action-label">Save range</span>
           </button>
           {session ? (
             <PresenceChip
@@ -3808,9 +3809,11 @@ export function App() {
               className="text-button assistant-toggle"
               aria-expanded={assistantOpen}
               aria-controls="assistant-pane"
+              title="Assistant"
               onClick={() => setAssistantOpen((v) => !v)}
             >
-              <Sparkles size={14} aria-hidden="true" /> Assistant
+              <Sparkles size={14} aria-hidden="true" />
+              <span className="header-action-label">Assistant</span>
             </button>
           )}
           <div className="export-controls">

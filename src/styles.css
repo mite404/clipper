@@ -3063,6 +3063,24 @@ p {
 .header-actions {
   flex-wrap: wrap;
 }
+@media (min-width: 961px) and (max-width: 1099px) {
+  .app-header {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .header-actions {
+    flex-shrink: 0;
+  }
+}
+@media (min-width: 1100px) and (max-width: 1320px) {
+  .app-header .header-actions {
+    column-gap: 8px;
+  }
+  .header-action-label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
 .project-open {
   cursor: pointer;
   position: relative;
