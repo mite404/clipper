@@ -159,8 +159,8 @@ message or a DOM screenshot does not count. Tooltip checks move a real pointer a
 ms delay.
 
 The eight-ending transport check retains DOM/action/network traces and final screenshots, but
-disables trace screencast frames and video. Continuous raster recording competes with media decoding
-on two-core runners. This file-level exception leaves all other editor capture settings unchanged.
+disables trace screencast frames. Continuous raster recording competes with media decoding on
+two-core runners. This file-level exception leaves all other editor capture settings unchanged.
 `transport-lifecycle.spec.ts` makes the same exception for a stronger reason: raster capture keeps a
 background tab visible, so its native hidden-tab test launches Chromium itself and connects over
 CDP.
@@ -174,9 +174,10 @@ hears from physical speakers. Rewind is deliberately silent.
 Every run prints a unique directory under `.amp/in/artifacts/verification/<journey>-<id>/`.
 `VERIFY_EVIDENCE` overrides the parent directory. Read `summary.json` for the verdict and allocated
 ports, `results.json` for each test and assertion failure, and `run.log` for build/server output.
-Browser subdirectories contain traces, final screenshots, and failure videos. Performance omits
-traces/videos to avoid measurement overhead. Editor captures use 2x; the performance project uses
-1x. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
+Browser subdirectories contain traces and final screenshots. No project records video: an ffmpeg
+encoder that never exits would hold a test's browser context open past its timeout. Performance also
+omits traces to avoid measurement overhead. Editor captures use 2x; the performance project uses 1x.
+Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
 
 Inspect screenshots and clips before reporting visual quality. A capture without inspection is not
 visual verification. Report every mapped feature as verified, failed, or skipped. Exit 0 means the

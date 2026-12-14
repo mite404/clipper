@@ -41,6 +41,9 @@ export default {
     deviceScaleFactor: 2,
     trace: 'on',
     screenshot: 'on',
-    video: 'retain-on-failure',
+    // 'retain-on-failure' still runs an ffmpeg encoder in every test, and Close context waits on it with
+    // no timeout: one that finished input and never exited ended a run at the 30s test timeout. The
+    // trace and the final screenshot stay as the failure evidence.
+    video: 'off',
   },
 };
