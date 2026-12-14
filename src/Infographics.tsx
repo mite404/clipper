@@ -363,7 +363,7 @@ function useLayerReview(
 function useSceneHistory(
   html: string,
   scene: ReturnType<typeof parseScene>,
-  edit: (change: (s: string) => string) => boolean,
+  edit: (change: (s: string) => string, expectedHtml?: string) => boolean,
   inspect: (change: (s: string) => string) => void,
 ) {
   const [past, setPast] = useState<{ html: string; updated: string; label: string }[]>([]);
@@ -391,7 +391,7 @@ function useSceneHistory(
     replace: (next: string, label: string = SCENE_CONTROLS.undo) => {
       requireCurrent();
       const updated = cleanScene(next, scene.layers, scene.rate);
-      if (!edit(() => updated)) return false;
+      if (!edit(() => updated, html)) return false;
       setPast((p) => [...p, { html, updated, label }]);
       return true;
     },
@@ -444,7 +444,8 @@ function Editor({
   const [playing, setPlaying] = useState(false);
   const [alpha, setAlpha] = useState(false);
 
-  const edit = (change: (html: string) => string) => deck.edit(slide.id, change);
+  const edit = (change: (html: string) => string, expectedHtml?: string) =>
+    deck.edit(slide.id, change, expectedHtml);
   const { pending, shown, preview, discard, inspect } = useLayerReview(
     html,
     reference,

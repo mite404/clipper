@@ -1144,6 +1144,36 @@ test('a prompt can target one of two identically named layers without changing i
   await expect(second).toHaveText('Investigate');
 });
 
+test('a whole-slide prompt cannot overwrite edits made after remounting the editor', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  const infographics = page.getByRole('radio', { name: 'Infographics' });
+  await infographics.click();
+  await act(page, 'New slide', 'press');
+  const text = page.locator('canvas #text-step-2');
+  await expect(text).toHaveText('Act');
+  const content = (await scene(page)).replace('>Act</p>', '>Mock reply</p>');
+  let release!: () => Promise<void>;
+  await page.route('**/chat/completions', (route) => {
+    release = () =>
+      route.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } });
+  });
+  await act(page, 'Toggle scene chat', 'press');
+  await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill('Change Act');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect.poll(() => Boolean(release)).toBe(true);
+  await page.getByRole('radio', { name: 'Video' }).click();
+  await infographics.click();
+  await act(page, 'Layers', 'setValue', await text.getAttribute('data-layer-id'));
+  await act(page, 'Layer text', 'setValue', 'Keep this edit');
+  await expect(text).toHaveText('Keep this edit');
+  await release();
+  const refused = page.getByRole('listitem', { name: /the slide changed/i });
+  await expect(refused.or(text.filter({ hasText: 'Mock reply' }))).toBeVisible();
+  await expect(text).toHaveText('Keep this edit');
+});
+
 test('handles resize the selected layer, a drag moves it, and Inspector names scrub', async ({
   page,
 }) => {
