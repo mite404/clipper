@@ -364,9 +364,11 @@ function useSceneHistory(
   html: string,
   scene: ReturnType<typeof parseScene>,
   edit: (change: (s: string) => string) => boolean,
+  previewing: boolean, // → Inspector edits land on the preview, so they take no step
 ) {
   const [past, setPast] = useState<{ html: string; updated: string; label: string }[]>([]);
   const latest = useRef(html);
+  const written = useRef(html); // → the scene the last Inspector edit wrote
   useEffect(() => {
     latest.current = html;
   }, [html]);
@@ -384,6 +386,13 @@ function useSceneHistory(
       if (!edit(() => updated)) return false;
       setPast((p) => [...p, { html, updated, label }]);
       return true;
+    },
+    // Inspector edits go live as they happen; `settle` makes the finished interaction one step.
+    track: (change: (s: string) => string) => (s: string) => (written.current = change(s)),
+    settle: (from: string) => {
+      const updated = written.current;
+      if (!previewing && from !== updated)
+        setPast((p) => [...p, { html: from, updated, label: SCENE_CONTROLS.undoLayer }]);
     },
     undo: () => {
       if (before?.updated !== html) return;
@@ -443,7 +452,12 @@ function Editor({
   const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now, ringed);
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
-  const { requireCurrent, replace, undo, undoLabel, canUndo } = useSceneHistory(html, scene, edit);
+  const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle } = useSceneHistory(
+    html,
+    scene,
+    edit,
+    !!pending,
+  );
   const direct = editable(selected, pending, picking, progress);
   const handled = editable(selected, pending, !ringed, progress);
 
@@ -567,7 +581,8 @@ function Editor({
           now={now}
           frames={scene.frames}
           fps={scene.fps}
-          onEdit={inspect}
+          onEdit={(change) => inspect(track(change))}
+          onSettle={settle}
         />
         <ExportControls
           slide={slide}

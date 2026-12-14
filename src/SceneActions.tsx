@@ -209,6 +209,8 @@ export function SceneActions({
     if (!mode) return;
     const canvas = host.current?.closest('canvas');
     if (!canvas) return;
+    const stage = canvas.parentElement!;
+    stage.dataset.acting = mode; // → hides the resize handles, so this mode gets the whole gesture
     const el = host.current?.shadowRoot?.getElementById(source.id);
     let drag: { x: number; y: number; pointer: number; ghost: HTMLElement } | null = null;
     const down = (e: PointerEvent) => {
@@ -277,6 +279,7 @@ export function SceneActions({
     document.addEventListener('keydown', escape);
     return () => {
       clear();
+      delete stage.dataset.acting;
       canvas.removeEventListener('pointerdown', down, true);
       canvas.removeEventListener('pointermove', move);
       canvas.removeEventListener('pointerup', up);

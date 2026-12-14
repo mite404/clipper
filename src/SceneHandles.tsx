@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { toast } from '@ui-sdk/react/toast';
 import { SCENE, setDecl } from './scene';
-import { editProperty, propertyTracks } from './scene-keyframes';
+import { editProperty, propertyTracks, valuesAt } from './scene-keyframes';
 import { layerAt, type Layer } from './scene-stage';
 
 /**
@@ -100,6 +100,20 @@ export function measure(el: Element): Box {
   };
 }
 
+/** The lane's animated values at `frame`, or undefined while it has no keys. */
+export function keyedAt(
+  html: string,
+  uid: string,
+  lane: 'position' | 'scale',
+  frame: number,
+  fps: number,
+) {
+  const tracks = propertyTracks(html).get(uid);
+  return tracks?.[lane].length
+    ? valuesAt(tracks[lane], frame / fps, tracks.curves[lane], [])
+    : undefined;
+}
+
 /** An animated lane takes a keyframe at `frame`, as a recorded move does; a still one its declaration. */
 export function keyOrDecl(
   html: string,
@@ -188,10 +202,13 @@ export function SceneHandles({
     onPause();
     target.setPointerCapture(e.pointerId);
     const before = measure(el);
-    const k = SCENE.width / c.getBoundingClientRect().width; // → scene px per CSS px
+    const r = c.getBoundingClientRect();
+    const k = SCENE.width / r.width; // → scene px per CSS px
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    // The pointer counts only up to the canvas edge.
     const after = (ev: PointerEvent) => {
-      const dx = (ev.clientX - e.clientX) * k,
-        dy = (ev.clientY - e.clientY) * k;
+      const dx = (clamp(ev.clientX, r.left, r.right) - e.clientX) * k,
+        dy = (clamp(ev.clientY, r.top, r.bottom) - e.clientY) * k;
       return grip
         ? resize(before, grip, dx, dy, ev.shiftKey)
         : { ...before, left: before.left + dx, top: before.top + dy };

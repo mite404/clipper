@@ -1107,7 +1107,7 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
   // On a layer scaled in the Inspector, the left edge follows the pointer and the right stays put.
   const unscaled = await box();
   await act(page, 'Layer scale', 'setValue', 140);
-  await expect.poll(rule).toMatch(/scale: 1\.4[\s\S]*transform-origin: center/);
+  await expect.poll(rule).toContain('scale: 1.4');
   const scaled = await box();
   expect(scaled.x + scaled.width / 2).toBeCloseTo(unscaled.x + unscaled.width / 2, 0);
   expect(scaled.y + scaled.height / 2).toBeCloseTo(unscaled.y + unscaled.height / 2, 0);
@@ -1159,4 +1159,102 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
     page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 280' }),
   ).toBeVisible();
   expect(await rule('text-label-1')).toContain('top: 710px');
+});
+
+test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in one step, and Record move owns the handles', async ({
+  page,
+}) => {
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
+    '#shape-box-2 {',
+    '#shape-box-2 {\n        transform-origin: 0 0;\n        rotate: 45deg;',
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Pivot.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(source),
+  });
+  await expect(page.getByRole('button', { name: 'Edit slide Pivot' })).toBeVisible();
+  const rule = async (id: string) =>
+    new RegExp(`#${id} \\{([^}]*)\\}`).exec(await scene(page))?.[1] ?? '';
+  const select = async (id: string) =>
+    act(
+      page,
+      'Layers',
+      'setValue',
+      await page.locator(`canvas #${id}`).getAttribute('data-layer-id'),
+    );
+  const undo = page.getByRole('button', { name: 'Undo layer action' });
+
+  // Scale keeps the scene's own pivot, so a 1% step barely moves the rotated square.
+  const square = page.locator('canvas #shape-box-2');
+  await select('shape-box-2');
+  const centre = async () => {
+    const b = (await square.boundingBox())!;
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const [cx, cy] = await centre();
+  await act(page, 'Layer scale', 'setValue', 101);
+  await expect.poll(() => rule('shape-box-2')).toContain('scale: 1.01');
+  const [nx, ny] = await centre();
+  expect(Math.hypot(nx! - cx!, ny! - cy!)).toBeLessThan(3);
+  expect(await rule('shape-box-2')).not.toContain('transform-origin: center');
+
+  // Height stops at the 40 px floor.
+  await select('shape-box-1');
+  await act(page, 'Layer height', 'setValue', 15);
+  await expect.poll(() => rule('shape-box-1')).toContain('height: 40px');
+
+  // A scrub is one Undo step.
+  await act(page, 'Layer height', 'setValue', 240);
+  const name = page.getByLabel('Inspector').locator('.ig-param-label').filter({ hasText: /^w$/ });
+  const at = (await name.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 40, at.y + at.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => rule('shape-box-1')).toContain('width: 260px');
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect.poll(() => rule('shape-box-1')).not.toContain('width: 260px');
+  // Only the scrub went back: the height set before it stays.
+  expect(await rule('shape-box-1')).toContain('height: 240px');
+
+  // With position and scale keyed, x and scale write keys at the playhead and show the keyed values.
+  await act(page, 'Scene frame', 'setValue', 250);
+  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Add scale keyframe', 'press');
+  await act(page, 'Scene frame', 'setValue', 280);
+  await act(page, 'Layer X', 'setValue', 600);
+  await act(page, 'Layer scale', 'setValue', 150);
+  await act(page, 'Toggle shape-box-1 properties', 'press');
+  for (const lane of ['position', 'scale'])
+    await expect(
+      page.getByRole('button', { name: `Seek shape-box-1 ${lane} keyframe at frame 280` }),
+    ).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Layer X' })).toHaveValue('600');
+  await expect(page.getByRole('textbox', { name: 'Layer scale' })).toHaveValue('150');
+
+  // Record move takes a drag that starts where a handle would be, and records the move.
+  const label = page.locator('canvas #text-label-1');
+  await select('text-label-1');
+  await page.getByRole('button', { name: 'Record move' }).click();
+  await page.getByLabel('Arrival frame').fill('180');
+  const b = (await label.boundingBox())!;
+  await page.mouse.move(b.x + b.width - 3, b.y + b.height - 3);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width + 40, b.y + b.height + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByRole('button', { name: 'Record move' })).toBeVisible();
+  expect(await rule('text-label-1')).not.toContain('width:');
+  await act(page, 'Toggle text-label-1 properties', 'press');
+  await expect(
+    page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 180' }),
+  ).toBeVisible();
 });

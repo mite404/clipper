@@ -1118,6 +1118,9 @@
   position: absolute;
   pointer-events: none;
 }
+.ig-stage[data-acting] .ig-handles {
+  display: none;
+}
 .ig-handle {
   position: absolute;
   width: 10px;

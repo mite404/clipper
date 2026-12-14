@@ -7,7 +7,7 @@ import { SlideExportDialog } from './SlideExportDialog';
 import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
-import { keyOrDecl, measure } from './SceneHandles';
+import { keyedAt, keyOrDecl, measure } from './SceneHandles';
 import { clipOf, setClip } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
@@ -47,6 +47,8 @@ import { RampCurve } from './ZoomMotionControls';
 import { ZOOM_CURVES, type ZoomCurve } from './timeline-model';
 
 type Edit = (change: (html: string) => string) => void;
+// Closes one Inspector interaction as a single Undo step, from the scene it started on.
+type Settle = (before: string) => void;
 type Layer = { html: string; id: string; onEdit: Edit };
 
 const CSS_CURVES = {
@@ -118,6 +120,7 @@ function NumberParam({
   step,
   unit,
   onChange,
+  onCommit,
 }: {
   label: string;
   /** The control's accessible name, from SCENE_CONTROLS. */
@@ -129,6 +132,8 @@ function NumberParam({
   /** What the number counts, shown after it: `f` for frames. */
   unit?: string;
   onChange: (value: number) => void;
+  /** Runs once a drag, a typed value or a step ends. */
+  onCommit?: () => void;
 }) {
   return (
     <NumberInput
@@ -138,7 +143,13 @@ function NumberParam({
       max={max}
       step={step}
       format={{ maximumFractionDigits: 2, useGrouping: false }}
-      onValueChange={(next) => next !== null && onChange(next)}
+      onValueChange={(next, { reason }) => {
+        if (next === null) return;
+        onChange(next);
+        // A scrub or typing ends at its commit; any other change, such as a step, is whole already.
+        if (reason !== 'scrub' && reason !== 'input-change') onCommit?.();
+      }}
+      onValueCommit={() => onCommit?.()}
     >
       <NumberInputScrubArea className="ig-param-label">{label}</NumberInputScrubArea>
       <NumberInputGroup className="ig-param-field">
@@ -149,6 +160,120 @@ function NumberParam({
   );
 }
 
+// What the geometry rows show at `frame`: an animated lane's value there, else the declaration.
+function geometry(
+  html: string,
+  layer: SceneLayer,
+  laid: ReturnType<typeof measure> | undefined,
+  frame: number,
+  fps: number,
+) {
+  const selector = `#${layer.id}`;
+  const position = keyedAt(html, layer.uid, 'position', frame, fps); // → [x, y] while animated
+  const [x, y] = position ?? [
+    getNumber(html, selector, 'left', 0),
+    getNumber(html, selector, 'top', 0),
+  ];
+  return {
+    position,
+    scale:
+      keyedAt(html, layer.uid, 'scale', frame, fps)?.[0] ??
+      getNumber(html, selector, 'scale', 1) * 100,
+    values: {
+      x: x!,
+      y: y!,
+      w: getNumber(html, selector, 'width', laid?.width ?? 0),
+      h: getNumber(html, selector, 'height', laid?.height ?? 0),
+    },
+  };
+}
+
+// Sets one axis: a key at `frame` while position is animated, else the declaration.
+function moveTo(
+  scene: string,
+  layer: SceneLayer,
+  position: number[] | undefined,
+  axis: 0 | 1,
+  value: number,
+  frame: number,
+  fps: number,
+) {
+  if (!position) return setDecl(scene, `#${layer.id}`, axis ? 'top' : 'left', `${value}px`);
+  const next = [...position];
+  next[axis] = value;
+  return keyOrDecl(scene, layer, 'position', next, frame, fps);
+}
+
+// x, y, w, h and scale. A lane with keys takes a key at the playhead and shows its value there.
+// Each interaction, such as one scrub, is one Undo step.
+function Geometry({
+  html,
+  layer,
+  laid,
+  frame,
+  fps,
+  onEdit,
+  onSettle,
+}: {
+  html: string;
+  layer: SceneLayer;
+  laid: ReturnType<typeof measure> | undefined;
+  frame: number;
+  fps: number;
+  onEdit: Edit;
+  onSettle?: Settle;
+}) {
+  const selector = `#${layer.id}`;
+  const start = useRef<string | null>(null); // → the scene before this interaction's first edit
+  const edit = (change: (scene: string) => string) => {
+    start.current ??= html;
+    onEdit(change);
+  };
+  const settle = () => {
+    if (start.current !== null) onSettle?.(start.current);
+    start.current = null;
+  };
+  const { position, scale, values } = geometry(html, layer, laid, frame, fps);
+  const move = (axis: 0 | 1, value: number) =>
+    edit((scene) => moveTo(scene, layer, position, axis, value, frame, fps));
+  const size = (side: 'width' | 'height', value: number) =>
+    edit((scene) => setDecl(scene, selector, side, `${value}px`));
+  const rows = [
+    ['x', SCENE_CONTROLS.x, values.x, 0, SCENE.width, (v: number) => move(0, v)],
+    ['y', SCENE_CONTROLS.y, values.y, 0, SCENE.height, (v: number) => move(1, v)],
+    ['w', SCENE_CONTROLS.width, values.w, 40, SCENE.width * 4, (v: number) => size('width', v)],
+    ['h', SCENE_CONTROLS.height, values.h, 40, SCENE.height * 4, (v: number) => size('height', v)],
+  ] as const;
+  return (
+    <>
+      {rows.map(([label, name, value, min, max, onChange]) => (
+        <NumberParam
+          key={label}
+          label={label}
+          name={name}
+          value={Math.round(value)}
+          min={min}
+          max={max}
+          step={1}
+          onChange={onChange}
+          onCommit={settle}
+        />
+      ))}
+      <NumberParam
+        label="scale"
+        name={SCENE_CONTROLS.scale}
+        value={Math.round(scale)}
+        min={5}
+        max={1000}
+        step={1}
+        unit="%"
+        onChange={(value) => edit((scene) => keyOrDecl(scene, layer, 'scale', [value], frame, fps))}
+        onCommit={settle}
+      />
+    </>
+  );
+}
+
 function Target({
   html,
   layer,
@@ -156,6 +281,7 @@ function Target({
   host,
   frame,
   fps,
+  onSettle,
 }: {
   html: string;
   layer: SceneLayer;
@@ -163,6 +289,7 @@ function Target({
   host: RefObject<HTMLDivElement | null>;
   frame: number;
   fps: number;
+  onSettle?: Settle;
 }) {
   const { id } = layer;
   const selector = `#${id}`;
@@ -225,61 +352,14 @@ function Target({
           onChange={(value) => decl('font-family', fontStack(value))}
         />
       </div>
-      <NumberParam
-        label="x"
-        name={SCENE_CONTROLS.x}
-        value={getNumber(html, selector, 'left', 0)}
-        min={0}
-        max={SCENE.width}
-        step={1}
-        onChange={(value) => decl('left', `${value}px`)}
-      />
-      <NumberParam
-        label="y"
-        name={SCENE_CONTROLS.y}
-        value={getNumber(html, selector, 'top', 0)}
-        min={0}
-        max={SCENE.height}
-        step={1}
-        onChange={(value) => decl('top', `${value}px`)}
-      />
-      <NumberParam
-        label="w"
-        name={SCENE_CONTROLS.width}
-        value={Math.round(getNumber(html, selector, 'width', laid?.width ?? 0))}
-        min={1}
-        max={SCENE.width * 4}
-        step={1}
-        onChange={(value) => decl('width', `${value}px`)}
-      />
-      <NumberParam
-        label="h"
-        name={SCENE_CONTROLS.height}
-        value={Math.round(getNumber(html, selector, 'height', laid?.height ?? 0))}
-        min={1}
-        max={SCENE.height * 4}
-        step={1}
-        onChange={(value) => decl('height', `${value}px`)}
-      />
-      <NumberParam
-        label="scale"
-        name={SCENE_CONTROLS.scale}
-        value={Math.round(getNumber(html, selector, 'scale', 1) * 100)}
-        min={5}
-        max={1000}
-        step={1}
-        unit="%"
-        // Scale grows from the layer's centre, whatever origin the scene gave it.
-        onChange={(value) =>
-          onEdit((scene) =>
-            setDecl(
-              keyOrDecl(scene, layer, 'scale', [value], frame, fps),
-              selector,
-              'transform-origin',
-              'center',
-            ),
-          )
-        }
+      <Geometry
+        html={html}
+        layer={layer}
+        laid={laid}
+        frame={frame}
+        fps={fps}
+        onEdit={onEdit}
+        onSettle={onSettle}
       />
       <Slider
         className="ig-param"
@@ -379,6 +459,7 @@ export function LayerInspector({
   frames,
   fps,
   onEdit,
+  onSettle,
 }: {
   html: string;
   host: RefObject<HTMLDivElement | null>;
@@ -388,12 +469,22 @@ export function LayerInspector({
   frames: number;
   fps: number;
   onEdit: Edit;
+  /** Records one finished Inspector interaction, from the scene it started on, as an Undo step. */
+  onSettle?: Settle;
 }) {
   if (!selected)
     return <p className="ig-note">Select a layer on the stage or the timeline to edit it.</p>;
   return (
     <>
-      <Target html={html} layer={selected} onEdit={onEdit} host={host} frame={now} fps={fps} />
+      <Target
+        html={html}
+        layer={selected}
+        onEdit={onEdit}
+        host={host}
+        frame={now}
+        fps={fps}
+        onSettle={onSettle}
+      />
       <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onEdit} />
       <Parameters
         html={html}
