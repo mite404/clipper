@@ -13,8 +13,11 @@ test('the timing inspector reads animation shorthand in frames and overrides its
         #text-heading{animation:fade 400ms ease-in 200ms both}
         #text-before{animation-duration:2s;animation:fade 400ms ease-in 200ms both}
         #text-after{animation:fade 400ms ease-in 200ms both;animation-duration:2s}
+        #text-strong{animation:fade 400ms ease-in 200ms both !important;animation-duration:2s}
+        #text-pinned{animation-duration:2s!important;animation:fade 400ms ease-in 200ms both}
         @keyframes fade{from{opacity:0}}</style><main class="scene">
-        <h1 id="text-heading">Heading</h1><h1 id="text-before">Before</h1><h1 id="text-after">After</h1></main>`,
+        <h1 id="text-heading">Heading</h1><h1 id="text-before">Before</h1><h1 id="text-after">After</h1>
+        <h1 id="text-strong">Strong</h1><h1 id="text-pinned">Pinned</h1></main>`,
     }),
   );
   await page.goto('/');
@@ -24,6 +27,8 @@ test('the timing inspector reads animation shorthand in frames and overrides its
     ['heading', '12'],
     ['before', '12'],
     ['after', '60'],
+    ['strong', '12'],
+    ['pinned', '60'],
   ] as const) {
     const layer = page.locator(`canvas #text-${id}`);
     await layer.click();
@@ -32,6 +37,7 @@ test('the timing inspector reads animation shorthand in frames and overrides its
     await expect(page.getByLabel('Animation delay')).toHaveValue('6');
     await duration.fill('24');
     await duration.press('Enter');
+    await expect(duration).toHaveValue('24');
     await expect(layer).toHaveCSS('animation-duration', '0.8s');
     await expect(layer).toHaveCSS('animation-delay', '0.2s');
   }

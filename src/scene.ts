@@ -185,11 +185,15 @@ export function setDecl(scene: string, selector: string, property: string, value
     );
   const body = scene.slice(at.start, at.end);
   const candidates = declaration(property, property.startsWith('animation-'));
-  const last = [...masked(body).matchAll(candidates)].at(-1);
+  // The winner is the last !important match, else the last match; the edit keeps its priority.
+  const important = (found: RegExpExecArray) => /!\s*important\s*$/i.test(found[3] ?? '');
+  const matches = [...masked(body).matchAll(candidates)];
+  const winner = matches.filter(important).at(-1) ?? matches.at(-1);
+  const priority = winner && important(winner) ? ' !important' : '';
   // If the shorthand wins, keep its other timing values and append a longhand override.
-  const edited = last?.[2]?.startsWith(property)
-    ? withValue(body, last, value)
-    : withDecl(body, property, value);
+  const edited = winner?.[2]?.startsWith(property)
+    ? withValue(body, winner, value + priority)
+    : withDecl(body, property, value + priority);
   return scene.slice(0, at.start) + edited + scene.slice(at.end);
 }
 
