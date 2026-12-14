@@ -184,3 +184,37 @@ test('Graphics: Esc after a keyboard Fit puts focus back on Fit', async ({ page 
   expect(await fit.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
   await expect(fit).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('Graphics: a drag in fullscreen edits nothing, and editing and the selection survive Esc', async ({
+  page,
+}) => {
+  await openGraphics(page);
+  const heading = page.locator('canvas #text-heading');
+  await heading.click();
+  const selected = page.getByRole('option', { selected: true });
+  await expect(selected).toContainText('text-heading');
+  const saved = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('clipper.slides')!).slides[0].html as string,
+    );
+  const drag = async () => {
+    const box = (await heading.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 75, y + 30, { steps: 8 });
+    await page.mouse.up();
+  };
+  const before = await saved();
+  await page.getByRole('button', fitName).click();
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  await drag();
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  expect(await saved()).toBe(before);
+  await expect(selected).toContainText('text-heading');
+  // Out of fullscreen the same drag moves the layer.
+  await drag();
+  await expect.poll(saved).not.toBe(before);
+});

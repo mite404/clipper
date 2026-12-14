@@ -343,6 +343,9 @@ const drawsBoxes = (ringed: boolean, fullscreen: boolean) => ringed && !fullscre
 // The editor marks layers while boxes are on and the picker is not choosing.
 const marksLayers = (boxes: boolean, picking: boolean) => boxes && !picking;
 
+// A composition on show is not edited: a click on it leaves the selection where it was.
+const keepWhile = (shown: boolean, was: string | null, next: string | null) => (shown ? was : next);
+
 // The stage's one stable ref: the wheel zoom binds once, and the stage is the fullscreen element.
 function useStageScreen() {
   const stage = useRef<HTMLDivElement | null>(null);
@@ -496,7 +499,7 @@ function Editor({
   const history = useSceneHistory(html, scene, edit, inspect);
   const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle, record } = history;
   const direct = editable(selected, pending, picking, progress);
-  const handled = editable(selected, pending, !ringed, progress);
+  const handled = editable(selected, pending, !drawsBoxes(ringed, fullscreen), progress);
 
   const attach = (el: Element) => {
     const target = layerOf(el);
@@ -557,7 +560,10 @@ function Editor({
             height={SCENE.height}
             content="drawable"
             aria-label="Scene"
-            onClick={(event) => setPicked(layerAt(event.nativeEvent, hostRef.current))}
+            onClick={(event) => {
+              const layer = layerAt(event.nativeEvent, hostRef.current);
+              setPicked((was) => keepWhile(clear, was, layer));
+            }}
           >
             <div
               ref={hostRef}
