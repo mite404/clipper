@@ -344,16 +344,19 @@ function Geometry({
           max={200}
           step={1}
           unit="%"
-          onChange={(value) =>
+          onChange={(value) => {
+            // Without its own filter the layer overrides the chain its classes give it.
+            const el = find();
+            const inherited = el ? getComputedStyle(el).filter : undefined;
             edit((scene) =>
               setDecl(
                 scene,
                 selector,
                 'filter',
-                withBrightness(getDecl(scene, selector, 'filter'), value),
+                withBrightness(getDecl(scene, selector, 'filter') ?? inherited, value),
               ),
-            )
-          }
+            );
+          }}
           onCommit={settle}
         />
       )}

@@ -1335,10 +1335,16 @@ test('brightness reads any syntax, keeps other filters, shows under a gradient a
 }) => {
   const still =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
-  const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
-    '#shape-box-1 {',
-    `#shape-box-1 {\n        background: linear-gradient(#0008, #0008), url("${still}") center / cover;\n        filter: blur(2px) brightness(calc(100% + 20%));`,
-  );
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8'))
+    .replace(
+      '#shape-box-1 {',
+      `#shape-box-1 {\n        background: linear-gradient(#0008, #0008), url("${still}") center / cover;\n        filter: blur(2px) brightness(calc(100% + 20%));`,
+    )
+    .replace('.box {', '.box {\n        filter: blur(2px) brightness(1.2);')
+    .replace(
+      '#shape-box-3 {',
+      `#shape-box-3 {\n        background: url("${still}") center / cover;`,
+    );
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
@@ -1376,4 +1382,11 @@ test('brightness reads any syntax, keeps other filters, shows under a gradient a
   await expect(undo).toBeEnabled();
   await undo.click();
   await expect.poll(rule).toContain('filter: blur(2px) brightness(150%)');
+
+  // A filter from the layer's classes is the start of its own.
+  const boxed = page.locator('canvas #shape-box-3');
+  await act(page, 'Layers', 'setValue', await boxed.getAttribute('data-layer-id'));
+  await expect(brightness).toHaveValue('120');
+  await act(page, 'Layer brightness', 'setValue', 150);
+  await expect(boxed).toHaveCSS('filter', 'blur(2px) brightness(1.5)');
 });
