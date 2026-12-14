@@ -52,10 +52,10 @@ test('dragging a layer bar follows the pointer to its final position', async ({ 
   const { x, y, width, height } = (await grip.boundingBox())!;
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  await page.mouse.move(x + width / 2 + (40 * trackWidth) / 300, y + height / 2, { steps: 12 });
+  await page.mouse.move(x + width / 2 - (24 * trackWidth) / 300, y + height / 2, { steps: 12 });
   await page.mouse.up();
-  await expect(start).toHaveValue(String(Number(from) + 40));
-  await expect(end).toHaveValue(String(Number(to) + 40));
+  await expect(start).toHaveValue(String(Number(from) - 24));
+  await expect(end).toHaveValue(String(Number(to) - 24));
 });
 
 test('undo restores a bar move, a trim, and keyframe edits one step at a time', async ({
@@ -70,13 +70,14 @@ test('undo restores a bar move, a trim, and keyframe edits one step at a time', 
   const bar = (await grip.boundingBox())!;
   await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bar.x + bar.width / 2 + 60, bar.y + bar.height / 2, { steps: 8 });
+  await page.mouse.move(bar.x + bar.width / 2 - 60, bar.y + bar.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect.poll(() => scene(page)).not.toBe(before);
   const moved = await scene(page);
   await page.getByRole('slider', { name: 'shape-box-1 end' }).press('ArrowLeft');
   await expect.poll(() => scene(page)).not.toBe(moved);
   const trimmed = await scene(page);
+  await act(page, 'Scene frame', 'setValue', 100);
   await act(page, 'Add position keyframe', 'press');
   await expect.poll(() => scene(page)).not.toBe(trimmed);
   const undo = page.getByRole('button', { name: 'Undo layer action' });
@@ -98,6 +99,107 @@ const scene = async (page: Page) => {
   const { slides, open } = await deck(page);
   return slides.find((slide) => slide.id === open)?.html ?? '';
 };
+
+const entranceScene = `<!doctype html><html><head><style>
+.scene { position: relative; width: 1920px; height: 1080px; }
+.scene [id] { position: absolute; animation-fill-mode: both; }
+@keyframes fade { from { opacity: 0; } }
+#text-heading { left: 100px; top: 100px; opacity: 1; animation: fade 1s 1s linear both; }
+#shape-box-1 { left: 400px; top: 100px; width: 200px; height: 150px; background: #ffffff;
+  opacity: 1; animation: fade 1s 2s linear both; }
+#line-arrow-1 { left: 700px; top: 100px; color: #ffffff; opacity: 1;
+  animation: fade 1s 3s linear both; }
+#image-picture-1 { left: 900px; top: 100px; }
+</style></head><body><main class="scene" data-duration="10" data-fps="30">
+<p id="text-heading">Generated scene</p><div id="shape-box-1"></div>
+<svg id="line-arrow-1" width="100" height="25"><path d="M0 0 L100 25" stroke="currentColor"/></svg>
+<div id="image-picture-1"></div></main></body></html>`;
+
+test('a generated scene has clips whose opacity keys move with each bar', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await page.route('**/chat/completions', (route) =>
+    route.fulfill({
+      json: { choices: [{ message: { role: 'assistant', content: entranceScene } }] },
+    }),
+  );
+  await act(page, 'Toggle scene chat', 'press');
+  await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill('New scene');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(page.locator('canvas #text-heading')).toHaveText('Generated scene');
+  await expect(page.getByRole('slider', { name: 'image-picture-1 end' })).toHaveValue('300');
+  for (const [id, from] of [
+    ['text-heading', 30],
+    ['shape-box-1', 60],
+    ['line-arrow-1', 90],
+  ] as const) {
+    const start = page.getByRole('slider', { name: `${id} start` });
+    const end = page.getByRole('slider', { name: `${id} end` });
+    await expect(start).toHaveValue(String(from));
+    await expect(end).toHaveValue('300');
+    await act(page, `Toggle ${id} properties`, 'press');
+    const key = (frame: number) =>
+      page.getByRole('button', {
+        name: `Seek ${id} opacity keyframe at frame ${frame}`,
+        exact: true,
+      });
+    await expect(key(from + 30)).toBeVisible();
+    const grip = page.locator(`.ig-bar:has([aria-label="${id} start"]) + .ig-bar-grip`);
+    if (id === 'line-arrow-1') await expect(grip).toHaveText('Shape Layer - Line');
+    await grip.scrollIntoViewIfNeeded();
+    const width = await grip.evaluate((el) => el.parentElement!.clientWidth);
+    const at = (await grip.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 - width / 20, at.y + at.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(start).toHaveValue(String(from - 15));
+    await expect(end).toHaveValue('285');
+    await expect(key(from + 15)).toBeVisible();
+    await expect(key(from + 30)).toHaveCount(0);
+  }
+  const heading = page.locator('canvas #text-heading');
+  await act(page, 'Layers', 'setValue', await heading.getAttribute('data-layer-id'));
+  await act(page, 'Scene frame', 'setValue', 100);
+  await act(page, 'Add txt animate keyframe', 'press');
+  await expect.poll(() => scene(page)).toContain('data-type-points');
+  await expect(page.getByRole('slider', { name: 'text-heading start' })).toHaveValue('15');
+  await expect(page.getByRole('slider', { name: 'text-heading end' })).toHaveValue('285');
+});
+
+test('a stored legacy scene opens with movable clips and keeps its held end frame', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.evaluate(
+    (html) =>
+      localStorage.setItem(
+        'clipper.slides',
+        JSON.stringify({
+          open: 'legacy',
+          slides: [{ id: 'legacy', name: 'Legacy', html }],
+          lastRate: '30',
+        }),
+      ),
+    entranceScene,
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit slide Legacy' }).dblclick();
+  const heading = page.locator('canvas #text-heading');
+  await expect(heading).toHaveCSS('visibility', 'visible');
+  await expect(heading).toHaveCSS('opacity', '1');
+  await expect(page.getByRole('slider', { name: 'text-heading end' })).toHaveValue('300');
+  await act(page, 'Toggle text-heading properties', 'press');
+  await expect(
+    page.getByRole('button', { name: 'Seek text-heading opacity keyframe at frame 60' }),
+  ).toBeVisible();
+  const migrated = await scene(page);
+  expect(migrated).toContain('clipper-clip');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Edit slide Legacy' })).toBeVisible();
+  expect(await scene(page)).toBe(migrated);
+});
 
 test('Inspector duration and delay each undo as one interaction', async ({ page }) => {
   await page.goto('/?agent-test');
@@ -556,7 +658,6 @@ test('an agent finds and runs every Infographics control, on a timeline in frame
     'Layer colour',
     'Animation duration',
     'Animation delay',
-    'Animation easing',
     'Export with alpha',
     'Export slide',
     'Download slide .html',
@@ -579,13 +680,17 @@ test('an agent finds and runs every Infographics control, on a timeline in frame
   await act(page, 'Layer Y', 'setValue', 400);
   await act(page, 'Layer opacity', 'setValue', 0.5);
   await act(page, 'Layer colour', 'setValue', '#ff0000');
-  await act(page, 'Animation easing', 'setValue', 'linear');
+  await act(page, 'Add opacity keyframe', 'press');
   await act(page, 'Animation duration', 'setValue', 60);
   await act(page, 'Animation delay', 'setValue', 15);
   await expect.poll(() => scene(page)).toContain('animation-delay: 0.5s');
-  // The bar is the same two declarations, in frames: 90 to 135 is 3 s in, 1.5 s long.
-  await act(page, 'Timing of text-step-1', 'setValue', [90, 135]);
+  // Moving the 60-frame clip from 15 to 90 also moves the opacity key by 75 frames.
+  await act(page, 'Timing of text-step-1', 'setValue', [90, 150]);
   await expect.poll(() => scene(page)).toContain('animation-delay: 3s');
+  await act(page, 'Toggle text-step-1 properties', 'press');
+  await expect(
+    page.getByRole('button', { name: 'Seek text-step-1 opacity keyframe at frame 99' }),
+  ).toBeVisible();
 
   const text = await scene(page);
   const rule = /#text-step-1 \{([^}]*)\}/.exec(text)?.[1] ?? '';
@@ -598,8 +703,7 @@ test('an agent finds and runs every Infographics control, on a timeline in frame
     'opacity: 0.5',
     'color: #ff0000',
     'animation-delay: 3s',
-    'animation-duration: 1.5s',
-    'animation-timing-function: linear',
+    'animation-duration: 2s',
   ])
     expect(rule).toContain(declaration);
 
@@ -1286,7 +1390,7 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
   // On a layer scaled in the Inspector, the left edge follows the pointer and the right stays put.
   const unscaled = await box();
   await act(page, 'Layer scale', 'setValue', 140);
-  await expect.poll(rule).toContain('scale: 1.4');
+  await expect(layer).toHaveCSS('scale', '1.4');
   const scaled = await box();
   expect(scaled.x + scaled.width / 2).toBeCloseTo(unscaled.x + unscaled.width / 2, 0);
   expect(scaled.y + scaled.height / 2).toBeCloseTo(unscaled.y + unscaled.height / 2, 0);
@@ -1326,7 +1430,7 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
   };
   await grab(50 * css, 20 * css);
   await expect.poll(async () => (await text.boundingBox())!.x).toBeCloseTo(before.x + 50 * css, 0);
-  expect(await rule('text-label-1')).toMatch(/left: 330px[\s\S]*top: 710px/);
+  expect((await text.boundingBox())!.y).toBeCloseTo(before.y + 20 * css, 0);
 
   // An animated position takes a keyframe at the playhead instead of a declaration.
   await act(page, 'Scene frame', 'setValue', 250);
@@ -1337,7 +1441,6 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
   await expect(
     page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 280' }),
   ).toBeVisible();
-  expect(await rule('text-label-1')).toContain('top: 710px');
 });
 
 test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in one step, and Record move owns the handles', async ({

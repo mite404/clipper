@@ -14,7 +14,7 @@ import {
   type SceneRate,
 } from './scene';
 import { SCENE_FONTS, type SceneFace } from './scene-fonts';
-import { convertTyping } from './scene-keyframes';
+import { convertEntrances } from './scene-keyframes';
 import { registerTypeProperty, renderTypedText } from './typed-text';
 
 // HTML-in-Canvas (Chrome 157+) is not in TypeScript's DOM types yet.
@@ -260,18 +260,6 @@ export function omitted(html: string): string[] {
   return [...dropped];
 }
 
-function convertEntrances(doc: Element, html: string) {
-  const root = doc.querySelector<HTMLElement>('.scene');
-  if (!root) return html;
-  const fps = rateFps(sceneRate(root.dataset.fps));
-  return convertTyping(
-    html,
-    root.querySelectorAll('[data-layer-id]'),
-    Math.max(1, toFrames(Number(root.dataset.duration) || 10, fps)),
-    fps,
-  ).html;
-}
-
 function identifyLayer(
   el: Element,
   { uid, name, clipColor }: Pick<Layer, 'uid' | 'name' | 'clipColor'> = {
@@ -309,7 +297,7 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
       throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
     uids.add(uid);
   }
-  return convertEntrances(doc, serialize(doc));
+  return convertEntrances(serialize(doc), doc);
 }
 
 /** Change the scene cadence without retiming its CSS animations. */

@@ -401,8 +401,12 @@ and the editor and the video export ignore them. Each animated layer has an id a
 animation-name, animation-duration, animation-delay and animation-timing-function as longhands,
 with colours in 6-digit hex. Preserve the current composition's data-fps (23.976 means 24000/1001).
 Write durations and delays in seconds that land on whole frames at that rate, and
-keep every animation inside the duration. Keyframes declare only "from", so a layer rests at its own rule. Draw
-lines as inline SVG paths with pathLength="1" and animate stroke-dashoffset. Keep everything else in
+keep every animation inside the duration. Give new layers one named animation and
+animation-fill-mode: both. Use from/to or percentage stops with editable properties: left/top or
+translate in pixels, uniform scale, opacity, and clip-path: inset(0 N% 0 0) for a mask reveal.
+Set the resting values in the layer rule. Use named ease or cubic-bezier easing, not steps except
+for typing. To draw a line, use an inline SVG path with pathLength="1" and animate stroke-dashoffset;
+use a separate layer if you also need other motion. Keep everything else in
 the file as it is unless asked to change it. A request for a new slide replaces the layers and
 removes the rules they no longer use.
 
@@ -426,6 +430,6 @@ for a layer, an animation or a timing.
   and a layer that belongs to a box takes that box's number. Write a new layer's element and rule
   in that same order. When a new layer fits no entry's purpose, name it its kind, then one new
   lowercase word for its purpose, then its number if there are several, such as text-price-2.
-- motions: a @keyframes rule is named by the entry's "name" and declares the entry's "from".
+- motions: use the entry's name and express its motion with editable properties wherever possible.
 - timing: a timing word in a request means that many frames, used as the entry's "meaning" says.
 ${JSON.stringify(VOCABULARY)}`;

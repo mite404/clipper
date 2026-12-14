@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { toast } from '@ui-sdk/react/toast';
 import { SCENE, getDecl, setDecl } from './scene';
-import { editProperty, propertyTracks, valuesAt } from './scene-keyframes';
+import { CLIP, editProperty, propertyTracks, valuesAt } from './scene-keyframes';
 import { layerAt, type Layer } from './scene-stage';
 
 /**
@@ -131,7 +131,9 @@ const centred = (scene: string, id: string, el: HTMLElement) => {
 export const pivotLocked = (scene: string, layer: Pick<Layer, 'id' | 'uid'>, el: HTMLElement) =>
   !centred(scene, layer.id, el) &&
   (!!propertyTracks(scene).get(layer.uid)?.scale.length ||
-    getComputedStyle(el).animationName !== 'none');
+    getComputedStyle(el)
+      .animationName.split(',')
+      .some((name) => !['none', CLIP].includes(name.trim())));
 
 export function centreOrigin(
   scene: string,

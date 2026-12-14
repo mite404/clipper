@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from '@ui-sdk/react/toast';
 import {
   cleanScene,
+  omitted,
   requireEditableScene,
   setSceneRate,
   unpackScene,
   type Layer,
 } from './scene-stage';
+import { convertEntrances } from './scene-keyframes';
 import { restoreLayerIds } from './scene-source';
 import { sceneRate, type SceneRate } from './scene';
 
@@ -39,7 +41,8 @@ function stored() {
     if (isDeck(kept)) {
       let migrated = false;
       const slides = kept.slides.filter(isSlide).map((slide) => {
-        const html = restoreLayerIds(slide.html);
+        const stamped = restoreLayerIds(slide.html);
+        const html = omitted(stamped).length ? stamped : convertEntrances(stamped);
         migrated ||= html !== slide.html;
         return { ...slide, html };
       });

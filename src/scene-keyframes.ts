@@ -1,4 +1,14 @@
-import { frameTime, getDecl, getTiming, setDecl, setTiming } from './scene';
+import {
+  frameTime,
+  getDecl,
+  getTiming,
+  rateFps,
+  sceneRate,
+  setDecl,
+  setTiming,
+  toFrames,
+} from './scene';
+import { animationRules, readEntrance } from './scene-animation';
 import { serialize, sourceRoot } from './scene-source';
 import { curveAt, ZOOM_CURVES, type ZoomCurve } from './timeline-model';
 import { characterCount } from './typed-text';
@@ -63,7 +73,7 @@ function readKeys(track: Element, property: Property): Key[] {
 
 function readCurve(track: Element, property: Property): ZoomCurve {
   const values = track.getAttribute(`data-${property}-curve`)?.split(',').map(Number);
-  if (values?.length !== 4 || !values.every((v) => v >= 0 && v <= 1)) return ZOOM_CURVES.Linear;
+  if (values?.length !== 4 || !values.every(Number.isFinite)) return ZOOM_CURVES.Linear;
   return [values[0]!, values[1]!, values[2]!, values[3]!];
 }
 
@@ -176,7 +186,7 @@ function writeCss(style: Element, uid: string, tracks: Tracks) {
 }
 
 /** The animation every clip runs: the layer rests hidden and is visible only while its clip plays. */
-const CLIP = 'clipper-clip';
+export const CLIP = 'clipper-clip';
 
 /** The frames layer `id` is on screen for, when the scene gives it a clip. Its keyframes live inside. */
 export function clipOf(html: string, id: string, fps: number) {
@@ -185,7 +195,7 @@ export function clipOf(html: string, id: string, fps: number) {
     : undefined;
 }
 
-// Keep a legacy entrance as a second animation when the author adds a typing track.
+// A motion without a lane stays on its own layer after the visibility animation.
 function withClip(
   html: string,
   id: string,
@@ -193,6 +203,7 @@ function withClip(
   end: number,
   fps: number,
   keepEntrance: boolean,
+  fill = 'both',
 ) {
   const sel = `#${id}`;
   const entrance = keepEntrance && getDecl(html, sel, 'animation-name');
@@ -200,18 +211,16 @@ function withClip(
     ['name', CLIP, 'none'],
     ['duration', frameTime(end - start, fps), '0s'],
     ['delay', frameTime(start, fps), '0s'],
-    ['fill-mode', 'forwards', 'both'],
+    ['fill-mode', 'forwards', fill],
     ['timing-function', 'linear', 'ease'],
+    ['iteration-count', '1', '1'],
+    ['direction', 'normal', 'normal'],
   ];
-  for (const [name, clip, fallback] of fields) {
+  const merged = fields.map(([name, clip, fallback]) => {
     const key = `animation-${name}`;
-    html = setDecl(
-      html,
-      sel,
-      key,
-      clip + (entrance ? `, ${getDecl(html, sel, key) ?? fallback}` : ''),
-    );
-  }
+    return [key, clip + (entrance ? `, ${getDecl(html, sel, key) ?? fallback}` : '')] as const;
+  });
+  for (const [key, value] of merged) html = setDecl(html, sel, key, value);
   html = setDecl(html, sel, 'visibility', 'hidden');
   return html.includes('@keyframes clipper-clip')
     ? html
@@ -221,43 +230,163 @@ function withClip(
       );
 }
 
-/** Convert a named typing entrance to editable keys; unrelated stepped motion stays unchanged. */
-export function convertTyping(
+// Named typing only; unrelated stepped motion stays as CSS.
+function isTyping(id: string, motion: string, easing: string) {
+  return (
+    id.startsWith('text-') &&
+    (/^(typewriter|type[-_]?on|typing|typed[-_]?out)$/i.test(motion) ||
+      (motion === 'type' && /^steps\(/i.test(easing)))
+  );
+}
+
+function convertTyping(
   html: string,
-  layers: Iterable<Element>,
+  el: Element,
+  timing: { start: number; end: number },
   frames: number,
   fps: number,
 ) {
-  const converted: {
-    layer: string;
-    animation: string;
-    lane: 'type';
-    start: number;
-    end: number;
-  }[] = [];
-  for (const el of layers) {
-    if (!el.id.startsWith('text-')) continue;
-    const motion = getDecl(html, `#${el.id}`, 'animation-name') ?? '';
-    const stepped = /^steps\(/i.test(getDecl(html, `#${el.id}`, 'animation-timing-function') ?? '');
-    if (
-      !/^(typewriter|type[-_]?on|typing|typed[-_]?out)$/i.test(motion) &&
-      !(motion === 'type' && stepped)
-    )
-      continue;
-    const timing = getTiming(html, el.id, fps)!;
-    const start = Math.min(frames - 1, Math.max(0, timing.start)),
-      end = Math.min(frames - 1, Math.max(start, timing.end));
-    const existing = keySpan(propertyTracks(html).get(el.getAttribute('data-layer-id')!), fps);
-    html = withClip(html, el.id, Math.min(start, existing?.start ?? start), frames, fps, false);
-    const uid = el.getAttribute('data-layer-id')!;
-    for (const [frame, value] of [
-      [start, 0],
-      [end, 100],
-    ] as const)
-      html = editProperty(html, uid, 'type', { frame, values: [value], fps });
-    converted.push({ layer: el.id, animation: motion, lane: 'type', start, end });
+  const uid = el.getAttribute('data-layer-id')!;
+  const start = Math.min(frames - 1, Math.max(0, timing.start));
+  const end = Math.min(frames - 1, Math.max(start, timing.end));
+  const existing = keySpan(propertyTracks(html).get(uid), fps);
+  const clipped = withClip(
+    html,
+    el.id,
+    Math.min(start, existing?.start ?? start),
+    frames,
+    fps,
+    false,
+  );
+  const typed = editProperty(clipped, uid, 'type', { frame: start, values: [0], fps });
+  return editProperty(typed, uid, 'type', { frame: end, values: [100], fps });
+}
+
+function invisible(track: NonNullable<ReturnType<typeof readEntrance>>['track'], edge: 0 | -1) {
+  return (['opacity', 'scale', 'reveal'] as const).some(
+    (lane) => track.get(lane)?.at(edge)?.values[0] === 0,
+  );
+}
+
+function fillMode(rules: CSSRule[], el: Element, own: string) {
+  return (
+    own ||
+    rules
+      .filter((rule) => rule instanceof CSSStyleRule)
+      .filter((rule) => rule.style.animationFillMode && el.matches(rule.selectorText))
+      .at(-1)?.style.animationFillMode ||
+    'none'
+  );
+}
+
+function writeEntrance(
+  html: string,
+  uid: string,
+  entrance: NonNullable<ReturnType<typeof readEntrance>>,
+  frames: number,
+  fps: number,
+) {
+  for (const [lane, points] of entrance.track) {
+    for (const { frame, values } of points)
+      html = editProperty(html, uid, lane, { frame: Math.min(frame, frames - 1), fps, values });
+    html = editProperty(html, uid, lane, { curve: entrance.curve });
   }
-  return { html, converted };
+  return html;
+}
+
+function clipWindow(
+  el: Element,
+  frames: number,
+  timing: ReturnType<typeof getTiming>,
+  rule: CSSKeyframesRule | undefined,
+  mode: string,
+  entrance: ReturnType<typeof readEntrance>,
+) {
+  if (!timing) return { start: 0, end: frames };
+  const first = rule?.cssRules[0];
+  const draw =
+    el.id.startsWith('line-') && first instanceof CSSKeyframeRule && first.style.strokeDashoffset;
+  const startsHidden =
+    ['both', 'backwards'].includes(mode) &&
+    (entrance ? invisible(entrance.track, 0) : Boolean(draw));
+  const start = startsHidden ? Math.min(frames - 1, Math.max(0, timing.start)) : 0;
+  const end = entrance && invisible(entrance.track, -1) ? Math.min(frames, timing.end + 1) : frames;
+  return { start, end };
+}
+
+function editableEntrance(
+  rule: CSSKeyframesRule | undefined,
+  read: Parameters<typeof readEntrance>[1],
+  old: Tracks | undefined,
+  fps: number,
+) {
+  const draft = rule && readEntrance(rule, read, fps);
+  if (draft && ![...draft.track.keys()].some((lane) => old?.[lane].length)) return draft;
+}
+
+// Property CSS holds before and after the keys. Other fill modes keep their original CSS.
+function canConvert(mode: string, timing: ReturnType<typeof getTiming>, frames: number) {
+  return mode === 'both' && (timing?.end ?? Infinity) <= frames;
+}
+
+function includeKeys(
+  { start, end }: { start: number; end: number },
+  keys: ReturnType<typeof keySpan>,
+  frames: number,
+) {
+  if (!keys) return { start, end };
+  return { start: Math.min(start, keys.start), end: Math.min(frames, Math.max(end, keys.end + 1)) };
+}
+
+function convertLayer(
+  html: string,
+  el: Element,
+  rules: CSSRule[],
+  named: Map<string, CSSKeyframesRule>,
+  frames: number,
+  fps: number,
+) {
+  const { id } = el;
+  const uid = el.getAttribute('data-layer-id')!;
+  const read = (name: string) => getDecl(html, `#${id}`, name) ?? '';
+  const name = read('animation-name');
+  const timing = getTiming(html, id, fps);
+  if (timing && isTyping(id, name, read('animation-timing-function')))
+    return convertTyping(html, el, timing, frames, fps);
+  const rule = named.get(name);
+  const mode = fillMode(rules, el, read('animation-fill-mode'));
+  const old = propertyTracks(html).get(uid);
+  const entrance = canConvert(mode, timing, frames)
+    ? editableEntrance(rule, read, old, fps)
+    : undefined;
+  const { start, end } = includeKeys(
+    clipWindow(el, frames, timing, rule, mode, entrance),
+    keySpan(old, fps),
+    frames,
+  );
+  const clipped = withClip(html, id, start, end, fps, !!name && !entrance, mode);
+  return entrance ? writeEntrance(clipped, uid, entrance, frames, fps) : clipped;
+}
+
+/** Give legacy layers visibility clips and move supported CSS motion onto editable lanes. */
+export function convertEntrances(html: string, doc = sourceRoot(html)) {
+  const scene = doc.querySelector('.scene');
+  if (!scene) return html;
+  const fps = rateFps(sceneRate(scene.getAttribute('data-fps')));
+  const frames = Math.max(1, toFrames(Number(scene.getAttribute('data-duration')) || 10, fps));
+  const layers = [...scene.querySelectorAll('[data-layer-id][id]')].filter(
+    (el) => !clipOf(html, el.id, fps),
+  );
+  if (!layers.length) return html;
+  if (!doc.querySelector('style')) {
+    doc.prepend(doc.ownerDocument.createElement('style'));
+    html = serialize(doc);
+  }
+  const rules = animationRules(doc);
+  const named = new Map(
+    rules.filter((rule) => rule instanceof CSSKeyframesRule).map((rule) => [rule.name, rule]),
+  );
+  return layers.reduce((source, el) => convertLayer(source, el, rules, named, frames, fps), html);
 }
 
 // The frames a layer's keyframes span across all its lanes.
