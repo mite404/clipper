@@ -1500,7 +1500,11 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
   const keyed = await scene(page);
   await act(page, 'Layer scale', 'setValue', 150);
   expect(await scene(page)).toBe(keyed);
-  await expect(page.getByText('Scale is animated around another pivot')).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Scale is animated around another pivot'),
+  ).toBeVisible();
   await page
     .getByRole('button', { name: 'Seek shape-box-2 scale keyframe at frame 250' })
     .press('Delete');

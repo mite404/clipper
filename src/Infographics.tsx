@@ -18,6 +18,7 @@ import { ExportControls, LayerInspector, SlideFiles } from './SceneInspector';
 import { ScenePicker } from './ScenePicker';
 import { timecode } from './timeline-model';
 import { SceneTimeline } from './SceneTimeline';
+import { renderedLayer, resolvedLanes } from './scene-keyframes';
 import {
   SCENE,
   SCENE_PROMPT,
@@ -341,7 +342,6 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
 // Editing marks and gestures (layer boxes, the picker) are off while the composition is on show.
 const unlessShown = (on: boolean, shown: boolean) => on && !shown;
 // The editor marks layers while boxes are on and the picker is not choosing.
-const marksLayers = (boxes: boolean, picking: boolean) => boxes && !picking;
 
 // A composition on show is not edited: a click on it leaves the selection where it was.
 const keepWhile = (shown: boolean, was: string | null, next: string | null) => (shown ? was : next);
@@ -439,10 +439,22 @@ function useSceneHistory(
   };
 }
 
-// Dropping a layer from a draft also drops its selection. Picking hides only the canvas outline.
-function selection(scene: ReturnType<typeof parseScene>, picked: string | null, picking: boolean) {
+// Dropping a layer from a draft also drops its selection. Picking hides the canvas outlines.
+function selection(
+  scene: ReturnType<typeof parseScene>,
+  picked: string | null,
+  picking: boolean,
+  boxes: boolean,
+) {
   const selected = scene.layers.find((layer) => layer.uid === picked);
-  return { selected, uid: selected?.uid ?? null, outline: picking ? null : (selected?.id ?? null) };
+  const id = selected?.id;
+  return {
+    selected,
+    id,
+    uid: selected?.uid ?? null,
+    outline: picking ? null : (id ?? null),
+    ringed: boxes && !picking,
+  };
 }
 
 // The layer that stage edits act on: none while a preview, the picker or an export holds the stage.
@@ -452,6 +464,26 @@ const editable = <T,>(
   picking: boolean,
   progress: number | null,
 ) => (pending || picking || progress !== null ? undefined : selected);
+
+function useResolvedLanes(
+  host: React.RefObject<HTMLDivElement | null>,
+  id: string | undefined,
+  scene: ReturnType<typeof parseScene>,
+  frame: number,
+  alpha: boolean,
+  progress: number | null,
+) {
+  const [resolved, setResolved] = useState<ReturnType<typeof resolvedLanes>>();
+  useEffect(() => {
+    // Read after useStage mounts and seeks, without cascading a render from this effect.
+    const sample = requestAnimationFrame(() => {
+      const layer = id && renderedLayer(host.current, id);
+      setResolved(layer ? resolvedLanes(layer) : undefined);
+    });
+    return () => cancelAnimationFrame(sample);
+  }, [host, id, scene, frame, alpha, progress]);
+  return resolved;
+}
 
 function Editor({
   slide,
@@ -485,9 +517,8 @@ function Editor({
   );
   const scene = useMemo(() => parseScene(shown), [shown]);
   const now = Math.min(Math.floor(time), scene.frames - 1);
-  const { selected, uid, outline } = selection(scene, picked, picking);
   const [boxes, setBoxes] = useState(true);
-  const ringed = marksLayers(boxes, picking);
+  const { selected, id, uid, outline, ringed } = selection(scene, picked, picking, boxes);
   const { canvasRef, hostRef, progress, exportMov } = useStage(
     scene,
     alpha,
@@ -495,6 +526,7 @@ function Editor({
     now,
     unlessShown(ringed, clear),
   );
+  const resolved = useResolvedLanes(hostRef, id, scene, now, alpha, progress);
   const playback = usePlayback(playing, scene.frames, scene.fps, now, setTime, () =>
     setPlaying(false),
   );
@@ -623,6 +655,7 @@ function Editor({
         <LayerInspector
           html={shown}
           host={hostRef}
+          resolved={resolved}
           selected={selected}
           now={now}
           frames={scene.frames}
@@ -648,6 +681,7 @@ function Editor({
       <SceneTimeline
         html={html}
         layers={scene.layers}
+        host={hostRef}
         selected={uid}
         frames={scene.frames}
         fps={scene.fps}

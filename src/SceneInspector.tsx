@@ -10,7 +10,7 @@ import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
 import { centreOrigin, keyedAt, keyOrDecl, measure, pivotLocked } from './SceneHandles';
-import { clipOf, setClip } from './scene-keyframes';
+import { clipOf, setClip, type resolvedLanes } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
   NumberInput,
@@ -186,30 +186,29 @@ function withBrightness(filter: string | undefined, percent: number) {
   return found ? text : `${text} ${next}`;
 }
 
-// What the geometry rows show at `frame`: an animated lane's value there, else the declaration.
+// A keyed lane uses its evaluator; an unkeyed lane uses the stage's resolved CSS.
 function geometry(
   html: string,
   layer: SceneLayer,
-  laid: ReturnType<typeof measure> | undefined,
+  laid: Pick<ReturnType<typeof measure>, 'width' | 'height'>,
+  {
+    position: basePosition,
+    scale: baseScale,
+  }: Pick<ReturnType<typeof resolvedLanes>, 'position' | 'scale'>,
   frame: number,
   fps: number,
 ) {
   const selector = `#${layer.id}`;
   const position = keyedAt(html, layer.uid, 'position', frame, fps); // → [x, y] while animated
-  const [x, y] = position ?? [
-    getNumber(html, selector, 'left', 0),
-    getNumber(html, selector, 'top', 0),
-  ];
+  const [x, y] = position ?? basePosition;
   return {
     position,
-    scale:
-      keyedAt(html, layer.uid, 'scale', frame, fps)?.[0] ??
-      getNumber(html, selector, 'scale', 1) * 100,
+    scale: keyedAt(html, layer.uid, 'scale', frame, fps)?.[0] ?? baseScale[0]!,
     values: {
       x: x!,
       y: y!,
-      w: getNumber(html, selector, 'width', laid?.width ?? 0),
-      h: getNumber(html, selector, 'height', laid?.height ?? 0),
+      w: getNumber(html, selector, 'width', laid.width),
+      h: getNumber(html, selector, 'height', laid.height),
     },
   };
 }
@@ -250,6 +249,7 @@ function Geometry({
   html,
   layer,
   host,
+  resolved,
   frame,
   fps,
   onEdit,
@@ -259,6 +259,7 @@ function Geometry({
   layer: SceneLayer;
   /** The stage, for sizes the scene leaves to its classes or content. */
   host: RefObject<HTMLDivElement | null>;
+  resolved?: ReturnType<typeof resolvedLanes>;
   frame: number;
   fps: number;
   onEdit: Edit;
@@ -273,7 +274,8 @@ function Geometry({
   const { position, scale, values } = geometry(
     html,
     layer,
-    shown ? measure(shown) : undefined,
+    shown ? measure(shown) : { width: 0, height: 0 },
+    resolved ?? { position: [0, 0], scale: [100] },
     frame,
     fps,
   );
@@ -371,6 +373,7 @@ function Target({
   onEdit,
   onKeyEdit,
   host,
+  resolved,
   frame,
   fps,
   onSettle,
@@ -380,6 +383,7 @@ function Target({
   onEdit: Edit;
   onKeyEdit: Edit;
   host: RefObject<HTMLDivElement | null>;
+  resolved?: ReturnType<typeof resolvedLanes>;
   frame: number;
   fps: number;
   onSettle?: Settle;
@@ -388,6 +392,7 @@ function Target({
   const selector = `#${id}`;
   const text = getText(html, id);
   const font = firstFamily(getDecl(html, selector, 'font-family')) ?? INHERIT;
+  const percent = useInspectorGesture(html, onEdit, onSettle);
   const decl = (property: string, value: string) =>
     onEdit((scene) => setDecl(scene, selector, property, value));
   return (
@@ -446,12 +451,22 @@ function Target({
         html={html}
         layer={layer}
         host={host}
+        resolved={resolved}
         frame={frame}
         fps={fps}
         onEdit={onEdit}
         onSettle={onSettle}
       />
-      <SceneKeyframes html={html} layer={layer} frame={frame} fps={fps} onEdit={onKeyEdit} />
+      <SceneKeyframes
+        html={html}
+        layer={layer}
+        frame={frame}
+        fps={fps}
+        resolved={resolved}
+        onEdit={onKeyEdit}
+        onPercentEdit={percent.edit}
+        onPercentSettle={percent.settle}
+      />
       <SceneColour
         key={layer.uid}
         host={host}
@@ -542,6 +557,7 @@ function Parameters({
 export function LayerInspector({
   html,
   host,
+  resolved,
   selected,
   now,
   frames,
@@ -552,6 +568,7 @@ export function LayerInspector({
 }: {
   html: string;
   host: RefObject<HTMLDivElement | null>;
+  resolved?: ReturnType<typeof resolvedLanes>;
   selected: SceneLayer | undefined;
   now: number;
   /** How many frames the scene runs. */
@@ -574,6 +591,7 @@ export function LayerInspector({
         onEdit={onEdit}
         onKeyEdit={onKeyEdit}
         host={host}
+        resolved={resolved}
         frame={now}
         fps={fps}
         onSettle={onSettle}

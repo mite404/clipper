@@ -10,6 +10,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import {
   ChevronRight,
@@ -44,6 +45,8 @@ import {
   setClip,
   laneName,
   laneValues,
+  renderedLayer,
+  resolvedLanes,
   type Property,
 } from './scene-keyframes';
 import { PropertyLane, PropertyWatch, runPropertyKey } from './ScenePropertyLane';
@@ -201,8 +204,6 @@ function ScenePlay({
   );
 }
 
-// The keyframe chords act on the selected layer from anywhere on the page, so they wait while the
-// composition is on show (desktop fullscreen or a phone's full-screen panel).
 function PlaybackRange({ start, end, frames }: Window & { frames: number }) {
   if (start === 0 && end === frames - 1) return null;
   return (
@@ -227,10 +228,16 @@ type SceneClock = {
   onTime: (frame: number) => void;
 };
 
+function outsideClip(html: string, id: string, frame: number, fps: number) {
+  const clip = clipOf(html, id, fps);
+  return !!clip && (frame < clip.start || frame >= clip.end);
+}
+
 /** The timeline: transport, the scene clock on a frame ruler, and a bar for every layer. */
 export function SceneTimeline({
   html,
   layers,
+  host,
   selected,
   frames,
   fps,
@@ -242,6 +249,7 @@ export function SceneTimeline({
 }: {
   html: string;
   layers: Layer[];
+  host: RefObject<HTMLDivElement | null>;
   selected: string | null;
   /** How many frames the scene runs. */
   frames: number;
@@ -264,13 +272,11 @@ export function SceneTimeline({
   const tracks = useMemo(() => propertyTracks(html), [html]);
   const keyed = (uid: string, property: Property) =>
     !!tracks.get(uid)?.[property]?.some((key) => Math.round(key.time * fps) === now);
-  const outside = (id: string) => {
-    const clip = clipOf(html, id, fps);
-    return !!clip && (now < clip.start || now >= clip.end);
-  };
+  const outside = (id: string) => outsideClip(html, id, now, fps);
   const add = (layer: Layer, property: Property) => {
-    if (keyed(layer.uid, property) || outside(layer.id)) return;
-    const values = laneValues(html, layer.id, property, now, fps, tracks.get(layer.uid));
+    const rendered = renderedLayer(host.current, layer.id);
+    if (!rendered || keyed(layer.uid, property) || outside(layer.id)) return;
+    const values = laneValues(property, now, fps, tracks.get(layer.uid), resolvedLanes(rendered));
     onSelect(layer.uid);
     onEdit((scene) => editProperty(scene, layer.uid, property, { frame: now, fps, values }));
   };

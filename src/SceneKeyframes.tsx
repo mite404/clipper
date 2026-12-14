@@ -9,6 +9,7 @@ import {
   propertyTracks,
   propertiesFor,
   laneValues,
+  type resolvedLanes,
   laneKind,
   laneName,
   setTypingRanges,
@@ -25,7 +26,10 @@ type Props = {
   layer: Layer;
   frame: number;
   fps: number;
+  resolved?: ReturnType<typeof resolvedLanes>;
   onEdit: (change: (html: string) => string) => void;
+  onPercentEdit: (change: (html: string) => string) => void;
+  onPercentSettle: () => void;
 };
 
 const titles = {
@@ -42,12 +46,14 @@ function LaneValue({
   value,
   disabled,
   save,
+  settle,
 }: {
   title: string;
   name: string;
   value: number;
   disabled: boolean;
   save: (value: number) => void;
+  settle: () => void;
 }) {
   return (
     <NumberInput
@@ -58,9 +64,12 @@ function LaneValue({
       step={1}
       disabled={disabled}
       format={{ maximumFractionDigits: 2, useGrouping: false }}
-      onValueChange={(next) => {
-        if (next !== null && next !== value) save(next);
+      onValueChange={(next, { reason }) => {
+        if (next === null || next === value) return;
+        save(next);
+        if (reason !== 'input-change') settle();
       }}
+      onValueCommit={settle}
     >
       <span className="ig-param-label">{title.toLowerCase()}</span>
       <NumberInputGroup className="ig-param-field">
@@ -83,12 +92,12 @@ function percentDeclaration(html: string, id: string, kind: string, value: numbe
 }
 
 function commitPercent(
-  { layer, frame, fps, onEdit }: Props,
+  { layer, frame, fps, onPercentEdit }: Props,
   property: Property,
   animated: boolean,
   value: number,
 ) {
-  onEdit((scene) =>
+  onPercentEdit((scene) =>
     animated
       ? editProperty(scene, layer.uid, property, { frame, fps, values: [value] })
       : percentDeclaration(scene, layer.id, laneKind(property), value),
@@ -113,7 +122,7 @@ export function SceneKeyframes(props: Props) {
   return propertiesFor(layer.id, tracks).map((property) => {
     const { keys, curve } = laneSettings(property);
     const kind = laneKind(property);
-    const value = laneValues(html, layer.id, property, frame, fps, tracks)[0]!;
+    const value = laneValues(property, frame, fps, tracks, props.resolved)[0]!;
     const edit = (change: Parameters<typeof editProperty>[3]) =>
       onEdit((scene) => editProperty(scene, layer.uid, property, change));
     const range = ranges.find((r) => typingLane(r.id) === property);
@@ -130,6 +139,7 @@ export function SceneKeyframes(props: Props) {
             value={value}
             disabled={outside && animated}
             save={(next) => commitPercent(props, property, animated, next)}
+            settle={props.onPercentSettle}
           />
         )}
         {keys.length >= 2 && (

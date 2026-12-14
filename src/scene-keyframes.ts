@@ -1,7 +1,6 @@
 import {
   frameTime,
   getDecl,
-  getNumber,
   getTiming,
   rateFps,
   sceneRate,
@@ -126,32 +125,34 @@ export function valuesAt(keys: Key[], time: number, curve: ZoomCurve, base: numb
   return start.values.map((value, axis) => value + (end.values[axis]! - value) * t);
 }
 
-/** Evaluate the editable lane at the playhead, with the layer's static value as its fallback. */
+/** Look up the current stage element; editing a scene can replace its mounted nodes. */
+export function renderedLayer(host: HTMLElement | null, id: string) {
+  return host?.shadowRoot?.getElementById(id);
+}
+
+/** Numeric lane values representable by the editor, read from the mounted stage. */
+export function resolvedLanes(layer: Element) {
+  const style = getComputedStyle(layer);
+  const right = /^inset\(0(?:px|%)? ([\d.]+)% 0(?:px|%)? 0(?:px|%)?\)$/.exec(style.clipPath);
+  return {
+    position: [toNumber(style.left, 0), toNumber(style.top, 0)],
+    scale: [100 * toNumber(style.scale, 1)],
+    opacity: [100 * toNumber(style.opacity, 1)],
+    reveal: [100 - Number(right?.[1] ?? 0)],
+  };
+}
+
+/** Evaluate the editable lane at the playhead, using the rendered value until it has keys. */
 export function laneValues(
-  html: string,
-  id: string,
   property: Property,
   frame: number,
   fps: number,
   tracks?: Tracks,
+  resolved?: ReturnType<typeof resolvedLanes>,
 ) {
-  const selector = `#${id}`;
   const kind = laneKind(property);
   const base =
-    kind === 'position'
-      ? ['left', 'top'].map((axis) => getNumber(html, selector, axis, 0))
-      : kind === 'scale' || kind === 'opacity'
-        ? [100 * getNumber(html, selector, kind, 1)]
-        : kind === 'reveal'
-          ? [
-              100 -
-                Number(
-                  /^inset\(0(?:px|%)? ([\d.]+)% 0(?:px|%)? 0(?:px|%)?\)$/.exec(
-                    getDecl(html, selector, 'clip-path') ?? '',
-                  )?.[1] ?? 0,
-                ),
-            ]
-          : [100];
+    kind === 'type' ? [100] : (resolved?.[kind] ?? (kind === 'position' ? [0, 0] : [100]));
   return valuesAt(
     tracks?.[property] ?? [],
     frame / fps,

@@ -107,6 +107,75 @@ test('Target follows every geometric lane and only the focused diamond takes Del
   await expect(marker(30)).toHaveCount(0);
 });
 
+test('Target and first stopwatch keys match the resolved canvas style', async ({ page }) => {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<style>.scene {position:relative;width:1920px;height:1080px}
+      #shape-box {position:absolute;left:50%;width:300px;height:180px;background:teal}
+      .box {top:80px;opacity:.4;scale:1.25;clip-path:inset(0 30% 0 0)}</style>
+      <main class="scene" data-duration="4"><div id="shape-box" class="box"></div></main>`,
+    }),
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await act(page, 'Toggle shape-box properties', 'press');
+  await act(page, 'Scene frame', 'setValue', 30);
+  const target = page.getByRole('region', { name: 'Target', exact: true });
+  const layer = page.locator('canvas #shape-box');
+  const checks = [
+    ['position', 'Layer X', '960', 'left', '960px'],
+    ['position', 'Layer Y', '80', 'top', '80px'],
+    ['scale', 'Layer scale', '125', 'scale', '1.25'],
+    ['opacity', 'Layer opacity', '40', 'opacity', '0.4'],
+    ['mask reveal', 'Mask reveal', '70', 'clip-path', 'inset(0px 30% 0px 0px)'],
+  ] as const;
+  for (const [, name, value, property, css] of checks) {
+    await expect(layer).toHaveCSS(property, css);
+    await expect.soft(target.getByRole('textbox', { name, exact: true })).toHaveValue(value, {
+      timeout: 1000,
+    });
+  }
+  for (const lane of new Set(checks.map(([lane]) => lane))) {
+    await act(page, `Key shape-box ${lane}`, 'press');
+    await expect(
+      page.getByRole('button', { name: `Seek shape-box ${lane} keyframe at frame 30` }),
+    ).toBeVisible();
+    for (const [keyedLane, , , property, css] of checks) {
+      if (keyedLane === lane) await expect.soft(layer).toHaveCSS(property, css, { timeout: 1000 });
+    }
+  }
+});
+
+test('typing an opacity percentage records one Undo step', async ({ page }) => {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<style>.scene {width:1920px;height:1080px} #shape-box {opacity:1}</style>
+      <main class="scene" data-duration="4"><div id="shape-box"></div></main>`,
+    }),
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await act(page, 'Toggle shape-box properties', 'press');
+  await act(page, 'Scene frame', 'setValue', 30);
+  await act(page, 'Key shape-box opacity', 'press');
+  const opacity = page.getByRole('textbox', { name: 'Layer opacity', exact: true });
+  await expect(opacity).toHaveValue('100');
+  await opacity.selectText();
+  await opacity.pressSequentially('37');
+  await opacity.press('Tab');
+  await expect(page.locator('canvas #shape-box')).toHaveCSS('opacity', '0.37');
+  await act(page, 'Undo layer action', 'press');
+  await expect(opacity).toHaveValue('100');
+  await expect(page.locator('canvas #shape-box')).toHaveCSS('opacity', '1');
+  await expect(
+    page.getByRole('button', { name: 'Seek shape-box opacity keyframe at frame 30' }),
+  ).toBeVisible();
+});
+
 test('position and scale keep independent keys and curves in the editor and portable slide', async ({
   page,
 }) => {
