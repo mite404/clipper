@@ -461,6 +461,40 @@ p {
 .asset:is(:hover, :focus-within) .asset-name > svg:last-child {
   opacity: 1;
 }
+
+/* A slide in the media pool: its scene file plays in the thumbnail, at any size. */
+.slide-card .asset-image iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
+.slide-card .asset-name {
+  gap: 6px;
+}
+.slide-open {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slide-card .icon-button {
+  width: 20px;
+  height: 20px;
+  margin: -4px 0;
+  opacity: 0;
+}
+.slide-card:is(:hover, :focus-within) .icon-button {
+  opacity: 1;
+}
+
 /* The compact row's resolution and frame speed hold their width; the name takes the ellipsis. */
 .asset-specs {
   flex-shrink: 0;
