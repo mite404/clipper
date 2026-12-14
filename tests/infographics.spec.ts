@@ -1199,12 +1199,25 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
     const b = (await square.boundingBox())!;
     return [b.x + b.width / 2, b.y + b.height / 2];
   };
-  const [cx, cy] = await centre();
-  await act(page, 'Layer scale', 'setValue', 101);
-  await expect.poll(() => rule('shape-box-2')).toContain('scale: 1.01');
-  const [nx, ny] = await centre();
-  expect(Math.hypot(nx! - cx!, ny! - cy!)).toBeLessThan(3);
-  expect(await rule('shape-box-2')).not.toContain('transform-origin: center');
+  // 100 to 200% grows about the visible centre, at every keyed frame, whatever the scene's pivot.
+  await act(page, 'Scene frame', 'setValue', 250);
+  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Scene frame', 'setValue', 280);
+  await act(page, 'Layer X', 'setValue', 900);
+  const centres = async () => {
+    const out = [];
+    for (const frame of [250, 280]) {
+      await act(page, 'Scene frame', 'setValue', frame);
+      out.push(...(await centre()));
+    }
+    return out;
+  };
+  const before = await centres();
+  await act(page, 'Layer scale', 'setValue', 200);
+  await expect.poll(() => rule('shape-box-2')).toMatch(/transform-origin: center[\s\S]*scale: 2/);
+  const after = await centres();
+  for (const [i, v] of before.entries()) expect(after[i]).toBeCloseTo(v, 0);
+  await act(page, 'Scene frame', 'setValue', 299);
 
   // Height stops at the 40 px floor.
   await select('shape-box-1');
@@ -1225,6 +1238,20 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
   await expect.poll(() => rule('shape-box-1')).not.toContain('width: 260px');
   // Only the scrub went back: the height set before it stays.
   expect(await rule('shape-box-1')).toContain('height: 240px');
+
+  // A click on a handle past the canvas edge changes nothing.
+  await select('shape-box-3');
+  await act(page, 'Layer width', 'setValue', 540);
+  await expect.poll(() => rule('shape-box-3')).toContain('width: 540px');
+  const east = (await page.locator('.ig-handle[data-grip="e"]').boundingBox())!;
+  expect(east.x).toBeGreaterThan(
+    (await page.getByLabel('Scene', { exact: true }).boundingBox())!.x +
+      (await page.getByLabel('Scene', { exact: true }).boundingBox())!.width,
+  );
+  await page.mouse.click(east.x + east.width / 2, east.y + east.height / 2);
+  await page.waitForTimeout(200);
+  expect(await rule('shape-box-3')).toContain('width: 540px');
+  await select('shape-box-1');
 
   // With position and scale keyed, x and scale write keys at the playhead and show the keyed values.
   await act(page, 'Scene frame', 'setValue', 250);

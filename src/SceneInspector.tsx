@@ -7,7 +7,7 @@ import { SlideExportDialog } from './SlideExportDialog';
 import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
-import { keyedAt, keyOrDecl, measure } from './SceneHandles';
+import { centreOrigin, keyedAt, keyOrDecl, measure } from './SceneHandles';
 import { clipOf, setClip } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
@@ -291,7 +291,18 @@ function Geometry({
         max={1000}
         step={1}
         unit="%"
-        onChange={(value) => edit((scene) => keyOrDecl(scene, layer, 'scale', [value], frame, fps))}
+        onChange={(value) =>
+          edit((scene) =>
+            keyOrDecl(
+              shown?.isConnected ? centreOrigin(scene, layer, shown as HTMLElement, fps) : scene,
+              layer,
+              'scale',
+              [value],
+              frame,
+              fps,
+            ),
+          )
+        }
         onCommit={settle}
       />
       {picture && (

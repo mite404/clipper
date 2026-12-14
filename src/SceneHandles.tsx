@@ -2,7 +2,7 @@
 // A drag previews on the live stage and commits once on release, so Undo takes it back in one step.
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { toast } from '@ui-sdk/react/toast';
-import { SCENE, setDecl } from './scene';
+import { SCENE, getDecl, setDecl } from './scene';
 import { editProperty, propertyTracks, valuesAt } from './scene-keyframes';
 import { layerAt, type Layer } from './scene-stage';
 
@@ -114,6 +114,53 @@ export function keyedAt(
     : undefined;
 }
 
+/**
+ * `scene` with the layer's transform-origin at its centre and its position shifted, every
+ * position key included, so the layer stays where it shows on the stage. Scale then grows from
+ * the centre. `el` is the layer on the stage at `frame`.
+ */
+export function centreOrigin(
+  scene: string,
+  layer: Pick<Layer, 'id' | 'uid'>,
+  el: HTMLElement,
+  fps: number,
+) {
+  const selector = `#${layer.id}`;
+  const { ox, oy } = measure(el);
+  if (getDecl(scene, selector, 'transform-origin') === 'center' || (ox === 0.5 && oy === 0.5))
+    return scene;
+  const centre = () => {
+    const b = el.getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2] as const;
+  };
+  const [x0, y0] = centre();
+  el.style.setProperty('transform-origin', 'center', 'important');
+  const [x1, y1] = centre();
+  el.style.removeProperty('transform-origin');
+  const canvas = (el.getRootNode() as ShadowRoot).host.closest('canvas')!;
+  const k = SCENE.width / canvas.getBoundingClientRect().width; // → scene px per CSS px
+  const dx = Math.round((x0 - x1) * k * 10) / 10,
+    dy = Math.round((y0 - y1) * k * 10) / 10;
+  let next = setDecl(scene, selector, 'transform-origin', 'center');
+  // ponytail: one shift for every key holds while scale and rotation are not keyed; a keyed scale
+  // would need the shift worked out per key.
+  const keys = propertyTracks(next).get(layer.uid)?.position ?? [];
+  for (const { time, values } of keys)
+    next = editProperty(next, layer.uid, 'position', {
+      frame: Math.round(time * fps),
+      fps,
+      values: [values[0]! + dx, values[1]! + dy],
+    });
+  if (keys.length) return next;
+  const { left, top } = measure(el);
+  return setDecl(
+    setDecl(next, selector, 'left', `${left + dx}px`),
+    selector,
+    'top',
+    `${top + dy}px`,
+  );
+}
+
 /** An animated lane takes a keyframe at `frame`, as a recorded move does; a still one its declaration. */
 export function keyOrDecl(
   html: string,
@@ -207,8 +254,8 @@ export function SceneHandles({
     const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
     // The pointer counts only up to the canvas edge.
     const after = (ev: PointerEvent) => {
-      const dx = (clamp(ev.clientX, r.left, r.right) - e.clientX) * k,
-        dy = (clamp(ev.clientY, r.top, r.bottom) - e.clientY) * k;
+      const dx = (clamp(ev.clientX, r.left, r.right) - clamp(e.clientX, r.left, r.right)) * k,
+        dy = (clamp(ev.clientY, r.top, r.bottom) - clamp(e.clientY, r.top, r.bottom)) * k;
       return grip
         ? resize(before, grip, dx, dy, ev.shiftKey)
         : { ...before, left: before.left + dx, top: before.top + dy };
