@@ -218,3 +218,53 @@ test('Graphics: a drag in fullscreen edits nothing, and editing and the selectio
   await drag();
   await expect.poll(saved).not.toBe(before);
 });
+
+test('Graphics: an armed Record move waits through fullscreen, and records after Esc', async ({
+  page,
+}) => {
+  await openGraphics(page);
+  const heading = page.locator('canvas #text-heading');
+  await heading.click();
+  await page.getByRole('button', { name: 'Record move' }).click();
+  await page.getByLabel('Arrival frame').fill('180');
+  const saved = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('clipper.slides')!).slides[0].html as string,
+    );
+  const drag = async () => {
+    const box = (await heading.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 75, y + 30, { steps: 8 });
+    await page.mouse.up();
+  };
+  const before = await saved();
+  await page.getByRole('button', fitName).click();
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  await drag();
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  expect(await saved()).toBe(before);
+  // Still armed: the same drag now records the move.
+  await drag();
+  await expect.poll(saved).toContain('clipper-position');
+});
+
+test('Graphics: an Alt+Shift+P key chord in fullscreen adds no keyframe', async ({ page }) => {
+  await openGraphics(page);
+  await page.locator('canvas #text-heading').click();
+  const saved = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('clipper.slides')!).slides[0].html as string,
+    );
+  const before = await saved();
+  await page.getByRole('button', fitName).click();
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  await page.keyboard.press('Alt+Shift+KeyP');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  expect(await saved()).toBe(before);
+});

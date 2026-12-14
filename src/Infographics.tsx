@@ -338,8 +338,8 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
   return () => panel.removeEventListener('wheel', wheel);
 }
 
-// Bounding boxes are editing marks: never drawn over a fullscreen composition.
-const drawsBoxes = (ringed: boolean, fullscreen: boolean) => ringed && !fullscreen;
+// Editing marks and gestures (layer boxes, the picker) are off while the composition is on show.
+const unlessShown = (on: boolean, shown: boolean) => on && !shown;
 // The editor marks layers while boxes are on and the picker is not choosing.
 const marksLayers = (boxes: boolean, picking: boolean) => boxes && !picking;
 
@@ -356,11 +356,19 @@ function useStageScreen() {
   const { active, toggle } = useFullscreen(stage);
   // A phone's full-screen panel is not the stage, so MobilePreview reports it here.
   const [phoneFull, setPhoneFull] = useState(false);
+  const clear = active || phoneFull;
+  // The keyframe chords (Alt+P and its kin) act on the selected layer from anywhere on the page.
+  useEffect(() => {
+    if (!clear) return;
+    const hold = (event: KeyboardEvent) => event.altKey && event.stopImmediatePropagation();
+    window.addEventListener('keydown', hold, true);
+    return () => window.removeEventListener('keydown', hold, true);
+  }, [clear]);
   return {
     stageRef,
     fullscreen: active,
     toggleFullscreen: toggle,
-    clear: active || phoneFull,
+    clear,
     setPhoneFull,
   };
 }
@@ -492,14 +500,14 @@ function Editor({
     alpha,
     outline,
     now,
-    drawsBoxes(ringed, clear),
+    unlessShown(ringed, clear),
   );
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
   const history = useSceneHistory(html, scene, edit, inspect);
   const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle, record } = history;
   const direct = editable(selected, pending, picking, progress);
-  const handled = editable(selected, pending, !drawsBoxes(ringed, fullscreen), progress);
+  const handled = editable(selected, pending, !unlessShown(ringed, fullscreen), progress);
 
   const attach = (el: Element) => {
     const target = layerOf(el);
@@ -573,7 +581,7 @@ function Editor({
           </canvas>
           <ScenePicker
             host={hostRef}
-            active={picking}
+            active={unlessShown(picking, clear)}
             onActive={(active) => {
               setPicking(active);
               setPlaying(false);

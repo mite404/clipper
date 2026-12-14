@@ -147,6 +147,13 @@ function Destination({
   );
 }
 
+// The stage's canvas, unless the composition is on show (desktop fullscreen or a phone's full-screen
+// panel): an armed mode then waits, unheard, for the way back.
+const editableCanvas = (host: RefObject<HTMLDivElement | null>) => {
+  const canvas = host.current?.closest('canvas');
+  return canvas?.closest(':fullscreen, [data-full]') ? null : canvas;
+};
+
 /** Direct edits between named layers, with the same destinations available without pointing. */
 export function SceneActions({
   html,
@@ -207,7 +214,7 @@ export function SceneActions({
   };
   useEffect(() => {
     if (!mode) return;
-    const canvas = host.current?.closest('canvas');
+    const canvas = editableCanvas(host);
     if (!canvas) return;
     const stage = canvas.parentElement!;
     stage.dataset.acting = mode; // → hides the resize handles, so this mode gets the whole gesture

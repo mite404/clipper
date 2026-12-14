@@ -130,3 +130,35 @@ test('touch Expand shows the composition alone with the exit hint, as Fit does',
   await expect(hint).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toBeVisible();
 });
+
+test('an armed Record move records nothing on the phone full-screen panel', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).tap();
+  await page.getByRole('button', { name: 'New slide' }).tap();
+  await page.getByRole('option', { name: /text-step-2/ }).tap();
+  await page.getByRole('button', { name: 'Record move' }).tap();
+  const saved = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('clipper.slides')!).slides[0].html as string,
+    );
+  const before = await saved();
+  await page.getByRole('button', { name: 'Expand mobile preview' }).tap();
+  await expect(page.getByRole('button', { name: 'Return to floating preview' })).toBeVisible();
+  const layer = (await page.locator('#text-step-2').boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+    });
+  const [x, y] = [layer.x + layer.width / 2, layer.y + layer.height / 2];
+  await touch('touchStart', x, y);
+  for (let step = 1; step <= 8; step++) await touch('touchMove', x + step * 5, y + step * 3);
+  await touch('touchEnd');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 24, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await saved()).toBe(before);
+});
