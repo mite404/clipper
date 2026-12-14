@@ -28,9 +28,21 @@ async function act(page: Page, ref: string, action: string, ...args: unknown[]) 
   expect(result.ok, `${ref}: ${result.error?.message}`).toBe(true);
 }
 
+async function retainHeadingEntrance(page: Page) {
+  await page.route('**/scenes/agent-flow.html', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      '</style>',
+      '#text-heading {animation-fill-mode: forwards}</style>',
+    );
+    await route.fulfill({ response, body });
+  });
+}
+
 test('position and scale keep independent keys and curves in the editor and portable slide', async ({
   page,
 }) => {
+  await retainHeadingEntrance(page);
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
@@ -132,7 +144,7 @@ test('position and scale keep independent keys and curves in the editor and port
   }
   await expect(layer).toHaveCSS('left', '160px');
   await expect(layer).toHaveCSS('top', '160px');
-  await expect(layer).toHaveCSS('animation-name', 'rise');
+  await expect(layer).toHaveCSS('animation-name', 'clipper-clip, rise');
   await scaleMarker.press('Enter');
   await act(page, 'Keyframe scale', 'setValue', 80);
   await act(page, 'Update scale keyframe', 'press');
@@ -145,6 +157,7 @@ test('position and scale keep independent keys and curves in the editor and port
 test('stopwatch and shortcuts key opacity; dragging its diamond retimes only the fade', async ({
   page,
 }) => {
+  await retainHeadingEntrance(page);
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');

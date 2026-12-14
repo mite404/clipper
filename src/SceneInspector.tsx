@@ -498,8 +498,13 @@ function Parameters({
   const selector = `#${id}`;
   const clip = clipOf(html, id, fps);
   const length = clip ? clip.end - clip.start : 0;
-  const easing = getDecl(html, selector, 'animation-timing-function') ?? 'ease';
-  const curve = readCurve(easing);
+  const timingProperty = 'animation-timing-function';
+  const timings = (getDecl(html, selector, timingProperty) ?? 'ease')
+    .split(/,(?![^()]*\))/)
+    .map((s) => s.trim());
+  const easingIndex = clip ? 1 : 0;
+  const easing = timings[easingIndex];
+  const curve = easing ? readCurve(easing) : undefined;
   const { edit, settle } = useInspectorGesture(html, onEdit, onSettle);
   return (
     <Section title="Parameters">
@@ -537,7 +542,7 @@ function Parameters({
         }
         onCommit={settle}
       />
-      {!clip && (
+      {easing && (
         <RampCurve
           key={id}
           label="Entrance"
@@ -545,11 +550,10 @@ function Parameters({
           curve={curve}
           presets={entrancePresets}
           nonCubic={curve ? undefined : easing}
-          onChange={(next) =>
-            onEdit((scene) =>
-              setDecl(scene, selector, 'animation-timing-function', cssEasing(next)),
-            )
-          }
+          onChange={(next) => {
+            const edited = timings.map((value, i) => (i === easingIndex ? cssEasing(next) : value));
+            onEdit((scene) => setDecl(scene, selector, timingProperty, edited.join(', ')));
+          }}
         />
       )}
     </Section>

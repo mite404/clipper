@@ -56,6 +56,14 @@ test('the slide scale, zoom keys and fit share one display-only timeline scale',
 });
 
 test('a layer bar trims at the same edge again after a trim, without moving', async ({ page }) => {
+  await page.route('**/scenes/agent-flow.html', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      '</style>',
+      '#shape-box-1 {animation-name: none}</style>',
+    );
+    await route.fulfill({ response, body });
+  });
   await page.goto('/');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await page.getByRole('button', { name: 'New slide' }).click();

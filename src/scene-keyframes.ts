@@ -7,8 +7,9 @@ import {
   setDecl,
   setTiming,
   toFrames,
+  toNumber,
 } from './scene';
-import { animationRules, readEntrance } from './scene-animation';
+import { animationRules, readEntrance, type sampleSceneStyles } from './scene-animation';
 import { serialize, sourceRoot } from './scene-source';
 import { curveAt, ZOOM_CURVES, type ZoomCurve } from './timeline-model';
 import { characterCount } from './typed-text';
@@ -187,10 +188,13 @@ function writeCss(style: Element, uid: string, tracks: Tracks) {
 
 /** The animation every clip runs: the layer rests hidden and is visible only while its clip plays. */
 export const CLIP = 'clipper-clip';
+const HIDDEN_CLIP = 'clipper-clip-hidden';
 
 /** The frames layer `id` is on screen for, when the scene gives it a clip. Its keyframes live inside. */
 export function clipOf(html: string, id: string, fps: number) {
-  return getDecl(html, `#${id}`, 'animation-name')?.split(',')[0]?.trim() === CLIP
+  return [CLIP, HIDDEN_CLIP].includes(
+    getDecl(html, `#${id}`, 'animation-name')?.split(',')[0]?.trim() ?? '',
+  )
     ? getTiming(html, id, fps)
     : undefined;
 }
@@ -203,30 +207,32 @@ function withClip(
   end: number,
   fps: number,
   keepEntrance: boolean,
-  fill = 'both',
+  authored = (name: string) => getDecl(html, `#${id}`, name) ?? '',
 ) {
   const sel = `#${id}`;
-  const entrance = keepEntrance && getDecl(html, sel, 'animation-name');
+  const entrance = keepEntrance && authored('animation-name');
+  const clipName = authored('visibility') === 'hidden' ? HIDDEN_CLIP : CLIP;
   const fields = [
-    ['name', CLIP, 'none'],
+    ['name', clipName, 'none'],
     ['duration', frameTime(end - start, fps), '0s'],
     ['delay', frameTime(start, fps), '0s'],
-    ['fill-mode', 'forwards', fill],
+    ['fill-mode', 'forwards', 'both'],
     ['timing-function', 'linear', 'ease'],
     ['iteration-count', '1', '1'],
     ['direction', 'normal', 'normal'],
   ];
   const merged = fields.map(([name, clip, fallback]) => {
     const key = `animation-${name}`;
-    return [key, clip + (entrance ? `, ${getDecl(html, sel, key) ?? fallback}` : '')] as const;
+    return [key, clip + (entrance ? `, ${authored(key) || fallback}` : '')] as const;
   });
   for (const [key, value] of merged) html = setDecl(html, sel, key, value);
   html = setDecl(html, sel, 'visibility', 'hidden');
-  return html.includes('@keyframes clipper-clip')
+  const visibility = clipName === HIDDEN_CLIP ? 'hidden' : 'visible';
+  return html.includes(`@keyframes ${clipName} {`)
     ? html
     : html.replace(
         '</style>',
-        '@keyframes clipper-clip {from {visibility:visible} to {visibility:hidden}}\n</style>',
+        `@keyframes ${clipName} {from {visibility:${visibility}} to {visibility:hidden}}\n</style>`,
       );
 }
 
@@ -245,6 +251,7 @@ function convertTyping(
   timing: { start: number; end: number },
   frames: number,
   fps: number,
+  read: (name: string) => string,
 ) {
   const uid = el.getAttribute('data-layer-id')!;
   const start = Math.min(frames - 1, Math.max(0, timing.start));
@@ -257,6 +264,7 @@ function convertTyping(
     frames,
     fps,
     false,
+    read,
   );
   const typed = editProperty(clipped, uid, 'type', { frame: start, values: [0], fps });
   return editProperty(typed, uid, 'type', { frame: end, values: [100], fps });
@@ -268,15 +276,9 @@ function invisible(track: NonNullable<ReturnType<typeof readEntrance>>['track'],
   );
 }
 
-function fillMode(rules: CSSRule[], el: Element, own: string) {
-  return (
-    own ||
-    rules
-      .filter((rule) => rule instanceof CSSStyleRule)
-      .filter((rule) => rule.style.animationFillMode && el.matches(rule.selectorText))
-      .at(-1)?.style.animationFillMode ||
-    'none'
-  );
+function authoredTiming(read: (name: string) => string, fps: number) {
+  const start = toFrames(toNumber(read('animation-delay'), 0), fps);
+  return { start, end: start + toFrames(toNumber(read('animation-duration'), 0), fps) };
 }
 
 function writeEntrance(
@@ -341,20 +343,20 @@ function includeKeys(
 function convertLayer(
   html: string,
   el: Element,
-  rules: CSSRule[],
+  style: Map<string, string> | undefined,
   named: Map<string, CSSKeyframesRule>,
   frames: number,
   fps: number,
 ) {
   const { id } = el;
   const uid = el.getAttribute('data-layer-id')!;
-  const read = (name: string) => getDecl(html, `#${id}`, name) ?? '';
+  const read = (name: string) => style?.get(name) ?? '';
   const name = read('animation-name');
-  const timing = getTiming(html, id, fps);
-  if (timing && isTyping(id, name, read('animation-timing-function')))
-    return convertTyping(html, el, timing, frames, fps);
+  const timing = authoredTiming(read, fps);
+  if (isTyping(id, name, read('animation-timing-function')))
+    return convertTyping(html, el, timing, frames, fps, read);
   const rule = named.get(name);
-  const mode = fillMode(rules, el, read('animation-fill-mode'));
+  const mode = read('animation-fill-mode');
   const old = propertyTracks(html).get(uid);
   const entrance = canConvert(mode, timing, frames)
     ? editableEntrance(rule, read, old, fps)
@@ -364,12 +366,16 @@ function convertLayer(
     keySpan(old, fps),
     frames,
   );
-  const clipped = withClip(html, id, start, end, fps, !!name && !entrance, mode);
+  const clipped = withClip(html, id, start, end, fps, name !== 'none' && !entrance, read);
   return entrance ? writeEntrance(clipped, uid, entrance, frames, fps) : clipped;
 }
 
 /** Give legacy layers visibility clips and move supported CSS motion onto editable lanes. */
-export function convertEntrances(html: string, doc = sourceRoot(html)) {
+export function convertEntrances(
+  html: string,
+  doc: Element,
+  sample: () => ReturnType<typeof sampleSceneStyles>,
+) {
   const scene = doc.querySelector('.scene');
   if (!scene) return html;
   const fps = rateFps(sceneRate(scene.getAttribute('data-fps')));
@@ -386,7 +392,11 @@ export function convertEntrances(html: string, doc = sourceRoot(html)) {
   const named = new Map(
     rules.filter((rule) => rule instanceof CSSKeyframesRule).map((rule) => [rule.name, rule]),
   );
-  return layers.reduce((source, el) => convertLayer(source, el, rules, named, frames, fps), html);
+  const styles = sample();
+  return layers.reduce(
+    (source, el) => convertLayer(source, el, styles.get(el.id), named, frames, fps),
+    html,
+  );
 }
 
 // The frames a layer's keyframes span across all its lanes.

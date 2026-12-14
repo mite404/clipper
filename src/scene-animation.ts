@@ -92,6 +92,15 @@ function animationStops(rule: CSSKeyframesRule) {
   return [...stops].sort(([a], [b]) => a - b);
 }
 
+// CSS interpolates each axis separately; a position lane has one set of stops for all axes.
+function hasSparsePosition(stops: ReturnType<typeof animationStops>) {
+  const properties = stops.map(([, values]) =>
+    [...values.keys()].filter((property) => lanes.get(property) === 'position'),
+  );
+  const total = new Set(properties.flat()).size;
+  return properties.some((keys) => keys.length > 0 && keys.length < total);
+}
+
 function lanePoints(
   lane: Lane,
   stops: ReturnType<typeof animationStops>,
@@ -109,6 +118,54 @@ function lanePoints(
   return [...points.values()];
 }
 
+const animationFields = [
+  'name',
+  'duration',
+  'delay',
+  'fill-mode',
+  'timing-function',
+  'iteration-count',
+  'direction',
+] as const;
+
+/** Resolve the cascade on sanitized artwork, without painting it or sampling a running animation. */
+export function sampleSceneStyles(doc: Document) {
+  const host = document.createElement('div');
+  host.style.cssText =
+    'position:fixed;left:-10000px;pointer-events:none;contain:layout paint style';
+  host.inert = true;
+  const shadow = host.attachShadow({ mode: 'closed' });
+  shadow.append(...doc.head.querySelectorAll('style'), ...doc.body.children);
+  document.body.append(host);
+  try {
+    const samples = [...shadow.querySelectorAll('[data-layer-id][id]')];
+    const read = (el: Element, names: readonly string[]) => {
+      const computed = getComputedStyle(el);
+      return names.map((name) => [name, computed.getPropertyValue(name)] as const);
+    };
+    const animations = samples.map((el) =>
+      read(
+        el,
+        animationFields.map((name) => `animation-${name}`),
+      ),
+    );
+    const stop = document.createElement('style');
+    stop.textContent = '* { animation-name: none !important }';
+    shadow.append(stop);
+    return new Map(
+      samples.map((el, i) => [
+        el.id,
+        new Map([
+          ...animations[i]!,
+          ...read(el, ['left', 'top', 'translate', 'scale', 'opacity', 'clip-path', 'visibility']),
+        ]),
+      ]),
+    );
+  } finally {
+    host.remove();
+  }
+}
+
 /** A supported single CSS animation as editable lane points, or undefined to retain its CSS. */
 export function readEntrance(rule: CSSKeyframesRule, read: Read, fps: number) {
   const curve = readCurve(read('animation-timing-function') || 'ease');
@@ -120,6 +177,7 @@ export function readEntrance(rule: CSSKeyframesRule, read: Read, fps: number) {
   const duration = toNumber(read('animation-duration'), 0);
   if (duration <= 0) return;
   const stops = animationStops(rule);
+  if (hasSparsePosition(stops)) return;
   const kinds = new Set(stops.flatMap(([, values]) => [...values.keys()].map((p) => lanes.get(p))));
   for (const lane of kinds) {
     if (!lane) return;

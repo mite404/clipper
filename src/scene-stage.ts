@@ -15,6 +15,7 @@ import {
 } from './scene';
 import { SCENE_FONTS, type SceneFace } from './scene-fonts';
 import { convertEntrances } from './scene-keyframes';
+import { sampleSceneStyles } from './scene-animation';
 import { registerTypeProperty, renderTypedText } from './typed-text';
 
 // HTML-in-Canvas (Chrome 157+) is not in TypeScript's DOM types yet.
@@ -297,7 +298,12 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
       throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
     uids.add(uid);
   }
-  return convertEntrances(serialize(doc), doc);
+  return migrateSceneClips(serialize(doc), doc);
+}
+
+/** Migrate clips using the same sanitized artwork and styles the preview draws. */
+export function migrateSceneClips(html: string, doc = sourceRoot(html)) {
+  return convertEntrances(html, doc, () => sampleSceneStyles(cleanDoc(html)));
 }
 
 /** Change the scene cadence without retiming its CSS animations. */
