@@ -3,6 +3,36 @@ import { expect, test } from '@playwright/test';
 // Slide editing crashes the old headless shell's renderer; see tests/infographics.spec.ts.
 test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
+test('reloading a saved slide preserves a percentage-based resting position', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.evaluate(() => {
+    const html = `<style>
+      .scene {position:relative;width:100%;height:1080px}
+      #text-heading {position:absolute;left:50%;top:100px;animation:move 2s linear both}
+      @keyframes move {from {left:100px}}
+    </style><main class="scene"><h1 id="text-heading">Heading</h1></main>`;
+    localStorage.setItem(
+      'clipper.slides',
+      JSON.stringify({ slides: [{ id: 'old', name: 'Saved', html }], open: 'old', lastRate: '30' }),
+    );
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit slide Saved' }).dblclick();
+  const frameSlider = page.getByRole('slider', { name: 'Scene frame', exact: true });
+  const layer = page.locator('canvas #text-heading');
+  await frameSlider.press('Home');
+  for (const [advance, frame, x] of [
+    [0, 0, 100],
+    [30, 30, 530],
+    [60, 90, 960],
+  ] as const) {
+    for (let i = 0; i < advance; i++) await frameSlider.press('ArrowRight');
+    await expect
+      .soft(layer, `left at frame ${frame}`)
+      .toHaveCSS('left', `${x}px`, { timeout: 2000 });
+  }
+});
+
 for (const [name, css, property, samples] of [
   [
     'class-applied stepped fade',

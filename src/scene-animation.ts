@@ -1,4 +1,4 @@
-import { toFrames, toNumber } from './scene';
+import { SCENE, toFrames, toNumber } from './scene';
 import { type ZoomCurve } from './timeline-model';
 
 type Lane = 'position' | 'opacity' | 'scale' | 'reveal';
@@ -131,8 +131,8 @@ const animationFields = [
 /** Resolve the cascade on sanitized artwork, without painting it or sampling a running animation. */
 export function sampleSceneStyles(doc: Document) {
   const host = document.createElement('div');
-  host.style.cssText =
-    'position:fixed;left:-10000px;pointer-events:none;contain:layout paint style';
+  host.style.cssText = `position:fixed;left:-10000px;pointer-events:none;contain:layout paint style;
+    width:${SCENE.width}px;height:${SCENE.height}px`;
   host.inert = true;
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.append(...doc.head.querySelectorAll('style'), ...doc.body.children);
