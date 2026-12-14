@@ -128,8 +128,15 @@ export async function packScene(html: string): Promise<string> {
 export function unpackScene(html: string) {
   const root = sourceRoot(html); // → inert <html>
   for (const el of root.querySelectorAll('meta[http-equiv], style'))
-    if (el.localName === 'meta' || el.textContent.includes('Fonts embedded by Clipper'))
+    if (
+      el.matches('meta, style[data-type-render]') ||
+      el.textContent.includes('Fonts embedded by Clipper')
+    )
       el.remove();
+  for (const layer of root.querySelectorAll(
+    '.scene :is([data-type-points], [data-typing-ranges]) > [data-layer-id]:has([data-glyph])',
+  ))
+    layer.replaceChildren(layer.textContent);
   const fps = root.querySelector('.scene')?.getAttribute('data-fps');
   const source = serialize(root);
   return {

@@ -94,6 +94,40 @@ const scene = async (page: Page) => {
   return slides.find((slide) => slide.id === open)?.html ?? '';
 };
 
+test('a downloaded typing slide reopens with editable text and its keyframe', async ({ page }) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const heading = page.locator('canvas #text-heading');
+  const id = await heading.getAttribute('data-layer-id');
+  await act(page, 'Layers', 'setValue', id);
+  await act(page, 'Scene frame', 'setValue', 30);
+  await act(page, 'Add txt animate keyframe', 'press');
+  await expect.poll(() => scene(page)).toContain('data-type-points');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download slide .html' }).click();
+  const packed = await readFile((await (await download).path())!, 'utf8');
+  expect(packed).toContain('data-type-render');
+  expect(packed).toContain('data-glyph');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Typed again.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(packed),
+  });
+  await expect(page.getByRole('button', { name: 'Edit slide Typed again' })).toBeVisible();
+  await act(page, 'Layers', 'setValue', id);
+  await act(page, 'Layer width', 'setValue', 720);
+  await expect.poll(() => scene(page)).toContain('width: 720px');
+  const reopened = await scene(page);
+  expect(reopened).toContain('data-type-points');
+  expect(reopened).not.toMatch(/data-type-render|data-glyph|data-typing-group/);
+});
+
 test('the agent can discover what each graphic interaction does before starting it', async ({
   page,
 }) => {
