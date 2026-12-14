@@ -205,7 +205,8 @@ async function run(journey, name) {
       '--reporter=list,json',
       '--output',
       path.join(evidence, 'browser'),
-      ...journey.specs,
+      // A leading slash keeps `editor.spec.ts` from also matching `reference-editor.spec.ts`.
+      ...journey.specs.map((spec) => `/${spec}`),
     ];
     if (journey.grep) args.push('--grep', journey.grep);
     if (journey.repeat) args.push('--repeat-each', String(journey.repeat));
