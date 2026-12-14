@@ -2618,6 +2618,10 @@ p {
     padding: 0 12px;
     gap: 16px;
   }
+  /* The mode switch takes its own row, so Save and Open stay side by side. */
+  .app-header > .mode-switch {
+    flex-basis: 100%;
+  }
   .save-button {
     font-size: 9px;
     padding: 8px;
