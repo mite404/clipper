@@ -183,3 +183,36 @@ test('undoing a removal puts a demo slide back in the demo order', async ({ page
   await page.locator('[data-slot="toast-action"]').click();
   await expect(cards(page)).toHaveText(names);
 });
+
+// A deck that kept a demo slide, with this load's demo files still on their way.
+async function removeSavedDemoWhileHeld(page: Page) {
+  let release = () => {};
+  await serveDemo(page, new Promise<void>((resolve) => (release = resolve)));
+  await seedDeck(page, {
+    slides: [{ id: 'demo-statistic', name: 'statistic', html: 'SCENE' }],
+    open: null,
+    lastRate: '30',
+  });
+  await page.goto('/');
+  await expect(cards(page)).toHaveText(['statistic']);
+  await page.getByRole('button', { name: 'Remove slide statistic' }).click();
+  await expect(cards(page)).toHaveCount(0);
+  release();
+  await expect(cards(page)).toHaveText(['headline', 'product-card']);
+}
+
+test('a demo slide removed before the demo files arrive stays gone, and returns on the next load', async ({
+  page,
+}) => {
+  await removeSavedDemoWhileHeld(page);
+  await page.reload();
+  await expect(cards(page)).toHaveText(names);
+});
+
+test('undoing the removal of a demo slide removed before the demo files arrive restores it once', async ({
+  page,
+}) => {
+  await removeSavedDemoWhileHeld(page);
+  await page.locator('[data-slot="toast-action"]').click();
+  await expect(cards(page)).toHaveText(names);
+});

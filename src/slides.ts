@@ -95,6 +95,9 @@ export function useSlides() {
   // The bundled demo slides' sources. A demo slide still equal to its source is not user data: it
   // is read again on every load, so it never takes room from the deck in storage.
   const bundled = useRef(new Map<string, string>());
+  // The slides removed in this session. A demo slide removed before the bundled files arrive must
+  // stay out when they do; it returns on the next load.
+  const removed = useRef(new Set<string>());
   // Writes can arrive from a previous editor mount or before React renders the last change.
   const update = useCallback((change: (current: Deck) => Deck) => {
     latest.current = change(latest.current);
@@ -119,7 +122,12 @@ export function useSlides() {
   useEffect(() => {
     void demoSlides(initial.deck.lastRate).then((demo) => {
       for (const slide of demo) bundled.current.set(slide.id, slide.html);
-      update((d) => withDemo(d, demo));
+      update((d) =>
+        withDemo(
+          d,
+          demo.filter((slide) => !removed.current.has(slide.id)),
+        ),
+      );
     });
   }, [initial, update]);
 
@@ -154,6 +162,7 @@ export function useSlides() {
   );
   const remove = useCallback(
     (slide: Slide) => {
+      removed.current.add(slide.id);
       update((d) => ({
         ...d,
         slides: d.slides.filter((s) => s.id !== slide.id),
@@ -162,7 +171,14 @@ export function useSlides() {
       toast(`Removed slide ${slide.name}.`, {
         action: {
           label: 'Undo',
-          onAction: () => update((d) => ({ ...d, slides: demoFirst([...d.slides, slide]) })),
+          onAction: () => {
+            removed.current.delete(slide.id);
+            update((d) =>
+              d.slides.some((s) => s.id === slide.id)
+                ? d
+                : { ...d, slides: demoFirst([...d.slides, slide]) },
+            );
+          },
         },
       });
     },
