@@ -87,6 +87,8 @@ async function openInfographics(page: Page) {
 test('a build without the demo files starts with an empty pool and no error', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // The files are in the tree now, so the build is made to lack them.
+  await page.route('**/scenes/demo/*.html', (route) => route.fulfill({ status: 404 }));
   await page.goto('/');
   await expect(page.getByTestId('media-status')).toHaveText('4 assets ready', { timeout: 30000 });
   await expect(cards(page)).toHaveCount(0);
