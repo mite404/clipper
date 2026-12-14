@@ -267,4 +267,31 @@ test('Graphics: an Alt+Shift+P key chord in fullscreen adds no keyframe', async 
   await page.keyboard.press('Escape');
   await expect.poll(() => fullscreenClass(page)).toBeNull();
   expect(await saved()).toBe(before);
+  // The chord is back after the exit.
+  await page.keyboard.press('Alt+Shift+KeyP');
+  await expect.poll(saved).not.toBe(before);
+});
+
+test('Graphics: other Alt keys still reach the page in fullscreen', async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = { count: 0 };
+    Object.assign(window, { seen });
+    document.addEventListener('keydown', (event) => {
+      if (event.altKey && event.code === 'KeyJ') seen.count++;
+    });
+  });
+  await openGraphics(page);
+  await page.locator('canvas #text-heading').click();
+  const count = () =>
+    page.evaluate(() => (window as unknown as { seen: { count: number } }).seen.count);
+  await page.keyboard.press('Alt+KeyJ');
+  expect(await count()).toBe(1);
+  await page.getByRole('button', fitName).click();
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  await page.keyboard.press('Alt+KeyJ');
+  expect(await count()).toBe(2);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  await page.keyboard.press('Alt+KeyJ');
+  expect(await count()).toBe(3);
 });

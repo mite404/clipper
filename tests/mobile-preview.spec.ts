@@ -162,3 +162,26 @@ test('an armed Record move records nothing on the phone full-screen panel', asyn
   await page.waitForTimeout(300);
   expect(await saved()).toBe(before);
 });
+
+test('the keyframe chord waits on the phone full-screen panel, and works after Return', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).tap();
+  await page.getByRole('button', { name: 'New slide' }).tap();
+  await page.getByRole('option', { name: /text-step-2/ }).tap();
+  const saved = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('clipper.slides')!).slides[0].html as string,
+    );
+  const before = await saved();
+  await page.getByRole('button', { name: 'Expand mobile preview' }).tap();
+  await expect(page.getByRole('button', { name: 'Return to floating preview' })).toBeVisible();
+  await page.keyboard.press('Alt+Shift+KeyP');
+  await page.waitForTimeout(300);
+  expect(await saved()).toBe(before);
+  await page.getByRole('button', { name: 'Return to floating preview' }).tap();
+  await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toBeVisible();
+  await page.keyboard.press('Alt+Shift+KeyP');
+  await expect.poll(saved).not.toBe(before);
+});

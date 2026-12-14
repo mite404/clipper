@@ -357,13 +357,6 @@ function useStageScreen() {
   // A phone's full-screen panel is not the stage, so MobilePreview reports it here.
   const [phoneFull, setPhoneFull] = useState(false);
   const clear = active || phoneFull;
-  // The keyframe chords (Alt+P and its kin) act on the selected layer from anywhere on the page.
-  useEffect(() => {
-    if (!clear) return;
-    const hold = (event: KeyboardEvent) => event.altKey && event.stopImmediatePropagation();
-    window.addEventListener('keydown', hold, true);
-    return () => window.removeEventListener('keydown', hold, true);
-  }, [clear]);
   return {
     stageRef,
     fullscreen: active,

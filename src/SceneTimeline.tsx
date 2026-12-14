@@ -181,6 +181,11 @@ function ScenePlay({
   );
 }
 
+// The keyframe chords act on the selected layer from anywhere on the page, so they wait while the
+// composition is on show (desktop fullscreen or a phone's full-screen panel).
+const propertyKey = (event: KeyboardEvent) =>
+  document.querySelector(':fullscreen, [data-full]') || runPropertyKey(event);
+
 /** The timeline: transport, the scene clock on a frame ruler, and a bar for every layer. */
 export function SceneTimeline({
   html,
@@ -220,7 +225,7 @@ export function SceneTimeline({
   const display = useTimelineScale(seconds, nominal, 'fit');
   const { scale, zoom, viewport, label, playhead, visible, minScale, maxScale } = display;
   const keydown = useEffectEvent((event: KeyboardEvent) => {
-    runPropertyKey(event);
+    propertyKey(event);
     runTimelineZoomKey(event, zoom);
   });
   useEffect(() => {
