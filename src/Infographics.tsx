@@ -12,6 +12,7 @@ import { IconButton } from './components';
 import { MobilePreview } from './MobilePreview';
 import { clampPan } from './framing';
 import { SceneActions } from './SceneActions';
+import { SceneHandles } from './SceneHandles';
 import { ExportControls, LayerInspector, SlideFiles } from './SceneInspector';
 import { ScenePicker } from './ScenePicker';
 import { timecode } from './timeline-model';
@@ -398,6 +399,14 @@ function selection(scene: ReturnType<typeof parseScene>, picked: string | null, 
   return { selected, uid: selected?.uid ?? null, outline: picking ? null : (selected?.id ?? null) };
 }
 
+// The layer that stage edits act on: none while a preview, the picker or an export holds the stage.
+const editable = <T,>(
+  selected: T,
+  pending: string | null,
+  picking: boolean,
+  progress: number | null,
+) => (pending || picking || progress !== null ? undefined : selected);
+
 function Editor({
   slide,
   deck,
@@ -430,16 +439,13 @@ function Editor({
   const now = Math.min(Math.floor(time), scene.frames - 1);
   const { selected, uid, outline } = selection(scene, picked, picking);
   const [boxes, setBoxes] = useState(true);
-  const { canvasRef, hostRef, progress, exportMov } = useStage(
-    scene,
-    alpha,
-    outline,
-    now,
-    boxes && !picking,
-  );
+  const ringed = boxes && !picking; // → the stage draws bounding boxes
+  const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now, ringed);
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
   const { requireCurrent, replace, undo, undoLabel, canUndo } = useSceneHistory(html, scene, edit);
+  const direct = editable(selected, pending, picking, progress);
+  const handled = editable(selected, pending, !ringed, progress);
 
   const attach = (el: Element) => {
     const target = layerOf(el);
@@ -521,6 +527,16 @@ function Editor({
             boxes={boxes}
             onBoxes={setBoxes}
           />
+          <SceneHandles
+            key={handled?.uid}
+            host={hostRef}
+            layer={handled}
+            html={html}
+            frame={now}
+            fps={scene.fps}
+            onPause={() => setPlaying(false)}
+            onCommit={(next) => replace(next, SCENE_CONTROLS.undoLayer)}
+          />
         </div>
       </MobilePreview>
 
@@ -529,11 +545,11 @@ function Editor({
         <Button className="ig-button" disabled={!canUndo} onClick={undo}>
           <Undo2 size={12} aria-hidden="true" /> {undoLabel}
         </Button>
-        {selected && !pending && !picking && progress === null && (
+        {direct && (
           <SceneActions
-            key={selected.uid}
+            key={direct.uid}
             html={html}
-            source={selected}
+            source={direct}
             layers={scene.layers}
             frame={now}
             frames={scene.frames}

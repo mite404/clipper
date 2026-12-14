@@ -1112,3 +1112,39 @@
 .slide-card:is(:hover, :focus-within) .icon-button {
   opacity: 1;
 }
+
+/* Resize handles on the selected layer: edges and corners resize, Shift scales. */
+.ig-handles {
+  position: absolute;
+  pointer-events: none;
+}
+.ig-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ig-handle);
+  border-radius: 2px;
+  background: #ffffff;
+  pointer-events: auto;
+  touch-action: none;
+}
+.ig-handle::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+.ig-handle-size {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 8px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: #000000b3;
+  color: #ffffff;
+  font: 11px/16px var(--ig-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -7,6 +7,7 @@ import { SlideExportDialog } from './SlideExportDialog';
 import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
+import { keyOrDecl, measure } from './SceneHandles';
 import { clipOf, setClip } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
@@ -153,14 +154,21 @@ function Target({
   layer,
   onEdit,
   host,
+  frame,
+  fps,
 }: {
   html: string;
   layer: SceneLayer;
   onEdit: Edit;
   host: RefObject<HTMLDivElement | null>;
+  frame: number;
+  fps: number;
 }) {
   const { id } = layer;
   const selector = `#${id}`;
+  // A size the scene leaves to its classes or content reads from the stage.
+  const shown = host.current?.shadowRoot?.getElementById(id);
+  const laid = shown ? measure(shown) : undefined;
   const text = getText(html, id);
   const font = firstFamily(getDecl(html, selector, 'font-family')) ?? INHERIT;
   const decl = (property: string, value: string) =>
@@ -234,6 +242,44 @@ function Target({
         max={SCENE.height}
         step={1}
         onChange={(value) => decl('top', `${value}px`)}
+      />
+      <NumberParam
+        label="w"
+        name={SCENE_CONTROLS.width}
+        value={Math.round(getNumber(html, selector, 'width', laid?.width ?? 0))}
+        min={1}
+        max={SCENE.width * 4}
+        step={1}
+        onChange={(value) => decl('width', `${value}px`)}
+      />
+      <NumberParam
+        label="h"
+        name={SCENE_CONTROLS.height}
+        value={Math.round(getNumber(html, selector, 'height', laid?.height ?? 0))}
+        min={1}
+        max={SCENE.height * 4}
+        step={1}
+        onChange={(value) => decl('height', `${value}px`)}
+      />
+      <NumberParam
+        label="scale"
+        name={SCENE_CONTROLS.scale}
+        value={Math.round(getNumber(html, selector, 'scale', 1) * 100)}
+        min={5}
+        max={1000}
+        step={1}
+        unit="%"
+        // Scale grows from the layer's centre, whatever origin the scene gave it.
+        onChange={(value) =>
+          onEdit((scene) =>
+            setDecl(
+              keyOrDecl(scene, layer, 'scale', [value], frame, fps),
+              selector,
+              'transform-origin',
+              'center',
+            ),
+          )
+        }
       />
       <Slider
         className="ig-param"
@@ -347,7 +393,7 @@ export function LayerInspector({
     return <p className="ig-note">Select a layer on the stage or the timeline to edit it.</p>;
   return (
     <>
-      <Target html={html} layer={selected} onEdit={onEdit} host={host} />
+      <Target html={html} layer={selected} onEdit={onEdit} host={host} frame={now} fps={fps} />
       <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onEdit} />
       <Parameters
         html={html}

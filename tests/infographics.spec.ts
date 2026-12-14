@@ -1060,3 +1060,103 @@ test('a prompt can target one of two identically named layers without changing i
   await expect(first).toHaveText('QA edit');
   await expect(second).toHaveText('Investigate');
 });
+
+test('handles resize the selected layer, a drag moves it, and Inspector names scrub', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const layer = page.locator('canvas #shape-box-1');
+  await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
+  const rule = async (id = 'shape-box-1') =>
+    new RegExp(`#${id} \\{([^}]*)\\}`).exec(await scene(page))?.[1] ?? '';
+  const box = async () => (await layer.boundingBox())!;
+  const grip = (name: string) => page.locator(`.ig-handle[data-grip="${name}"]`);
+  const drag = async (name: string, dx: number, dy: number, shift = false) => {
+    const at = (await grip(name).boundingBox())!;
+    if (shift) await page.keyboard.down('Shift');
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + dx, at.y + at.height / 2 + dy, { steps: 6 });
+    await page.mouse.up();
+    if (shift) await page.keyboard.up('Shift');
+  };
+  const css = (await page.getByLabel('Scene', { exact: true }).boundingBox())!.width / 1920; // → CSS px per scene px
+  const start = await box();
+  await expect(grip('se')).toBeVisible();
+  await expect(page.locator('.ig-handle')).toHaveCount(8);
+
+  // A corner changes width and height; the opposite corner stays where it was.
+  await drag('se', 60 * css, 30 * css);
+  await expect.poll(async () => (await box()).width).toBeCloseTo(start.width + 60 * css, 0);
+  expect((await box()).height).toBeCloseTo(start.height + 30 * css, 0);
+  expect((await box()).x).toBeCloseTo(start.x, 0);
+  expect(await rule()).toMatch(/width: 300px[\s\S]*height: 270px/);
+  expect(await rule()).not.toContain('scale:');
+  await act(page, 'Undo layer action', 'press');
+  await expect.poll(async () => (await box()).width).toBeCloseTo(start.width, 0);
+
+  // Shift on a corner keeps the proportion; a drag never goes under 40 px.
+  await drag('se', 60 * css, 0, true);
+  await expect.poll(rule).toMatch(/width: 300px[\s\S]*height: 300px/);
+  await drag('e', -400 * css, 0);
+  await expect.poll(rule).toContain('width: 40px');
+  await act(page, 'Undo layer action', 'press');
+
+  // On a layer scaled in the Inspector, the left edge follows the pointer and the right stays put.
+  const unscaled = await box();
+  await act(page, 'Layer scale', 'setValue', 140);
+  await expect.poll(rule).toMatch(/scale: 1\.4[\s\S]*transform-origin: center/);
+  const scaled = await box();
+  expect(scaled.x + scaled.width / 2).toBeCloseTo(unscaled.x + unscaled.width / 2, 0);
+  expect(scaled.y + scaled.height / 2).toBeCloseTo(unscaled.y + unscaled.height / 2, 0);
+  await drag('w', -42 * css, 0);
+  await expect.poll(async () => (await box()).x).toBeCloseTo(scaled.x - 42 * css, 0);
+  expect((await box()).x + (await box()).width).toBeCloseTo(scaled.x + scaled.width, 0);
+  expect(await rule()).toContain('width: 330px');
+
+  // Dragging sideways on a name scrubs its number.
+  const name = page.getByLabel('Inspector').locator('.ig-param-label').filter({ hasText: /^h$/ });
+  const at = (await name.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 40, at.y + at.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(/height: (\d+)px/.exec(await rule())?.[1]))
+    .toBeGreaterThan(300);
+
+  // A text layer's height follows its words: no top or bottom handle, and corners change width.
+  const text = page.locator('canvas #text-label-1');
+  await act(page, 'Layers', 'setValue', await text.getAttribute('data-layer-id'));
+  await expect(page.locator('.ig-handle')).toHaveCount(6);
+  await expect(grip('n')).toHaveCount(0);
+  await drag('se', 40 * css, 40 * css);
+  await expect.poll(() => rule('text-label-1')).toContain('width: 340px');
+  expect(await rule('text-label-1')).not.toContain('height:');
+
+  // A drag on the layer itself moves it.
+  const before = (await text.boundingBox())!;
+  const grab = async (dx: number, dy: number) => {
+    const b = (await text.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2 + dy, { steps: 6 });
+    await page.mouse.up();
+  };
+  await grab(50 * css, 20 * css);
+  await expect.poll(async () => (await text.boundingBox())!.x).toBeCloseTo(before.x + 50 * css, 0);
+  expect(await rule('text-label-1')).toMatch(/left: 330px[\s\S]*top: 710px/);
+
+  // An animated position takes a keyframe at the playhead instead of a declaration.
+  await act(page, 'Scene frame', 'setValue', 250);
+  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Scene frame', 'setValue', 280);
+  await grab(0, 30 * css);
+  await act(page, 'Toggle text-label-1 properties', 'press');
+  await expect(
+    page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 280' }),
+  ).toBeVisible();
+  expect(await rule('text-label-1')).toContain('top: 710px');
+});
