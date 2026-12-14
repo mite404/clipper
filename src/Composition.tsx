@@ -219,11 +219,23 @@ function feedStill(media: HTMLImageElement, worker: Worker) {
   media.addEventListener('load', send);
 }
 
+// The video's current frame, or nothing when the player holds none to take: the browser refuses
+// with an InvalidStateError while it swaps or decodes, whatever the element's readyState says.
+function takeFrame(media: HTMLVideoElement) {
+  try {
+    return new VideoFrame(media);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'InvalidStateError') return;
+    throw error;
+  }
+}
+
 // A video posts a frame each time it presents one; a paused video presents none, so a load or a
-// seek posts the frame it settles on too.
+// seek posts the frame it settles on too. A refused frame is skipped: the next one is posted.
 function feedVideo(media: HTMLVideoElement, worker: Worker) {
   const send = () => {
-    if (media.readyState >= 2) post(media, media.dataset.picture!, new VideoFrame(media), worker);
+    const picture = media.readyState >= 2 && takeFrame(media);
+    if (picture) post(media, media.dataset.picture!, picture, worker);
   };
   const next = () => {
     if (!media.isConnected) return;

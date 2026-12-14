@@ -527,3 +527,36 @@ test('a still decoded after its clip unmounted leaves no picture behind', async 
   const mounted = await page.locator('[data-picture]').count();
   expect((await held(page)).pictures).toBeLessThanOrEqual(mounted);
 });
+
+test('a video the browser refuses a frame from does not break the preview', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const Frame = window.VideoFrame;
+    const counts = { refused: 0, taken: 0 };
+    Object.assign(window, { counts });
+    window.VideoFrame = new Proxy(Frame, {
+      construct(target, args: [CanvasImageSource], newTarget) {
+        if (!(args[0] instanceof HTMLVideoElement))
+          return Reflect.construct(target, args, newTarget);
+        if (counts.refused < 5) {
+          counts.refused++;
+          throw new DOMException('Invalid source state', 'InvalidStateError');
+        }
+        counts.taken++;
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+  });
+  await openEditor(page);
+  await page.locator('body').click({ position: { x: 12, y: 100 } });
+  await page.keyboard.press('l');
+  const counts = () =>
+    page.evaluate(
+      () => (window as unknown as { counts: { refused: number; taken: number } }).counts,
+    );
+  // Refusals come first, then the preview keeps taking frames as the video plays.
+  await expect.poll(async () => (await counts()).taken).toBeGreaterThan(3);
+  expect((await counts()).refused).toBe(5);
+  expect(errors).toEqual([]);
+});
