@@ -124,9 +124,14 @@ const centred = (scene: string, id: string, el: HTMLElement) => {
   return getDecl(scene, `#${id}`, 'transform-origin') === 'center' || (ox === 0.5 && oy === 0.5);
 };
 
-/** Keyed scale around another pivot: one position shift cannot keep every keyed frame in place. */
+/**
+ * Keyed scale or any CSS animation around another pivot: one position shift cannot keep every
+ * frame in place.
+ */
 export const pivotLocked = (scene: string, layer: Pick<Layer, 'id' | 'uid'>, el: HTMLElement) =>
-  !centred(scene, layer.id, el) && !!propertyTracks(scene).get(layer.uid)?.scale.length;
+  !centred(scene, layer.id, el) &&
+  (!!propertyTracks(scene).get(layer.uid)?.scale.length ||
+    getComputedStyle(el).animationName !== 'none');
 
 export function centreOrigin(
   scene: string,
@@ -149,7 +154,7 @@ export function centreOrigin(
   const dx = Math.round((x0 - x1) * k * 10) / 10,
     dy = Math.round((y0 - y1) * k * 10) / 10;
   let next = setDecl(scene, selector, 'transform-origin', 'center');
-  // One shift fits every frame because scale is unkeyed here; pivotLocked refuses the keyed case.
+  // One shift fits every frame because nothing animates the transform; pivotLocked refuses that.
   const keys = propertyTracks(next).get(layer.uid)?.position ?? [];
   for (const { time, values } of keys)
     next = editProperty(next, layer.uid, 'position', {

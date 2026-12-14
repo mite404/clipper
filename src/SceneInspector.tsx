@@ -317,9 +317,12 @@ function Geometry({
         onChange={(value) => {
           const el = find();
           if (el && pivotLocked(html, layer, el)) {
-            toast.error('Scale is keyed around another pivot, so it cannot grow from the centre.', {
-              id: 'scale-pivot',
-            });
+            toast.error(
+              'Scale is animated around another pivot, so it cannot grow from the centre.',
+              {
+                id: 'scale-pivot',
+              },
+            );
             return;
           }
           edit((scene) =>

@@ -1164,9 +1164,10 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
 test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in one step, and Record move owns the handles', async ({
   page,
 }) => {
+  // No entrance on the square, so one shift can keep its whole path.
   const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
-    '#shape-box-2 {',
-    '#shape-box-2 {\n        transform-origin: 0 0;\n        rotate: 45deg;',
+    /#shape-box-2 \{([^}]*)animation-name: pop;/,
+    '#shape-box-2 {\n        transform-origin: 0 0;\n        rotate: 45deg;$1',
   );
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
@@ -1205,7 +1206,7 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
   const keyed = await scene(page);
   await act(page, 'Layer scale', 'setValue', 150);
   expect(await scene(page)).toBe(keyed);
-  await expect(page.getByText('Scale is keyed around another pivot')).toBeVisible();
+  await expect(page.getByText('Scale is animated around another pivot')).toBeVisible();
   await act(page, 'Remove scale keyframe', 'press');
 
   // 100 to 200% grows about the visible centre, at every keyed frame, whatever the scene's pivot.
@@ -1328,6 +1329,41 @@ test('a picture layer has a brightness row that filters the stage, and other lay
     'filter: brightness(150%)',
   );
   await expect(brightness).toHaveValue('150');
+});
+
+test('Inspector scale refuses a corner pivot that a CSS animation turns', async ({ page }) => {
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8'))
+    .replace(
+      '@keyframes pop {',
+      '@keyframes spin {\n        from {\n          rotate: 0deg;\n        }\n      }\n      @keyframes pop {',
+    )
+    .replace(
+      /#shape-box-2 \{([^}]*)animation-name: pop;/,
+      '#shape-box-2 {\n        transform-origin: 0 0;\n        rotate: 45deg;$1animation-name: spin;',
+    );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'Spin.html', mimeType: 'text/html', buffer: Buffer.from(source) });
+  await expect(page.getByRole('button', { name: 'Edit slide Spin' })).toBeVisible();
+  const square = page.locator('canvas #shape-box-2');
+  const centreAt = async (frame: number) => {
+    await act(page, 'Scene frame', 'setValue', frame);
+    const b = (await square.boundingBox())!;
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  await act(page, 'Layers', 'setValue', await square.getAttribute('data-layer-id'));
+  const entrance = await centreAt(115);
+  expect(entrance).not.toEqual(await centreAt(140));
+  const before = await scene(page);
+  await act(page, 'Layer scale', 'setValue', 110);
+  await expect(page.getByText('Scale is animated around another pivot')).toBeVisible();
+  expect(await scene(page)).toBe(before);
+  expect(await centreAt(115)).toEqual(entrance);
 });
 
 test('brightness reads any syntax, keeps other filters, shows under a gradient and undoes a scrub in one step', async ({
