@@ -809,6 +809,45 @@ test('an opened slide keeps its layers and cadence, and no media reaches the mod
   await expect(page.getByRole('button', { name: 'Edit slide Shared' })).toHaveCount(0);
 });
 
+test('a layer edit on a pictured layer reaches the model with a short name for the picture', async ({
+  page,
+}) => {
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
+    '#text-step-2 {',
+    `#text-step-2 {\n        background: url("${png}") center / cover;`,
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'Pictured.html', mimeType: 'text/html', buffer: Buffer.from(source) });
+  const word = page.locator('canvas #text-step-2');
+  await expect(word).toHaveCSS('background-image', `url("${png}")`);
+  await act(page, 'Toggle scene chat', 'press');
+  await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill('Rename it');
+  await page.getByRole('button', { name: 'Pick element' }).click();
+  await word.click();
+  await page.getByRole('button', { name: 'Add to prompt' }).click();
+  const sent: string[] = [];
+  await page.route('**/chat/completions', (route) => {
+    sent.push(route.request().postData() ?? '');
+    return route.fulfill({
+      json: { choices: [{ message: { role: 'assistant', content: '{"text":"Renamed"}' } }] },
+    });
+  });
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(word).toHaveText('Renamed');
+  expect(sent).toHaveLength(1);
+  const payload = JSON.parse(JSON.parse(sent[0]!).messages.at(-1).content);
+  expect(payload.rule).toContain('url("clipper-still-1")');
+  expect(sent[0]).not.toMatch(/base64|iVBORw/);
+});
+
 test('a lossy prompt reply is refused without changing the scene or its history', async ({
   page,
 }) => {

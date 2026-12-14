@@ -78,15 +78,17 @@ async function draftLayer(
       },
       {
         role: 'user',
-        content: withoutStills(
-          JSON.stringify({
+        // Each text field loses its media before serializing, so JSON escapes cannot hide a URL's end.
+        content: JSON.stringify(
+          {
             request,
             reference: ref,
             frames: parsed.frames,
             rule: getRule(html, selector),
             text: getText(html, ref.id),
-          }),
-        ).short,
+          },
+          (_, value: unknown) => (typeof value === 'string' ? withoutStills(value).short : value),
+        ),
       },
     ],
     [],
