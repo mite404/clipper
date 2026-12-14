@@ -34,6 +34,25 @@ async function act(page: Page, ref: string, action: string, ...args: unknown[]) 
   expect(result.ok, `${ref}: ${result.error?.message}`).toBe(true);
 }
 
+test('dragging a layer bar follows the pointer to its final position', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const grip = page.locator('.ig-bar-grip').filter({ hasText: /^shape-box-1$/ });
+  const start = page.getByRole('slider', { name: 'shape-box-1 start', exact: true });
+  const end = page.getByRole('slider', { name: 'shape-box-1 end', exact: true });
+  await expect(grip).toBeVisible();
+  const [from, to] = await Promise.all([start.inputValue(), end.inputValue()]);
+  const trackWidth = await grip.evaluate((el) => el.parentElement!.clientWidth);
+  const { x, y, width, height } = (await grip.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + (40 * trackWidth) / 300, y + height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(start).toHaveValue(String(Number(from) + 40));
+  await expect(end).toHaveValue(String(Number(to) + 40));
+});
+
 type Deck = { open: string; slides: { id: string; name: string; html: string }[] };
 const deck = (page: Page) =>
   page.evaluate(

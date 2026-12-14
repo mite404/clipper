@@ -77,7 +77,7 @@ export function useSlides() {
         requireEditableScene(html);
         setDeck((d) => ({
           ...d,
-          slides: d.slides.map((s) => (s === slide ? { ...s, html } : s)),
+          slides: d.slides.map((s) => (s.id === id ? { ...s, html } : s)),
         }));
         return true;
       } catch (error) {
