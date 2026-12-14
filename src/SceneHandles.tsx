@@ -213,6 +213,34 @@ function writeBox(
   return next;
 }
 
+function useMoveCursor(host: RefObject<HTMLDivElement | null>, uid: string | undefined) {
+  const selected = useRef(uid);
+  const hit = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    selected.current = uid;
+    host.current?.closest('canvas')?.toggleAttribute('data-move-hover', hit.current === uid);
+  }, [host, uid]);
+  useEffect(() => {
+    const c = host.current?.closest('canvas');
+    if (!c) return;
+    const update = (next: string | null) => {
+      hit.current = next;
+      c.toggleAttribute('data-move-hover', next === selected.current);
+    };
+    const move = (event: PointerEvent) => update(layerAt(event, host.current));
+    const leave = () => update(null);
+    c.addEventListener('pointermove', move);
+    c.addEventListener('pointerdown', move);
+    c.addEventListener('pointerleave', leave);
+    return () => {
+      c.removeEventListener('pointermove', move);
+      c.removeEventListener('pointerdown', move);
+      c.removeEventListener('pointerleave', leave);
+      leave();
+    };
+  }, [host]);
+}
+
 /** Eight handles on the selected layer's box (six on text). Shift on a corner keeps the proportion. */
 export function SceneHandles({
   host,
@@ -235,6 +263,8 @@ export function SceneHandles({
   const box = useRef<HTMLDivElement>(null);
   const size = useRef<HTMLOutputElement>(null);
   const stop = useRef<(() => void) | null>(null); // → ends the drag in flight
+  const uid = layer?.uid;
+  useMoveCursor(host, uid);
   const canvas = () =>
     host.current?.closest('canvas') as (HTMLCanvasElement & { requestPaint: () => void }) | null;
   const element = () => (layer && host.current?.shadowRoot?.getElementById(layer.id)) || null;
@@ -322,24 +352,7 @@ export function SceneHandles({
     c.addEventListener('pointerdown', down);
     return () => c.removeEventListener('pointerdown', down);
   });
-  useEffect(() => () => stop.current?.(), []);
-
-  const uid = layer?.uid;
-  useEffect(() => {
-    const c = host.current?.closest('canvas');
-    if (!uid || !c || c.closest('.preview-bounds[data-mobile]')) return;
-    const leave = () => c.removeAttribute('data-move-hover');
-    const move = (event: PointerEvent) => {
-      c.toggleAttribute('data-move-hover', layerAt(event, host.current) === uid);
-    };
-    c.addEventListener('pointermove', move);
-    c.addEventListener('pointerleave', leave);
-    return () => {
-      c.removeEventListener('pointermove', move);
-      c.removeEventListener('pointerleave', leave);
-      leave();
-    };
-  }, [host, uid]);
+  useEffect(() => () => stop.current?.(), [uid]);
 
   // The handles follow the drawn box every frame, through playback, zoom and live previews.
   useLayoutEffect(() => {

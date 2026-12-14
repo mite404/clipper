@@ -7,6 +7,33 @@ test.use({
   hasTouch: true,
 });
 
+test('narrowing an open slide suppresses the move cursor without clearing selection', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const canvas = page.getByLabel('Scene', { exact: true });
+  const heading = canvas.locator('#text-heading');
+  const hover = async () => {
+    const at = (await heading.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 });
+  };
+  await hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  await hover();
+  await expect(canvas).toHaveCSS('cursor', 'move');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Expand mobile preview' }).click();
+  await expect(page.getByRole('button', { name: 'Return to floating preview' })).toBeVisible();
+  await expect(page.locator('.ig-handles')).toHaveCount(1);
+  await hover();
+  await expect(canvas).toHaveCSS('cursor', 'default');
+});
+
 test('only a slide floats on a phone and keeps playing through both double taps', async ({
   page,
 }) => {

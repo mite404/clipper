@@ -1206,6 +1206,22 @@ test('a whole-slide prompt cannot overwrite edits made after remounting the edit
   await expect(text).toHaveText('Keep this edit');
 });
 
+test('clicking to select a layer updates the cursor without another pointer move', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await page.getByRole('button', { name: 'New slide' }).click();
+  const canvas = page.getByLabel('Scene', { exact: true });
+  const at = (await canvas.locator('#text-heading').boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(canvas).toHaveCSS('cursor', 'default');
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(page.locator('.ig-handle[data-grip="se"]')).toBeVisible();
+  await expect(canvas).toHaveCSS('cursor', 'move');
+});
+
 test('handles resize the selected layer, a drag moves it, and Inspector names scrub', async ({
   page,
 }) => {

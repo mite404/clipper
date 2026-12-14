@@ -308,7 +308,8 @@
   outline: 1px solid #ffffff14;
   cursor: default;
 }
-.ig-stage:not([data-acting], [data-picking='true']) canvas[data-move-hover] {
+.ig-stage:not([data-acting], [data-picking='true'])
+  canvas[data-move-hover]:not(.preview-bounds[data-mobile] canvas) {
   cursor: move;
 }
 /* Alpha on: a checkerboard shows through wherever the scene drew nothing. */

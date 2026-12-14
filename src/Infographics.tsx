@@ -546,7 +546,6 @@ function Editor({
             onBoxes={setBoxes}
           />
           <SceneHandles
-            key={handled?.uid}
             host={hostRef}
             layer={handled}
             html={html}
