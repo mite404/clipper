@@ -36,6 +36,11 @@ The 14-second mono 44.1 kHz signal is
 `0.08*sin(2*PI*130.81*t)+0.05*sin(2*PI*196*t)+0.03*sin(2*PI*261.63*t)`. It fades in for one second
 and fades out from 12 to 14 seconds.
 
+## ../scenes/demo/headline.html, statistic.html and product-card.html
+
+Still frames from stock-video comp (preview) files, supplied by the project owner for a private
+demo. Not licensed for reuse; to be removed after the demo.
+
 ## Other resources
 
 Public Sans, IBM Plex Sans and IBM Plex Mono are self-hosted copies of the Google Fonts files, under
