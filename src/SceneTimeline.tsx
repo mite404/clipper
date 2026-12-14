@@ -277,6 +277,7 @@ export function SceneTimeline({
     const rendered = renderedLayer(host.current, layer.id);
     if (!rendered || keyed(layer.uid, property) || outside(layer.id)) return;
     const values = laneValues(property, now, fps, tracks.get(layer.uid), resolvedLanes(rendered));
+    if (!values.length) return;
     onSelect(layer.uid);
     onEdit((scene) => editProperty(scene, layer.uid, property, { frame: now, fps, values }));
   };

@@ -113,8 +113,9 @@ test('Target and first stopwatch keys match the resolved canvas style', async ({
       contentType: 'text/html',
       body: `<style>.scene {position:relative;width:1920px;height:1080px}
       #shape-box {position:absolute;left:50%;width:300px;height:180px;background:teal}
-      .box {top:80px;opacity:.4;scale:1.25;clip-path:inset(0 30% 0 0)}</style>
-      <main class="scene" data-duration="4"><div id="shape-box" class="box"></div></main>`,
+      .box {top:80px;opacity:.4;scale:1.25;clip-path:inset(0 90px 0 0)}
+      #shape-round {position:absolute;width:300px;height:180px;clip-path:circle(40%)}</style>
+      <main class="scene" data-duration="4"><div id="shape-box" class="box"></div><div id="shape-round"></div></main>`,
     }),
   );
   await page.goto('/?agent-test');
@@ -129,7 +130,7 @@ test('Target and first stopwatch keys match the resolved canvas style', async ({
     ['position', 'Layer Y', '80', 'top', '80px'],
     ['scale', 'Layer scale', '125', 'scale', '1.25'],
     ['opacity', 'Layer opacity', '40', 'opacity', '0.4'],
-    ['mask reveal', 'Mask reveal', '70', 'clip-path', 'inset(0px 30% 0px 0px)'],
+    ['mask reveal', 'Mask reveal', '70', 'clip-path', 'inset(0px 90px 0px 0px)'],
   ] as const;
   for (const [, name, value, property, css] of checks) {
     await expect(layer).toHaveCSS(property, css);
@@ -143,9 +144,23 @@ test('Target and first stopwatch keys match the resolved canvas style', async ({
       page.getByRole('button', { name: `Seek shape-box ${lane} keyframe at frame 30` }),
     ).toBeVisible();
     for (const [keyedLane, , , property, css] of checks) {
-      if (keyedLane === lane) await expect.soft(layer).toHaveCSS(property, css, { timeout: 1000 });
+      if (keyedLane === lane) {
+        const keyedCss = lane === 'mask reveal' ? 'inset(0px 30% 0px 0px)' : css;
+        await expect.soft(layer).toHaveCSS(property, keyedCss, { timeout: 1000 });
+      }
     }
   }
+  await act(page, 'Toggle shape-round properties', 'press');
+  const round = page.locator('canvas #shape-round');
+  await expect(round).toHaveCSS('clip-path', 'circle(40%)');
+  await expect
+    .soft(target.getByRole('textbox', { name: 'Mask reveal', exact: true }))
+    .toBeDisabled({ timeout: 1000 });
+  await act(page, 'Key shape-round mask reveal', 'press');
+  await expect.soft(round).toHaveCSS('clip-path', 'circle(40%)', { timeout: 1000 });
+  await expect(
+    page.getByRole('button', { name: 'Seek shape-round mask reveal keyframe at frame 30' }),
+  ).toHaveCount(0);
 });
 
 test('typing an opacity percentage records one Undo step', async ({ page }) => {

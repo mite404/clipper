@@ -50,7 +50,7 @@ function LaneValue({
 }: {
   title: string;
   name: string;
-  value: number;
+  value: number | undefined;
   disabled: boolean;
   save: (value: number) => void;
   settle: () => void;
@@ -58,11 +58,11 @@ function LaneValue({
   return (
     <NumberInput
       className="ig-param"
-      value={value}
+      value={value ?? null}
       min={0}
       max={100}
       step={1}
-      disabled={disabled}
+      disabled={disabled || value === undefined}
       format={{ maximumFractionDigits: 2, useGrouping: false }}
       onValueChange={(next, { reason }) => {
         if (next === null || next === value) return;
@@ -122,7 +122,7 @@ export function SceneKeyframes(props: Props) {
   return propertiesFor(layer.id, tracks).map((property) => {
     const { keys, curve } = laneSettings(property);
     const kind = laneKind(property);
-    const value = laneValues(property, frame, fps, tracks, props.resolved)[0]!;
+    const [value] = laneValues(property, frame, fps, tracks, props.resolved);
     const edit = (change: Parameters<typeof editProperty>[3]) =>
       onEdit((scene) => editProperty(scene, layer.uid, property, change));
     const range = ranges.find((r) => typingLane(r.id) === property);

@@ -130,15 +130,41 @@ export function renderedLayer(host: HTMLElement | null, id: string) {
   return host?.shadowRoot?.getElementById(id);
 }
 
+function borderBoxWidth(style: CSSStyleDeclaration) {
+  const width = parseFloat(style.width);
+  if (style.boxSizing === 'border-box') return width;
+  return (
+    width +
+    [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth].reduce(
+      (sum, side) => sum + parseFloat(side),
+      0,
+    )
+  );
+}
+
+// The reveal lane writes a right-only inset against the default border box. An empty value
+// means that writing this lane would replace geometry it cannot describe.
+function resolvedReveal(layer: Element, style: CSSStyleDeclaration) {
+  const path = style.clipPath.replace(/(?:^border-box | border-box$)/, '');
+  if (path === 'none' || /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}\)$/.test(path)) return [100];
+  const right = /^inset\(0(?:px|%)? ([\d.]+)(%|px) 0(?:px|%)? 0(?:px|%)?\)$/.exec(path);
+  if (!right) return [];
+  const inset = Number(right[1]);
+  const percent =
+    right[2] === '%'
+      ? inset
+      : (100 * inset) / (layer instanceof HTMLElement ? borderBoxWidth(style) : NaN);
+  return percent >= 0 && percent <= 100 ? [100 - percent] : [];
+}
+
 /** Numeric lane values representable by the editor, read from the mounted stage. */
 export function resolvedLanes(layer: Element) {
   const style = getComputedStyle(layer);
-  const right = /^inset\(0(?:px|%)? ([\d.]+)% 0(?:px|%)? 0(?:px|%)?\)$/.exec(style.clipPath);
   return {
     position: [toNumber(style.left, 0), toNumber(style.top, 0)],
     scale: [100 * toNumber(style.scale, 1)],
     opacity: [100 * toNumber(style.opacity, 1)],
-    reveal: [100 - Number(right?.[1] ?? 0)],
+    reveal: resolvedReveal(layer, style),
   };
 }
 
