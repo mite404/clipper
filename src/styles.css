@@ -892,6 +892,10 @@ p {
   border: 0;
   border-radius: 0;
 }
+/* The frame itself carries no line, focused or not; the controls inside keep their focus ring. */
+:is(.compose-stage, .ig-stage):fullscreen {
+  outline: 0;
+}
 .compose-stage[data-aspect='square']:not(:fullscreen) {
   aspect-ratio: 1;
   max-width: min(100%, max(180px, 100dvh - 756px));
@@ -946,6 +950,18 @@ p {
   font-size: 11px;
   letter-spacing: 0.5px;
   pointer-events: none;
+  /* Shown on entry, gone two seconds later: at once under reduced motion, else a short fade. */
+  animation: esc-pill-out 1ms 2s forwards;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .esc-pill {
+    animation-duration: 600ms;
+  }
+}
+@keyframes esc-pill-out {
+  to {
+    opacity: 0;
+  }
 }
 .loading-preview,
 .empty-preview {

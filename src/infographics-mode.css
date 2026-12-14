@@ -308,6 +308,28 @@
   outline: 1px solid #ffffff14;
   cursor: default;
 }
+/* The Fit button of the Video monitor, in the stage's corner. */
+.ig-stage .fit-fullscreen {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  z-index: 1;
+  font-size: 8px;
+  color: var(--ig-label);
+}
+.ig-stage:fullscreen {
+  padding: 0;
+}
+/* Fullscreen shows the composition alone: no picker, no layer overlays. */
+.ig-stage:fullscreen :is(.ig-pick-dock, .ig-pick-actions, .ig-pick-hint, .ig-target, .ig-handles) {
+  display: none;
+}
+.ig-stage:fullscreen canvas {
+  outline: 0;
+}
+.preview-bounds[data-mobile] .ig-stage .fit-fullscreen {
+  display: none;
+}
 .ig-stage:not([data-acting], [data-picking='true'])
   canvas[data-move-hover]:not(.preview-bounds[data-mobile] canvas) {
   cursor: move;

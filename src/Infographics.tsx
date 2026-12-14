@@ -1,7 +1,7 @@
 // Infographics mode (prototype): a slide is one HTML and CSS scene file, drawn into a canvas with
 // Chromium's HTML-in-Canvas API, edited from a timeline, an inspector and a prompt, and exported
 // as ProRes. The file's text is the slide's only state; see scene.ts for its conventions.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SceneWorkspace, type ChatSlot } from './SceneWorkspace';
 import { SendHorizontal, Undo2, X } from 'lucide-react';
@@ -9,6 +9,7 @@ import { Button } from '@ui-sdk/react/button';
 import { ModelFields, composeKey, type Preset } from './AgentPanel';
 import { OPENROUTER_MODELS, PRESETS, SCENE_CONTROLS, complete, errorMessage } from './agent';
 import { IconButton } from './components';
+import { FullscreenControl, useFullscreen } from './fullscreen';
 import { MobilePreview } from './MobilePreview';
 import { clampPan } from './framing';
 import { SceneActions } from './SceneActions';
@@ -336,6 +337,21 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
   return () => panel.removeEventListener('wheel', wheel);
 }
 
+// Bounding boxes are editing marks: not while picking, and never over a fullscreen composition.
+const drawsBoxes = (boxes: boolean, picking: boolean, fullscreen: boolean) =>
+  boxes && !picking && !fullscreen;
+
+// The stage's one stable ref: the wheel zoom binds once, and the stage is the fullscreen element.
+function useStageScreen() {
+  const stage = useRef<HTMLDivElement | null>(null);
+  const stageRef = useCallback((panel: HTMLDivElement | null) => {
+    stage.current = panel;
+    return previewWheelZoom(panel);
+  }, []);
+  const { active, toggle } = useFullscreen(stage);
+  return { stageRef, fullscreen: active, toggleFullscreen: toggle };
+}
+
 function useLayerReview(
   html: string,
   reference: Reference | null,
@@ -443,6 +459,7 @@ function Editor({
   const [time, setTime] = useState(Number.MAX_SAFE_INTEGER); // frames; clamped, so it opens on the end
   const [playing, setPlaying] = useState(false);
   const [alpha, setAlpha] = useState(false);
+  const { stageRef, fullscreen, toggleFullscreen } = useStageScreen();
 
   const edit = (change: (html: string) => string, expectedHtml?: string) =>
     deck.edit(slide.id, change, expectedHtml);
@@ -456,7 +473,7 @@ function Editor({
   const now = Math.min(Math.floor(time), scene.frames - 1);
   const { selected, uid, outline } = selection(scene, picked, picking);
   const [boxes, setBoxes] = useState(true);
-  const ringed = boxes && !picking; // → the stage draws bounding boxes
+  const ringed = drawsBoxes(boxes, picking, fullscreen); // → the stage draws bounding boxes
   const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now, ringed);
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
@@ -517,7 +534,7 @@ function Editor({
       )}
 
       <MobilePreview playing={playing} onPlay={() => setPlaying(!playing)}>
-        <div ref={previewWheelZoom} className="ig-stage" data-picking={picking} data-alpha={alpha}>
+        <div ref={stageRef} className="ig-stage" data-picking={picking} data-alpha={alpha}>
           <canvas
             ref={canvasRef}
             width={SCENE.width}
@@ -554,6 +571,7 @@ function Editor({
             onPause={() => setPlaying(false)}
             onCommit={(next) => replace(next, SCENE_CONTROLS.undoLayer)}
           />
+          <FullscreenControl active={fullscreen} onToggle={toggleFullscreen} />
         </div>
       </MobilePreview>
 

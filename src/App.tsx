@@ -29,7 +29,6 @@ import {
   Send,
   Crop,
   FolderOpen,
-  Maximize2,
   MousePointer2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -213,6 +212,7 @@ import { ImportProgressStrip, createImportStore, type ImportStore } from './Impo
 import { cancelForOpen, timelineLines, useSession } from './agent';
 import { Timecode, createFrameStore, useFrame, withFrame } from './frame-store';
 import { mixAt, playSlices, stopSlices } from './scrub-audio';
+import { FitButton, FullscreenHint, useFullscreen } from './fullscreen';
 import './styles.css';
 
 const assistantToggle = () => document.querySelector<HTMLElement>('.assistant-toggle');
@@ -2101,11 +2101,11 @@ export function App() {
   const [mark, setMark] = useState<{ id: string; x: number; y: number } | null>(null);
   const [wideWidth, setWideWidth] = useState<1920 | 3840>(1920);
   const [previewQuality, setPreviewQuality] = useState(savedPreviewQuality);
-  // Fullscreen preview: the browser owns Esc; we mirror fullscreenchange and stage hover so the
-  // "esc" pill renders only while the pointer is over the fullscreen video.
-  const [stageFullscreen, setStageFullscreen] = useState(false);
-  const [stageHover, setStageHover] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const { active: stageFullscreen, toggle: toggleFullscreen } = useFullscreen(
+    stage,
+    mode === 'video',
+  );
   const [exportFormat, setExportFormat] = useState<'mp4' | 'mov' | 'webm'>('mp4');
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   // A finished render waits for the user's own click to download: Chrome blocks and Safari asks
@@ -2208,24 +2208,6 @@ export function App() {
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
   }, [markingMouse]);
-
-  useEffect(() => {
-    const sync = () => setStageFullscreen(document.fullscreenElement === stage.current);
-    document.addEventListener('fullscreenchange', sync);
-    return () => document.removeEventListener('fullscreenchange', sync);
-  }, []);
-
-  useEffect(() => {
-    if (!stageFullscreen) return;
-    const exit = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      // Real browsers exit fullscreen on Esc themselves; where no browser UI handles it
-      // (headless, embedded), the page asks instead. A double exit is a no-op.
-      void document.exitFullscreen().catch(() => {});
-    };
-    window.addEventListener('keydown', exit);
-    return () => window.removeEventListener('keydown', exit);
-  }, [stageFullscreen]);
 
   // The transport meter's tap on the preview mix, set by the Composition's MeterTap.
   const meter = useRef<AnalyserNode | null>(null);
@@ -4075,8 +4057,6 @@ export function App() {
                 className="compose-stage"
                 data-aspect={edit.layout.aspect}
                 data-testid="compose-monitor"
-                onPointerEnter={() => setStageHover(true)}
-                onPointerLeave={() => setStageHover(false)}
               >
                 <FileDrop
                   className="compose-frame"
@@ -4161,7 +4141,7 @@ export function App() {
                     </div>
                   )}
                 </FileDrop>
-                {stageFullscreen && stageHover && <span className="esc-pill">esc</span>}
+                {stageFullscreen && <FullscreenHint />}
               </div>
               <div className="compose-caption">
                 <span>
@@ -4186,26 +4166,7 @@ export function App() {
                     }}
                   />
                 </span>
-                {typeof document.documentElement.requestFullscreen === 'function' ? (
-                  <button
-                    type="button"
-                    className="fit-fullscreen"
-                    title="Play the composition fullscreen (Esc exits)"
-                    aria-pressed={stageFullscreen}
-                    onClick={() => {
-                      const target = stage.current;
-                      if (!target) return;
-                      if (document.fullscreenElement === target) void document.exitFullscreen();
-                      else void target.requestFullscreen();
-                    }}
-                  >
-                    Fit <Maximize2 size={12} />
-                  </button>
-                ) : (
-                  <span>
-                    Fit <Maximize2 size={12} />
-                  </span>
-                )}
+                <FitButton active={stageFullscreen} onToggle={toggleFullscreen} />
               </div>
             </section>
           </div>
