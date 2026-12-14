@@ -155,10 +155,12 @@ test('puts Media before Save project and saves by pointer and keyboard at 617×1
   await expect(page.getByRole('heading', { name: 'Developer walkthrough' })).toHaveCount(0);
   const save = page.getByRole('button', { name: 'Save project', exact: true });
   const media = page.getByRole('button', { name: 'Hide media pool pane' });
-  const header = (await page.locator('.app-header').boundingBox())!;
+  // The mode switch has its own top row here; Media leads the row of editor tools below it.
+  const modes = (await page.locator('.mode-switch').boundingBox())!;
+  const header = { x: modes.x, y: modes.y + modes.height };
   const mediaBox = (await media.boundingBox())!;
   const box = (await save.boundingBox())!;
-  await expect(page.locator('.app-header button').first()).toHaveAttribute(
+  await expect(page.locator('.app-header > button').first()).toHaveAttribute(
     'aria-controls',
     'media-drawer',
   );
