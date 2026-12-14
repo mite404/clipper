@@ -274,6 +274,34 @@ function Geometry({
   );
 }
 
+// Brightness, only for a layer whose background is an embedded picture.
+function Brightness({
+  html,
+  selector,
+  layer,
+  onChange,
+}: {
+  html: string;
+  selector: string;
+  layer: Element | null | undefined;
+  onChange: (filter: string) => void;
+}) {
+  if (!layer || !getComputedStyle(layer).backgroundImage.startsWith('url("data:image')) return null;
+  const value = /brightness\(\s*([\d.]+)%/.exec(getDecl(html, selector, 'filter') ?? '')?.[1];
+  return (
+    <NumberParam
+      label="brightness"
+      name={SCENE_CONTROLS.brightness}
+      value={Number(value ?? 100)}
+      min={0}
+      max={200}
+      step={1}
+      unit="%"
+      onChange={(next) => onChange(`brightness(${next}%)`)}
+    />
+  );
+}
+
 function Target({
   html,
   layer,
@@ -360,6 +388,12 @@ function Target({
         fps={fps}
         onEdit={onEdit}
         onSettle={onSettle}
+      />
+      <Brightness
+        html={html}
+        selector={selector}
+        layer={shown}
+        onChange={(v) => decl('filter', v)}
       />
       <Slider
         className="ig-param"

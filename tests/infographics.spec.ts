@@ -1258,3 +1258,39 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
     page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 180' }),
   ).toBeVisible();
 });
+
+test('a picture layer has a brightness row that filters the stage, and other layers have none', async ({
+  page,
+}) => {
+  const still =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
+    '#shape-box-1 {',
+    `#shape-box-1 {\n        background: url("${still}") center / cover;`,
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'Photo.html', mimeType: 'text/html', buffer: Buffer.from(source) });
+  await expect(page.getByRole('button', { name: 'Edit slide Photo' })).toBeVisible();
+  const photo = page.locator('canvas #shape-box-1');
+  const plain = page.locator('canvas #shape-box-2');
+  const brightness = page.getByRole('textbox', { name: 'Layer brightness' });
+
+  await act(page, 'Layers', 'setValue', await plain.getAttribute('data-layer-id'));
+  await expect(page.getByRole('textbox', { name: 'Layer width' })).toBeVisible();
+  await expect(brightness).toHaveCount(0);
+
+  await act(page, 'Layers', 'setValue', await photo.getAttribute('data-layer-id'));
+  await expect(brightness).toHaveValue('100');
+  await act(page, 'Layer brightness', 'setValue', 150);
+  await expect(photo).toHaveCSS('filter', 'brightness(1.5)');
+  expect(/#shape-box-1 \{([^}]*)\}/.exec(await scene(page))?.[1]).toContain(
+    'filter: brightness(150%)',
+  );
+  await expect(brightness).toHaveValue('150');
+});

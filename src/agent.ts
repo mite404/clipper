@@ -64,6 +64,7 @@ export const SCENE_CONTROLS = {
   width: 'Layer width',
   height: 'Layer height',
   scale: 'Layer scale',
+  brightness: 'Layer brightness',
   opacity: 'Layer opacity',
   colour: 'Layer colour',
   swatches: 'Choose swatches',

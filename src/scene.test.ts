@@ -92,6 +92,7 @@ describe('scene css stays local', () => {
       `.p { background: url("${jpeg}") center / cover; }`,
       '.p { background: url(data:image/png;base64,AAAA); }',
       '.g { backdrop-filter: blur(56px); }',
+      '.p { filter: brightness(120%); }',
       '.g { background: color-mix(in srgb, currentColor 40%, transparent); }',
     ])
       expect(localCss(css)).toBe(css);
@@ -105,6 +106,7 @@ describe('scene css stays local', () => {
     ])
       expect(localCss(`.p { background: url(${source}); }`)).toBe('');
     expect(localCss(`@import url("${jpeg}");`)).toBe('');
+    expect(localCss('.p { filter: url(#x); }')).toBe('');
   });
 
   it('sends a short name for each still and puts the picture back in the reply', () => {

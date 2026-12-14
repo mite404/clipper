@@ -87,7 +87,7 @@ export function getRule(scene: string, selector: string): string | undefined {
 // Scene styles describe geometry, paint and timing. They have no resource references, environment
 // lookups or user-defined functions. Token names are decoded by the CSS Syntax tokenizer.
 const sceneFunctions = new Set(
-  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child url color-mix blur'
+  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child url color-mix blur brightness'
     .toLowerCase()
     .split(' '),
 );
@@ -99,7 +99,7 @@ const sceneProperties = new Set(
     'flex flex-direction flex-wrap grid-template-columns grid-template-rows ' +
     'background background-color color border border-color border-width border-style border-radius box-shadow ' +
     'font font-family font-size font-weight font-style line-height letter-spacing white-space text-align text-transform ' +
-    'backdrop-filter opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
+    'backdrop-filter filter opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
     'animation animation-name animation-delay animation-duration animation-fill-mode animation-timing-function ' +
     'animation-direction animation-iteration-count --clipper-typed --return-head'
   ).split(' '),
