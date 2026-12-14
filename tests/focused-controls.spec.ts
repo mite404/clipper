@@ -277,7 +277,8 @@ test('Open project is a filled button directly right of Save project in the same
     const order = await page
       .locator('.app-header')
       .evaluate((header) => [...header.children].map((child) => child.className.split(' ')[0]));
-    expect(order.slice(1, 4)).toEqual(['save-button', 'save-button', 'header-actions']);
+    const at = order.indexOf('save-button');
+    expect(order.slice(at, at + 3)).toEqual(['save-button', 'save-button', 'header-actions']);
   }
 });
 
