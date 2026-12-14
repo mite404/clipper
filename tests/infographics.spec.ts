@@ -1232,6 +1232,21 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
   await expect(grip('se')).toBeVisible();
   await expect(page.locator('.ig-handle')).toHaveCount(8);
 
+  // The text overlays the shape in this template, so the pointer hits the text layer first.
+  const overlay = page.locator('canvas #text-step-1');
+  await act(page, 'Layers', 'setValue', await overlay.getAttribute('data-layer-id'));
+  const canvas = page.getByLabel('Scene', { exact: true });
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await expect(canvas).toHaveCSS('cursor', 'move');
+  const other = (await page.locator('canvas #shape-box-2').boundingBox())!;
+  await page.mouse.move(other.x + other.width / 5, other.y + other.height / 4);
+  await expect(canvas).toHaveCSS('cursor', 'default');
+  await canvas.hover({ position: { x: 5, y: 5 } });
+  await expect(canvas).toHaveCSS('cursor', 'default');
+  await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
+  await grip('se').hover();
+  await expect(grip('se')).toHaveCSS('cursor', 'nwse-resize');
+
   // A corner changes width and height; the opposite corner stays where it was.
   await drag('se', 60 * css, 30 * css);
   await expect.poll(async () => (await box()).width).toBeCloseTo(start.width + 60 * css, 0);

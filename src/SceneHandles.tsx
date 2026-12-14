@@ -324,6 +324,23 @@ export function SceneHandles({
   });
   useEffect(() => () => stop.current?.(), []);
 
+  const uid = layer?.uid;
+  useEffect(() => {
+    const c = host.current?.closest('canvas');
+    if (!uid || !c || c.closest('.preview-bounds[data-mobile]')) return;
+    const leave = () => c.removeAttribute('data-move-hover');
+    const move = (event: PointerEvent) => {
+      c.toggleAttribute('data-move-hover', layerAt(event, host.current) === uid);
+    };
+    c.addEventListener('pointermove', move);
+    c.addEventListener('pointerleave', leave);
+    return () => {
+      c.removeEventListener('pointermove', move);
+      c.removeEventListener('pointerleave', leave);
+      leave();
+    };
+  }, [host, uid]);
+
   // The handles follow the drawn box every frame, through playback, zoom and live previews.
   useLayoutEffect(() => {
     let raf = 0;
