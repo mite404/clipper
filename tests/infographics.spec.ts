@@ -78,7 +78,8 @@ test('undo restores a bar move, a trim, and keyframe edits one step at a time', 
   await expect.poll(() => scene(page)).not.toBe(moved);
   const trimmed = await scene(page);
   await act(page, 'Scene frame', 'setValue', 100);
-  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Toggle shape-box-1 properties', 'press');
+  await act(page, 'Key shape-box-1 position', 'press');
   await expect.poll(() => scene(page)).not.toBe(trimmed);
   const undo = page.getByRole('button', { name: 'Undo layer action' });
   for (const previous of [trimmed, moved, before]) {
@@ -162,7 +163,7 @@ test('a generated scene has clips whose opacity keys move with each bar', async 
   const heading = page.locator('canvas #text-heading');
   await act(page, 'Layers', 'setValue', await heading.getAttribute('data-layer-id'));
   await act(page, 'Scene frame', 'setValue', 100);
-  await act(page, 'Add txt animate keyframe', 'press');
+  await act(page, 'Key text-heading txt animate', 'press');
   await expect.poll(() => scene(page)).toContain('data-type-points');
   await expect(page.getByRole('slider', { name: 'text-heading start' })).toHaveValue('15');
   await expect(page.getByRole('slider', { name: 'text-heading end' })).toHaveValue('285');
@@ -241,7 +242,8 @@ test('a downloaded typing slide reopens with editable text and its keyframe', as
   const id = await heading.getAttribute('data-layer-id');
   await act(page, 'Layers', 'setValue', id);
   await act(page, 'Scene frame', 'setValue', 30);
-  await act(page, 'Add txt animate keyframe', 'press');
+  await act(page, 'Toggle text-heading properties', 'press');
+  await act(page, 'Key text-heading txt animate', 'press');
   await expect.poll(() => scene(page)).toContain('data-type-points');
 
   const download = page.waitForEvent('download');
@@ -533,8 +535,8 @@ test('a demonstrated move reaches the dragged location at its arrival frame', as
   await expect.poll(async () => (await layer.boundingBox())!.x).toBeCloseTo(start.x, 0);
   await act(page, 'Layers', 'setValue', await layer.getAttribute('data-layer-id'));
   await act(page, 'Scene frame', 'setValue', 250);
-  await act(page, 'Add position keyframe', 'press');
-  await act(page, 'Add scale keyframe', 'press');
+  await act(page, 'Key text-step-1 position', 'press');
+  await act(page, 'Key text-step-1 scale', 'press');
   await page.getByRole('button', { name: 'Record move' }).press('Enter');
   await page.getByLabel('Arrival frame').fill('270');
   const destination = page.locator('canvas #text-step-3');
@@ -620,6 +622,14 @@ test('new compositions inherit the last selected rate without changing earlier s
 test('an agent finds and runs every Infographics control, on a timeline in frames', async ({
   page,
 }) => {
+  await page.route('**/scenes/agent-flow.html', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      '#text-step-1 {',
+      '#text-step-1 {\n        animation-fill-mode: forwards;',
+    );
+    await route.fulfill({ response, body });
+  });
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   const unsupported = page.getByText('needs a browser with HTML-in-Canvas');
@@ -678,19 +688,20 @@ test('an agent finds and runs every Infographics control, on a timeline in frame
   await act(page, 'Layer font', 'setValue', 'Lora');
   await act(page, 'Layer X', 'setValue', 300);
   await act(page, 'Layer Y', 'setValue', 400);
-  await act(page, 'Layer opacity', 'setValue', 0.5);
+  await act(page, 'Layer opacity', 'setValue', 50);
   await act(page, 'Layer colour', 'setValue', '#ff0000');
-  await act(page, 'Add opacity keyframe', 'press');
+  await act(page, 'Toggle text-step-1 properties', 'press');
+  await act(page, 'Key text-step-1 opacity', 'press');
   await act(page, 'Animation duration', 'setValue', 60);
   await act(page, 'Animation delay', 'setValue', 15);
   await expect.poll(() => scene(page)).toContain('animation-delay: 0.5s');
+  const opacityKey = (frame: number) =>
+    page.getByRole('button', { name: `Seek text-step-1 opacity keyframe at frame ${frame}` });
+  await expect(opacityKey(60)).toBeVisible();
   // Moving the 60-frame clip from 15 to 90 also moves the opacity key by 75 frames.
   await act(page, 'Timing of text-step-1', 'setValue', [90, 150]);
   await expect.poll(() => scene(page)).toContain('animation-delay: 3s');
-  await act(page, 'Toggle text-step-1 properties', 'press');
-  await expect(
-    page.getByRole('button', { name: 'Seek text-step-1 opacity keyframe at frame 99' }),
-  ).toBeVisible();
+  await expect(opacityKey(135)).toBeVisible();
 
   const text = await scene(page);
   const rule = /#text-step-1 \{([^}]*)\}/.exec(text)?.[1] ?? '';
@@ -1434,10 +1445,10 @@ test('handles resize the selected layer, a drag moves it, and Inspector names sc
 
   // An animated position takes a keyframe at the playhead instead of a declaration.
   await act(page, 'Scene frame', 'setValue', 250);
-  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Toggle text-label-1 properties', 'press');
+  await act(page, 'Key text-label-1 position', 'press');
   await act(page, 'Scene frame', 'setValue', 280);
   await grab(0, 30 * css);
-  await act(page, 'Toggle text-label-1 properties', 'press');
   await expect(
     page.getByRole('button', { name: 'Seek text-label-1 position keyframe at frame 280' }),
   ).toBeVisible();
@@ -1484,15 +1495,18 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
   };
   // A scale keyed around the corner pivot is refused before the scene changes.
   await act(page, 'Scene frame', 'setValue', 250);
-  await act(page, 'Add scale keyframe', 'press');
+  await act(page, 'Toggle shape-box-2 properties', 'press');
+  await act(page, 'Key shape-box-2 scale', 'press');
   const keyed = await scene(page);
   await act(page, 'Layer scale', 'setValue', 150);
   expect(await scene(page)).toBe(keyed);
   await expect(page.getByText('Scale is animated around another pivot')).toBeVisible();
-  await act(page, 'Remove scale keyframe', 'press');
+  await page
+    .getByRole('button', { name: 'Seek shape-box-2 scale keyframe at frame 250' })
+    .press('Delete');
 
   // 100 to 200% grows about the visible centre, at every keyed frame, whatever the scene's pivot.
-  await act(page, 'Add position keyframe', 'press');
+  await act(page, 'Key shape-box-2 position', 'press');
   await act(page, 'Scene frame', 'setValue', 280);
   await act(page, 'Layer X', 'setValue', 900);
   const centres = async () => {
@@ -1546,12 +1560,12 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
 
   // With position and scale keyed, x and scale write keys at the playhead and show the keyed values.
   await act(page, 'Scene frame', 'setValue', 250);
-  await act(page, 'Add position keyframe', 'press');
-  await act(page, 'Add scale keyframe', 'press');
+  await act(page, 'Toggle shape-box-1 properties', 'press');
+  await act(page, 'Key shape-box-1 position', 'press');
+  await act(page, 'Key shape-box-1 scale', 'press');
   await act(page, 'Scene frame', 'setValue', 280);
   await act(page, 'Layer X', 'setValue', 600);
   await act(page, 'Layer scale', 'setValue', 150);
-  await act(page, 'Toggle shape-box-1 properties', 'press');
   for (const lane of ['position', 'scale'])
     await expect(
       page.getByRole('button', { name: `Seek shape-box-1 ${lane} keyframe at frame 280` }),

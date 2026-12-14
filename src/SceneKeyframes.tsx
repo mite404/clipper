@@ -1,14 +1,14 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { NumberInput, NumberInputControl, NumberInputGroup } from '@ui-sdk/react/number-input';
-import { graphicBehavior, SCENE_CONTROLS as C } from './agent';
-import { getNumber, getText } from './scene';
+import { SCENE_CONTROLS as C } from './agent';
+import { getText, setDecl } from './scene';
 import {
   clipOf,
   editProperty,
   propertyTracks,
   propertiesFor,
-  valuesAt,
+  laneValues,
   laneKind,
   laneName,
   setTypingRanges,
@@ -28,50 +28,76 @@ type Props = {
   onEdit: (change: (html: string) => string) => void;
 };
 
-const lanes = {
-  position: {
-    title: 'Position',
-    fields: [C.keyX, C.keyY],
-    unit: 'px',
-    add: C.addKey,
-    update: C.updateKey,
-    remove: C.removeKey,
-  },
-  scale: {
-    title: 'Scale',
-    fields: [C.keyScale],
-    unit: '%',
-    add: C.addScale,
-    update: C.updateScale,
-    remove: C.removeScale,
-  },
-  opacity: {
-    title: 'Opacity',
-    fields: [C.keyOpacity],
-    unit: '%',
-    add: C.addOpacity,
-    update: C.updateOpacity,
-    remove: C.removeOpacity,
-  },
-  reveal: {
-    title: 'Mask reveal',
-    fields: [C.keyReveal],
-    unit: '%',
-    add: C.addReveal,
-    update: C.updateReveal,
-    remove: C.removeReveal,
-  },
-  type: {
-    title: 'txt animate',
-    fields: [C.keyType],
-    unit: '%',
-    add: C.addType,
-    update: C.updateType,
-    remove: C.removeType,
-  },
+const titles = {
+  position: 'Position',
+  scale: 'Scale',
+  opacity: 'Opacity',
+  reveal: 'Mask reveal',
+  type: 'txt animate',
 };
 
-export function SceneKeyframes({ html, layer, frame, fps, onEdit }: Props) {
+function LaneValue({
+  title,
+  name,
+  value,
+  disabled,
+  save,
+}: {
+  title: string;
+  name: string;
+  value: number;
+  disabled: boolean;
+  save: (value: number) => void;
+}) {
+  return (
+    <NumberInput
+      className="ig-param"
+      value={value}
+      min={0}
+      max={100}
+      step={1}
+      disabled={disabled}
+      format={{ maximumFractionDigits: 2, useGrouping: false }}
+      onValueChange={(next) => {
+        if (next !== null && next !== value) save(next);
+      }}
+    >
+      <span className="ig-param-label">{title.toLowerCase()}</span>
+      <NumberInputGroup className="ig-param-field">
+        <NumberInputControl aria-label={name} /> <i aria-hidden="true">%</i>
+      </NumberInputGroup>
+    </NumberInput>
+  );
+}
+
+function percentField(kind: keyof typeof titles, title: string) {
+  if (kind === 'opacity') return C.opacity;
+  if (kind === 'reveal') return C.reveal;
+  if (kind === 'type') return title;
+}
+
+function percentDeclaration(html: string, id: string, kind: string, value: number) {
+  return kind === 'opacity'
+    ? setDecl(html, `#${id}`, 'opacity', String(value / 100))
+    : setDecl(html, `#${id}`, 'clip-path', `inset(0 ${100 - value}% 0 0)`);
+}
+
+function commitPercent(
+  { layer, frame, fps, onEdit }: Props,
+  property: Property,
+  animated: boolean,
+  value: number,
+) {
+  onEdit((scene) =>
+    animated
+      ? editProperty(scene, layer.uid, property, { frame, fps, values: [value] })
+      : percentDeclaration(scene, layer.id, laneKind(property), value),
+  );
+}
+
+/** Target values not owned by Geometry, and each lane's easing and typing settings. */
+export function SceneKeyframes(props: Props) {
+  const { html, layer, frame, fps, onEdit } = props;
   const tracks = useMemo(() => propertyTracks(html).get(layer.uid), [html, layer.uid]);
   const clip = clipOf(html, layer.id, fps);
   const outside = !!clip && (frame < clip.start || frame >= clip.end);
@@ -80,52 +106,54 @@ export function SceneKeyframes({ html, layer, frame, fps, onEdit }: Props) {
   const ranges = tracks?.ranges ?? [{ id: 0, from: 0, to: count }];
   const saveRanges = (next: TypingRange[], source = 0) =>
     onEdit((scene) => setTypingRanges(scene, layer.uid, next, typingLane(source)));
+  const laneSettings = (property: Property) => ({
+    keys: tracks?.[property] ?? [],
+    curve: tracks?.curves[property] ?? ZOOM_CURVES.Linear,
+  });
   return propertiesFor(layer.id, tracks).map((property) => {
-    const keys = tracks?.[property] ?? [];
-    const curve = tracks?.curves[property] ?? ZOOM_CURVES.Linear;
-    const current = keys.find((key) => Math.round(key.time * fps) === frame);
+    const { keys, curve } = laneSettings(property);
     const kind = laneKind(property);
-    const base = baseValues(html, layer.id, kind);
-    const values = current?.values ?? valuesAt(keys, frame / fps, curve, base);
+    const value = laneValues(html, layer.id, property, frame, fps, tracks)[0]!;
     const edit = (change: Parameters<typeof editProperty>[3]) =>
       onEdit((scene) => editProperty(scene, layer.uid, property, change));
-    const controls = lanes[kind];
     const range = ranges.find((r) => typingLane(r.id) === property);
-    const title = laneName(property, tracks, controls.title);
+    const title = laneName(property, tracks, titles[kind]);
+    const field = percentField(kind, title);
+    const animated = keys.length > 0 || kind === 'type';
+    if (!field && keys.length < 2) return null;
     return (
-      <section key={property} className="ig-section ig-keyframes" aria-label={`${title} keyframes`}>
-        <h3>
-          {title} keyframes · {frame} f
-        </h3>
-        {range && <RangeBounds range={range} ranges={ranges} count={count} save={saveRanges} />}
-        <KeyFields
-          key={`${layer.uid}:${frame}:${values.join(',')}`}
-          controls={controls}
-          lane={property}
-          values={values}
-          saved={!!current}
-          outside={outside}
-          onSave={(values) => edit({ frame, fps, values })}
-        />
+      <div key={property} role="group" aria-label={title}>
+        {field && (
+          <LaneValue
+            title={title}
+            name={field}
+            value={value}
+            disabled={outside && animated}
+            save={(next) => commitPercent(props, property, animated, next)}
+          />
+        )}
         {keys.length >= 2 && (
           <RampCurve
-            label={controls.title}
+            label={title}
             curve={curve}
             onChange={(curve: ZoomCurve = ZOOM_CURVES.Smooth) => edit({ curve })}
           />
         )}
         {range && (
-          <TypingSpeed
-            keys={keys}
-            frame={frame}
-            fps={fps}
-            end={end}
-            offset={range.from}
-            count={range.to - range.from}
-            move={(from, to, values) => edit({ from, frame: to, fps, values })}
-          />
+          <>
+            <RangeBounds range={range} ranges={ranges} count={count} save={saveRanges} />
+            <TypingSpeed
+              keys={keys}
+              frame={frame}
+              fps={fps}
+              end={end}
+              offset={range.from}
+              count={range.to - range.from}
+              move={(from, to, values) => edit({ from, frame: to, fps, values })}
+            />
+          </>
         )}
-      </section>
+      </div>
     );
   });
 }
@@ -209,11 +237,6 @@ function RangeBounds({
   );
 }
 
-function baseValues(html: string, id: string, property: keyof typeof lanes) {
-  if (property === 'position') return ['left', 'top'].map((p) => getNumber(html, `#${id}`, p, 0));
-  return [property === 'opacity' ? 100 * getNumber(html, `#${id}`, 'opacity', 1) : 100];
-}
-
 type TypeKey = { time: number; values: number[] };
 
 // At a shared key, the range that begins there owns the speed control.
@@ -294,81 +317,6 @@ function TypingSpeed({
         />
         <i>char/s</i>
       </span>
-    </form>
-  );
-}
-
-function KeyFields({
-  controls,
-  lane,
-  saved,
-  outside,
-  values,
-  onSave,
-}: {
-  controls: (typeof lanes)[keyof typeof lanes];
-  /** The lane's key, which the timeline's stopwatch submits this form by. */
-  lane: Property;
-  saved: boolean;
-  outside: boolean;
-  values: number[];
-  onSave: (values: number[] | null) => void;
-}) {
-  const [draft, setDraft] = useState<(number | null)[]>(values);
-  const save = saved ? controls.update : controls.add;
-  const valid = draft.every((v): v is number => v !== null && Number.isFinite(v));
-  return (
-    <form
-      id={`key-${lane}`}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (outside) return;
-        const submitter = (event.nativeEvent as SubmitEvent).submitter;
-        if (saved && !event.currentTarget.contains(submitter)) onSave(null);
-        else if (valid) onSave(draft);
-      }}
-    >
-      {controls.fields.map((name, i) => (
-        <NumberInput
-          key={name}
-          className="ig-param"
-          value={draft[i]}
-          step={1}
-          min={controls.unit === '%' ? 0 : undefined}
-          max={controls.unit === '%' && controls.title !== 'Scale' ? 100 : undefined}
-          format={{ maximumFractionDigits: 2, useGrouping: false }}
-          onValueChange={(next) =>
-            setDraft((prev) => prev.map((v, axis) => (i === axis ? next : v)))
-          }
-        >
-          <span className="ig-param-label">{name.slice('Keyframe '.length).toLowerCase()}</span>
-          <NumberInputGroup className="ig-param-field">
-            <NumberInputControl aria-label={name} />
-            <i aria-hidden="true">{controls.unit}</i>
-          </NumberInputGroup>
-        </NumberInput>
-      ))}
-      <Button
-        className="ig-button"
-        type="submit"
-        aria-description={graphicBehavior.get(save)}
-        title={
-          outside ? 'Move the playhead inside this element’s clip to add a keyframe.' : undefined
-        }
-        disabled={!valid || outside}
-      >
-        {save}
-      </Button>
-      {saved && (
-        <Button
-          className="ig-button"
-          type="button"
-          aria-description={graphicBehavior.get(controls.remove)}
-          onClick={() => onSave(null)}
-        >
-          {controls.remove}
-        </Button>
-      )}
     </form>
   );
 }

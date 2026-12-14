@@ -5,47 +5,55 @@ import { type Property } from './scene-keyframes';
 const letters = { position: 'P', scale: 'S', opacity: 'T', reveal: 'R' };
 const mac = /Mac/.test(navigator.platform);
 
-/** Applies the After Effects key chord to the selected layer's inspector draft. */
-export function runPropertyKey(event: KeyboardEvent) {
+/** Adds a key to the selected layer using the After Effects key chord. */
+export function runPropertyKey(
+  event: KeyboardEvent,
+  add: (property: keyof typeof letters) => void,
+) {
   if (!event.altKey || event.shiftKey === mac || event.ctrlKey || event.metaKey || event.repeat)
     return;
   const target = event.target;
   if (
     target instanceof Element &&
-    target.closest('textarea,input,[contenteditable=true],[role=dialog]') &&
-    !target.closest('.ig-keyframes')
+    target.closest('textarea,input,[contenteditable=true],[role=dialog]')
   )
     return;
-  const entry = Object.entries(letters).find(([, letter]) => event.code === `Key${letter}`);
-  const form = entry && document.getElementById(`key-${entry[0]}`);
-  if (!(form instanceof HTMLFormElement)) return;
+  const property = (Object.keys(letters) as (keyof typeof letters)[]).find(
+    (key) => event.code === `Key${letters[key]}`,
+  );
+  if (!property) return;
   event.preventDefault();
-  form.requestSubmit();
+  add(property);
 }
 
-/** Submits the property's current draft, including from another expanded layer. */
+/** Adds the current lane value without replacing or removing a key. */
 export function PropertyWatch({
   id,
   property,
   name,
   keyed,
-  select,
+  outside,
+  add,
 }: {
   id: string;
   property: Property;
   name: string;
   keyed: boolean;
-  select: () => void;
+  outside: boolean;
+  add: () => void;
 }) {
   return (
     <div className="ig-property-name">
       <Button
-        type="submit"
-        form={`key-${property}`}
         aria-label={`Key ${id} ${name}`}
         aria-pressed={keyed}
-        title={`${keyed ? 'Remove' : 'Add'} ${name} keyframe${property in letters ? ` · ${mac ? 'Option' : 'Alt+Shift'}+${letters[property as keyof typeof letters]}` : ''}`}
-        onClick={select}
+        disabled={keyed || outside}
+        title={
+          keyed
+            ? `${name} keyframe already at playhead`
+            : `Add ${name} keyframe${property in letters ? ` · ${mac ? 'Option' : 'Alt+Shift'}+${letters[property as keyof typeof letters]}` : ''}`
+        }
+        onClick={add}
       >
         <Timer size={13} />
       </Button>
@@ -64,6 +72,7 @@ export function PropertyLane({
   current,
   seek,
   move,
+  remove,
 }: {
   name: string;
   id: string;
@@ -73,6 +82,7 @@ export function PropertyLane({
   current: number | null;
   seek: (frame: number) => void;
   move: (from: number, to: number, values: number[]) => void;
+  remove: (frame: number) => void;
 }) {
   const [drag, setDrag] = useState<{ from: number; at: number; x: number } | null>(null);
   const destination = (event: PointerEvent<HTMLButtonElement>, from: number) => {
@@ -94,7 +104,7 @@ export function PropertyLane({
             key={time}
             className="ig-keyframe-marker"
             aria-label={label}
-            title={`${label}; drag to retime`}
+            title={`${label}; drag to retime, Delete or Backspace to remove`}
             aria-current={current === frame ? 'time' : undefined}
             style={{ left: `${(100 * at) / frames}%` }}
             onPointerDown={(event) => {
@@ -114,6 +124,14 @@ export function PropertyLane({
               seek(to);
             }}
             onClick={() => seek(frame)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat) return;
+              event.currentTarget.closest<HTMLElement>('.ig-timeline-scroll')?.focus();
+              remove(frame);
+            }}
           >
             <span aria-hidden="true">◆</span>
           </Button>

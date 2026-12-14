@@ -18,14 +18,6 @@ import {
   NumberInputGroup,
   NumberInputScrubArea,
 } from '@ui-sdk/react/number-input';
-import {
-  Slider,
-  SliderControl,
-  SliderIndicator,
-  SliderThumb,
-  SliderTrack,
-  SliderValue,
-} from '@ui-sdk/react/slider';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
 import { SCENE_CONTROLS, errorMessage } from './agent';
 import { Choice } from './components';
@@ -292,8 +284,8 @@ function Geometry({
   const size = (side: 'width' | 'height', value: number) =>
     edit((scene) => setDecl(scene, selector, side, `${value}px`));
   const rows = [
-    ['x', SCENE_CONTROLS.x, values.x, 0, SCENE.width, (v: number) => move(0, v)],
-    ['y', SCENE_CONTROLS.y, values.y, 0, SCENE.height, (v: number) => move(1, v)],
+    ['x', SCENE_CONTROLS.x, values.x, -Infinity, Infinity, (v: number) => move(0, v)],
+    ['y', SCENE_CONTROLS.y, values.y, -Infinity, Infinity, (v: number) => move(1, v)],
     ['w', SCENE_CONTROLS.width, values.w, 40, SCENE.width * 4, (v: number) => size('width', v)],
     ['h', SCENE_CONTROLS.height, values.h, 40, SCENE.height * 4, (v: number) => size('height', v)],
   ] as const;
@@ -304,7 +296,7 @@ function Geometry({
           key={label}
           label={label}
           name={name}
-          value={Math.round(value)}
+          value={value}
           min={min}
           max={max}
           step={1}
@@ -315,7 +307,7 @@ function Geometry({
       <NumberParam
         label="scale"
         name={SCENE_CONTROLS.scale}
-        value={Math.round(scale)}
+        value={scale}
         min={5}
         max={1000}
         step={1}
@@ -377,6 +369,7 @@ function Target({
   html,
   layer,
   onEdit,
+  onKeyEdit,
   host,
   frame,
   fps,
@@ -385,6 +378,7 @@ function Target({
   html: string;
   layer: SceneLayer;
   onEdit: Edit;
+  onKeyEdit: Edit;
   host: RefObject<HTMLDivElement | null>;
   frame: number;
   fps: number;
@@ -397,9 +391,9 @@ function Target({
   const decl = (property: string, value: string) =>
     onEdit((scene) => setDecl(scene, selector, property, value));
   return (
-    <Section title="Target">
-      <label className="ig-param">
-        <span className="ig-param-label">name</span>
+    <section className="ig-section" aria-label="Target">
+      <div className="ig-param">
+        <h3>Target</h3>
         <Input
           className="ig-param-field"
           aria-label={SCENE_CONTROLS.name}
@@ -409,7 +403,7 @@ function Target({
             onEdit((scene) => setLayerLabel(scene, layer.uid, 'data-layer-name', name))
           }
         />
-      </label>
+      </div>
       <label className="ig-param">
         <span className="ig-param-label">clip color</span>
         <Input
@@ -457,23 +451,7 @@ function Target({
         onEdit={onEdit}
         onSettle={onSettle}
       />
-      <Slider
-        className="ig-param"
-        min={0}
-        max={1}
-        step={0.01}
-        value={getNumber(html, selector, 'opacity', 1)}
-        onValueChange={(next) => decl('opacity', String(next))}
-      >
-        <span className="ig-param-label">opacity</span>
-        <SliderControl className="ig-param-field">
-          <SliderTrack>
-            <SliderIndicator />
-            <SliderThumb aria-label={SCENE_CONTROLS.opacity} />
-          </SliderTrack>
-          <SliderValue />
-        </SliderControl>
-      </Slider>
+      <SceneKeyframes html={html} layer={layer} frame={frame} fps={fps} onEdit={onKeyEdit} />
       <SceneColour
         key={layer.uid}
         host={host}
@@ -481,7 +459,7 @@ function Target({
         value={getDecl(html, selector, 'color') ?? '#ffffff'}
         onChange={(next) => decl('color', next)}
       />
-    </Section>
+    </section>
   );
 }
 
@@ -590,15 +568,16 @@ export function LayerInspector({
   return (
     <>
       <Target
+        key={`target:${selected.uid}`}
         html={html}
         layer={selected}
         onEdit={onEdit}
+        onKeyEdit={onKeyEdit}
         host={host}
         frame={now}
         fps={fps}
         onSettle={onSettle}
       />
-      <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onKeyEdit} />
       <Parameters
         key={selected.uid}
         html={html}

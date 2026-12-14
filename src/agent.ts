@@ -19,28 +19,9 @@ export const SCENE_CONTROLS = {
   closeChat: 'Hide scene chat',
   dockChat: 'Dock chat in media pool',
   floatChat: 'Float scene chat',
-  keyX: 'Keyframe X',
-  keyY: 'Keyframe Y',
-  addKey: 'Add position keyframe',
-  updateKey: 'Update position keyframe',
-  removeKey: 'Remove position keyframe',
-  keyScale: 'Keyframe scale',
-  addScale: 'Add scale keyframe',
-  updateScale: 'Update scale keyframe',
-  removeScale: 'Remove scale keyframe',
-  keyOpacity: 'Keyframe opacity',
-  addOpacity: 'Add opacity keyframe',
-  updateOpacity: 'Update opacity keyframe',
-  removeOpacity: 'Remove opacity keyframe',
-  keyReveal: 'Keyframe mask reveal',
-  keyType: 'Keyframe typed percentage',
-  addType: 'Add txt animate keyframe',
-  updateType: 'Update txt animate keyframe',
-  removeType: 'Remove txt animate keyframe',
+  reveal: 'Mask reveal',
+  type: 'txt animate',
   typeCurve: 'txt animate curve',
-  addReveal: 'Add mask reveal keyframe',
-  updateReveal: 'Update mask reveal keyframe',
-  removeReveal: 'Remove mask reveal keyframe',
   revealCurve: 'Mask reveal curve',
   opacityCurve: 'Opacity curve',
   positionCurve: 'Position curve',
@@ -101,19 +82,6 @@ export const graphicBehavior = new Map<string, string>([
     SCENE_CONTROLS.exportDownload,
     'Render the selected format locally and save using the browser download location.',
   ],
-  [SCENE_CONTROLS.addKey, 'Save the X and Y position of the selected layer at the current frame.'],
-  [
-    SCENE_CONTROLS.updateKey,
-    'Replace this frame’s saved position without changing other keyframes.',
-  ],
-  [SCENE_CONTROLS.removeKey, 'Remove this position keyframe. Remaining keys still interpolate.'],
-  [SCENE_CONTROLS.addScale, 'Save the uniform scale at this frame without changing position keys.'],
-  [SCENE_CONTROLS.updateScale, 'Replace only this frame’s scale keyframe.'],
-  [SCENE_CONTROLS.removeScale, 'Remove this scale keyframe without changing position keys.'],
-  [
-    SCENE_CONTROLS.addReveal,
-    'Save how much of the layer shows at this frame, from its left edge: 0 hides it, 100 shows it all.',
-  ],
   [SCENE_CONTROLS.chat, 'Show or hide scene chat without losing the draft.'],
   [SCENE_CONTROLS.closeChat, 'Hide chat and reveal the media pool. Your draft stays in chat.'],
   [
@@ -157,11 +125,17 @@ const TIMING = 'Timing of ';
 /** The name of layer `id`'s bar on the Infographics timeline. */
 export const timingLabel = (id: string) => `${TIMING}${id}`;
 const SCENE_LABELS = new Set<string>(Object.values(SCENE_CONTROLS));
+const stopwatch =
+  /^Key \S+ (?:position|scale|opacity|mask reveal|txt animate(?: (?:empty|\d+–\d+))?)$/;
+const typingRange = /^txt animate (?:empty|\d+–\d+)(?: curve)?$/;
 const sceneControl = (label: string) =>
   SCENE_LABELS.has(label) ||
   label.startsWith(TIMING) ||
   /^Toggle .+ properties$/.test(label) ||
   /^Seek .+ keyframe at frame \d+$/.test(label);
+const targetKeyControl = (label: string, component: string, action: string) =>
+  (component === 'button' && action === 'press' && stopwatch.test(label)) ||
+  (action === 'setValue' && typingRange.test(label));
 
 // Each assistant step's args array, to the request it belongs to. The SDK queues batches and
 // awaits between steps, then hands allow the same args array, so a step is refused once its own
@@ -174,7 +148,8 @@ const bridge = createAgent({
     !owners.get(step.args)?.aborted &&
     !step.confirm &&
     (inSceneMode()
-      ? sceneControl(step.label ?? '')
+      ? sceneControl(step.label ?? '') ||
+        targetKeyControl(step.label ?? '', step.component, step.action)
       : step.component === 'clip' && ACTIONS.has(step.action)),
 });
 
@@ -183,8 +158,10 @@ function describeButtons(entries: ReturnType<typeof bridge.snapshot>) {
   if (!inSceneMode()) return entries;
   return entries.map((entry) => {
     const help =
-      (entry.component === 'button' || entry.component === 'popover') &&
-      graphicBehavior.get(entry.label ?? '');
+      entry.component === 'button' && stopwatch.test(entry.label ?? '')
+        ? 'Add the property’s current value at the playhead. An existing key is left unchanged.'
+        : (entry.component === 'button' || entry.component === 'popover') &&
+          graphicBehavior.get(entry.label ?? '');
     return help ? { ...entry, text: [...(entry.text ?? []), help] } : entry;
   });
 }

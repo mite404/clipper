@@ -33,11 +33,79 @@ async function retainHeadingEntrance(page: Page) {
     const response = await route.fetch();
     const body = (await response.text()).replace(
       '</style>',
-      '#text-heading {animation-fill-mode: forwards}</style>',
+      '#text-heading {animation-fill-mode: forwards; transform-origin: center}</style>',
     );
     await route.fulfill({ response, body });
   });
 }
+
+test('Target follows every geometric lane and only the focused diamond takes Delete', async ({
+  page,
+}) => {
+  await page.route('**/scenes/agent-flow.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<style>.scene {position:relative;width:1920px;height:1080px}
+    #shape-box {position:absolute;width:300px;height:180px;background:teal; left:500px;top:220px;scale:2;opacity:.8;clip-path:inset(0 20% 0 0);animation:motion 2s linear both}
+    @keyframes motion {from {left:100px;top:60px;scale:1;opacity:.2;clip-path:inset(0 80% 0 0)}}</style>
+    <main class="scene" data-duration="4"><div id="shape-box"></div></main>`,
+    }),
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  await act(page, 'Toggle shape-box properties', 'press');
+  await act(page, 'Scene frame', 'setValue', 30);
+  const target = page.getByRole('region', { name: 'Target', exact: true });
+  const layer = page.locator('canvas #shape-box');
+  for (const [name, value, property, css] of [
+    ['Layer X', '300', 'left', '300px'],
+    ['Layer Y', '140', 'top', '140px'],
+    ['Layer scale', '150', 'scale', '1.5'],
+    ['Layer opacity', '50', 'opacity', '0.5'],
+    ['Mask reveal', '50', 'clip-path', 'inset(0px 50% 0px 0px)'],
+  ] as const) {
+    await expect(target.getByRole('textbox', { name, exact: true })).toHaveValue(value);
+    await expect(layer).toHaveCSS(property, css);
+  }
+  await expect(page.getByRole('button', { name: /^(Add|Update|Remove) .* keyframe$/ })).toHaveCount(
+    0,
+  );
+  const stopwatch = page.getByRole('button', { name: 'Key shape-box position', exact: true });
+  await act(page, 'Key shape-box position', 'press');
+  await expect(stopwatch).toBeDisabled();
+  const refused = await page.evaluate(async () => {
+    const { clipperAgent } = window as unknown as {
+      clipperAgent: { act(input: unknown): Promise<{ ok: boolean; error?: { message: string } }> };
+    };
+    return clipperAgent.act({ steps: [{ ref: 'Remove slide Slide 1', action: 'press' }] });
+  });
+  expect(refused.ok).toBe(false);
+  expect(refused.error?.message).toContain('app refused press');
+  const marker = (frame: number) =>
+    page.getByRole('button', {
+      name: `Seek shape-box position keyframe at frame ${frame}`,
+      exact: true,
+    });
+  await marker(30).click();
+  const name = target.getByLabel('Layer name');
+  await name.fill('Box!');
+  await name.press('End');
+  await name.press('Backspace');
+  await expect(name).toHaveValue('Box');
+  await expect(marker(30)).toBeVisible();
+  await marker(30).click();
+  await page.keyboard.press('Delete');
+  await expect(marker(30)).toHaveCount(0);
+  await expect(marker(0)).toBeVisible();
+  await expect(marker(60)).toBeVisible();
+  await expect(layer).toHaveCount(1);
+  await act(page, 'Undo layer action', 'press');
+  await expect(marker(30)).toBeVisible();
+  await marker(30).click();
+  await page.keyboard.press('Backspace');
+  await expect(marker(30)).toHaveCount(0);
+});
 
 test('position and scale keep independent keys and curves in the editor and portable slide', async ({
   page,
@@ -48,6 +116,7 @@ test('position and scale keep independent keys and curves in the editor and port
   await act(page, 'New slide', 'press');
   const layer = page.locator('canvas #text-heading');
   await layer.click();
+  await act(page, 'Toggle text-heading properties', 'press');
   const seek = (frame: number) => act(page, 'Scene frame', 'setValue', frame);
   for (const [frame, x, y] of [
     [0, 40, -10],
@@ -55,9 +124,9 @@ test('position and scale keep independent keys and curves in the editor and port
     [90, 80, 210],
   ] as const) {
     await seek(frame);
-    await act(page, 'Keyframe X', 'setValue', x);
-    await act(page, 'Keyframe Y', 'setValue', y);
-    await act(page, 'Add position keyframe', 'press');
+    await act(page, 'Key text-heading position', 'press');
+    await act(page, 'Layer X', 'setValue', x);
+    await act(page, 'Layer Y', 'setValue', y);
   }
   await seek(15);
   await expect(layer).toHaveCSS('left', '120px');
@@ -74,8 +143,8 @@ test('position and scale keep independent keys and curves in the editor and port
     [75, 200],
   ] as const) {
     await seek(frame);
-    await act(page, 'Keyframe scale', 'setValue', scale);
-    await act(page, 'Add scale keyframe', 'press');
+    await act(page, 'Key text-heading scale', 'press');
+    await act(page, 'Layer scale', 'setValue', scale);
   }
   await seek(30);
   await expect(layer).toHaveCSS('scale', '0.875');
@@ -85,7 +154,7 @@ test('position and scale keep independent keys and curves in the editor and port
   const easedLeft = await layer.evaluate((el) => parseFloat(getComputedStyle(el).left));
   expect(easedLeft).toBeCloseTo(49.97, 0);
   await expect
-    .poll(async () => Number(await page.getByLabel('Keyframe X', { exact: true }).inputValue()))
+    .poll(async () => Number(await page.getByLabel('Layer X', { exact: true }).inputValue()))
     .toBeCloseTo(easedLeft, 1);
   await act(page, 'Scale curve', 'setValue', 'Smooth');
   await seek(30);
@@ -111,10 +180,9 @@ test('position and scale keep independent keys and curves in the editor and port
   await expect(page.locator('.ig-timecode')).toHaveText('00:01:00');
   await expect(layer).toHaveCSS('scale', '0.734375');
   await act(page, 'Position curve', 'setValue', 'Linear');
-  await act(page, 'Keyframe X', 'setValue', 320);
-  await act(page, 'Update position keyframe', 'press');
+  await act(page, 'Layer X', 'setValue', 320);
   await expect(layer).toHaveCSS('left', '320px');
-  await act(page, 'Remove position keyframe', 'press');
+  await marker.press('Delete');
   await expect(marker).toHaveCount(0);
   await seek(45);
   await expect(layer).toHaveCSS('left', '60px');
@@ -139,17 +207,20 @@ test('position and scale keep independent keys and curves in the editor and port
   await standalone.close();
 
   for (const frame of [0, 90]) {
-    await act(page, `Seek text-heading position keyframe at frame ${frame}`, 'press');
-    await act(page, 'Remove position keyframe', 'press');
+    await page
+      .getByRole('button', {
+        name: `Seek text-heading position keyframe at frame ${frame}`,
+        exact: true,
+      })
+      .press('Delete');
   }
   await expect(layer).toHaveCSS('left', '160px');
   await expect(layer).toHaveCSS('top', '160px');
   await expect(layer).toHaveCSS('animation-name', 'clipper-clip, rise');
   await scaleMarker.press('Enter');
-  await act(page, 'Keyframe scale', 'setValue', 80);
-  await act(page, 'Update scale keyframe', 'press');
+  await act(page, 'Layer scale', 'setValue', 80);
   await expect(layer).toHaveCSS('scale', '0.8');
-  await act(page, 'Remove scale keyframe', 'press');
+  await scaleMarker.press('Delete');
   await expect(scaleMarker).toHaveCount(0);
   await expect(layer).toHaveCSS('scale', '2');
 });
@@ -165,11 +236,12 @@ test('stopwatch and shortcuts key opacity; dragging its diamond retimes only the
   const layer = page.locator('canvas #text-heading');
   const seek = (frame: number) => act(page, 'Scene frame', 'setValue', frame);
   await seek(30);
-  await act(page, 'Keyframe opacity', 'setValue', 20);
   await page.getByRole('button', { name: 'Key text-heading opacity' }).click();
+  await act(page, 'Layer opacity', 'setValue', 20);
   await seek(90);
-  await act(page, 'Keyframe opacity', 'setValue', 80);
-  await page.getByLabel('Keyframe opacity', { exact: true }).press('Alt+Shift+KeyT');
+  await page.getByRole('button', { name: 'Key text-heading opacity' }).press('Alt+Shift+KeyT');
+  await act(page, 'Layer opacity', 'setValue', 80);
+  await page.getByRole('button', { name: 'Toggle text-heading properties' }).focus();
   await page.keyboard.press('Alt+Shift+KeyS');
   await seek(60);
   await expect(layer).toHaveCSS('opacity', '0.5');
@@ -221,11 +293,12 @@ test('scale edits keep the linear keys of a slide saved by the position-only edi
   await expect(square).toHaveCSS('left', '140px');
   await expect(page.getByRole('combobox', { name: 'Position curve' })).toContainText('Linear');
   await expect(page.getByRole('combobox', { name: 'Scale curve' })).toHaveCount(0);
-  await act(page, 'Keyframe scale', 'setValue', 160);
-  await act(page, 'Add scale keyframe', 'press');
+  await act(page, 'Toggle square properties', 'press');
+  await act(page, 'Key square scale', 'press');
+  await act(page, 'Layer scale', 'setValue', 160);
   await expect(square).toHaveCSS('scale', '1.6');
   await expect(square).toHaveCSS('left', '140px');
-  await act(page, 'Remove scale keyframe', 'press');
+  await page.getByRole('button', { name: 'Seek square scale keyframe at frame 6' }).press('Delete');
   await expect(square).toHaveCSS('scale', 'none');
   await expect(square).toHaveCSS('left', '140px');
 });
@@ -321,7 +394,7 @@ test('typed text holds its layout, retimes by characters per second and exports 
     ).toBeVisible();
   await seek(4);
   await expect(
-    page.getByRole('button', { name: 'Add txt animate keyframe', exact: true }),
+    page.getByRole('button', { name: 'Key text-heading txt animate', exact: true }),
   ).toBeDisabled();
   await act(page, 'Toggle shape-box-1 properties', 'press');
   await expect(
@@ -343,7 +416,7 @@ test('two character ranges type simultaneously with independent keys and visible
   await act(page, 'New slide', 'press');
   await act(page, 'Toggle text-heading properties', 'press');
   await page.getByRole('button', { name: 'Add typing range' }).click({ timeout: 3000 });
-  const first = page.getByRole('region', { name: 'txt animate 1–5 keyframes' });
+  const first = page.getByRole('group', { name: 'txt animate 1–5', exact: true });
   await first.getByLabel('Last character').fill('4');
   await first.getByLabel('Last character').press('Enter');
   const seek = (frame: number) => act(page, 'Scene frame', 'setValue', frame);
@@ -358,7 +431,11 @@ test('two character ranges type simultaneously with independent keys and visible
   await expect.poll(drawn).toBe(':');
   await seek(6);
   await expect.poll(drawn).toBe('AB:EF');
-  const second = page.getByRole('region', { name: 'txt animate 6–10 keyframes' });
+  const firstValue = page.getByRole('textbox', { name: 'txt animate 1–4', exact: true });
+  const secondValue = page.getByRole('textbox', { name: 'txt animate 6–10', exact: true });
+  await expect(firstValue).toHaveValue('50');
+  await expect(secondValue).toHaveValue('50');
+  const second = page.getByRole('group', { name: 'txt animate 6–10', exact: true });
   const speed = second.getByLabel('Characters per second');
   await speed.fill('25');
   await speed.press('Enter');
@@ -369,6 +446,8 @@ test('two character ranges type simultaneously with independent keys and visible
     }),
   ).toBeVisible();
   await expect.poll(drawn).toBe('AB:EFGHI');
+  await expect(firstValue).toHaveValue('50');
+  await expect(secondValue).toHaveValue('100');
   const downloaded = page.waitForEvent('download');
   await act(page, 'Download slide .html', 'press');
   const file = await readFile((await (await downloaded).path())!, 'utf8');
@@ -413,17 +492,18 @@ test('a MOV contains both interpolated position and scale on the middle frame', 
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
   await page.locator('canvas #square').click();
+  await act(page, 'Toggle square properties', 'press');
   for (const [frame, x] of [
     [0, 100],
     [2, 500],
   ] as const) {
     await act(page, 'Scene frame', 'setValue', frame);
-    await act(page, 'Keyframe X', 'setValue', x);
-    await act(page, 'Add position keyframe', 'press');
-    await act(page, 'Keyframe scale', 'setValue', frame === 0 ? 100 : 300);
-    await act(page, 'Add scale keyframe', 'press');
-    await act(page, 'Keyframe opacity', 'setValue', frame === 0 ? 0 : 100);
-    await act(page, 'Add opacity keyframe', 'press');
+    await act(page, 'Key square position', 'press');
+    await act(page, 'Layer X', 'setValue', x);
+    await act(page, 'Key square scale', 'press');
+    await act(page, 'Layer scale', 'setValue', frame === 0 ? 100 : 300);
+    await act(page, 'Key square opacity', 'press');
+    await act(page, 'Layer opacity', 'setValue', frame === 0 ? 0 : 100);
   }
   await act(page, 'Export slide', 'press');
   const downloaded = page.waitForEvent('download');

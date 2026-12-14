@@ -36,7 +36,16 @@ import {
 import { Toggle } from '@ui-sdk/react/toggle';
 import { SCENE_CONTROLS, timingLabel } from './agent';
 import { getTiming } from './scene';
-import { propertiesFor, propertyTracks, editProperty, setClip, laneName } from './scene-keyframes';
+import {
+  clipOf,
+  propertiesFor,
+  propertyTracks,
+  editProperty,
+  setClip,
+  laneName,
+  laneValues,
+  type Property,
+} from './scene-keyframes';
 import { PropertyLane, PropertyWatch, runPropertyKey } from './ScenePropertyLane';
 import type { Layer, usePlayback } from './scene-stage';
 import { runTimelineZoomKey, TimelineScale, useTimelineScale } from './Timeline';
@@ -194,9 +203,6 @@ function ScenePlay({
 
 // The keyframe chords act on the selected layer from anywhere on the page, so they wait while the
 // composition is on show (desktop fullscreen or a phone's full-screen panel).
-const propertyKey = (event: KeyboardEvent) =>
-  document.querySelector(':fullscreen, [data-full]') || runPropertyKey(event);
-
 function PlaybackRange({ start, end, frames }: Window & { frames: number }) {
   if (start === 0 && end === frames - 1) return null;
   return (
@@ -254,17 +260,34 @@ export function SceneTimeline({
   const seconds = frames / nominal;
   const display = useTimelineScale(seconds, nominal, 'fit');
   const { scale, zoom, viewport, label, playhead, visible, minScale, maxScale } = display;
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const tracks = useMemo(() => propertyTracks(html), [html]);
+  const keyed = (uid: string, property: Property) =>
+    !!tracks.get(uid)?.[property]?.some((key) => Math.round(key.time * fps) === now);
+  const outside = (id: string) => {
+    const clip = clipOf(html, id, fps);
+    return !!clip && (now < clip.start || now >= clip.end);
+  };
+  const add = (layer: Layer, property: Property) => {
+    if (keyed(layer.uid, property) || outside(layer.id)) return;
+    const values = laneValues(html, layer.id, property, now, fps, tracks.get(layer.uid));
+    onSelect(layer.uid);
+    onEdit((scene) => editProperty(scene, layer.uid, property, { frame: now, fps, values }));
+  };
   const keydown = useEffectEvent((event: KeyboardEvent) => {
-    propertyKey(event);
+    if (!document.querySelector(':fullscreen, [data-full]')) {
+      runPropertyKey(event, (property) => {
+        const layer = layers.find((layer) => layer.uid === selected);
+        if (layer) add(layer, property);
+      });
+    }
     runTimelineZoomKey(event, zoom);
   });
   useEffect(() => {
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   }, []);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [snap, setSnap] = useState(true);
-  const tracks = useMemo(() => propertyTracks(html), [html]);
   const toggle = (uid: string) => {
     onSelect(uid);
     setExpanded((previous) => {
@@ -367,12 +390,9 @@ export function SceneTimeline({
                   id={layer.id}
                   property={property}
                   name={laneName(property, tracks.get(layer.uid))}
-                  keyed={
-                    !!tracks
-                      .get(layer.uid)
-                      ?.[property]?.some((k) => Math.round(k.time * fps) === now)
-                  }
-                  select={() => flushSync(() => onSelect(layer.uid))}
+                  keyed={keyed(layer.uid, property)}
+                  outside={outside(layer.id)}
+                  add={() => add(layer, property)}
                 />
               ))}
             </div>
@@ -411,6 +431,11 @@ export function SceneTimeline({
                   move={(from, frame, values) =>
                     onEdit((scene) =>
                       editProperty(scene, layer.uid, property, { from, frame, values, fps }),
+                    )
+                  }
+                  remove={(frame) =>
+                    onEdit((scene) =>
+                      editProperty(scene, layer.uid, property, { frame, fps, values: null }),
                     )
                   }
                   keys={tracks.get(layer.uid)?.[property] ?? []}
