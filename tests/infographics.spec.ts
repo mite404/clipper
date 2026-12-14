@@ -1329,7 +1329,7 @@ test('brightness reads any syntax, keeps other filters, shows under a gradient a
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
   const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
     '#shape-box-1 {',
-    `#shape-box-1 {\n        background: linear-gradient(#0008, #0008), url("${still}") center / cover;\n        filter: blur(2px) brightness(1.2);`,
+    `#shape-box-1 {\n        background: linear-gradient(#0008, #0008), url("${still}") center / cover;\n        filter: blur(2px) brightness(calc(100% + 20%));`,
   );
   await page.goto('/?agent-test');
   await page.getByRole('radio', { name: 'Infographics' }).click();

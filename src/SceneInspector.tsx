@@ -1,6 +1,8 @@
 // The Infographics inspector: the selected layer's rule as controls, then export and the slide's
 // file. Every control is a ui-sdk part named from SCENE_CONTROLS, so an agent can run each one.
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { tokenize } from '@csstools/css-tokenizer';
+import { isFunctionNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
 import { Button } from '@ui-sdk/react/button';
 import { toast } from '@ui-sdk/react/toast';
 import { SlideExportDialog } from './SlideExportDialog';
@@ -160,19 +162,36 @@ function NumberParam({
   );
 }
 
-// brightness() in a filter, as a percent: 1.2 and 120% both read 120.
-function brightnessOf(filter = '') {
-  const found = /brightness\(\s*([\d.]+)(%?)\s*\)/i.exec(filter);
-  return found ? Number(found[1]) * (found[2] ? 1 : 100) : 100;
+// brightness() as a percent, as the browser resolves it, so calc() and numbers read right. The
+// layer's own filter is resolved on a probe, since the stage redraws after this render.
+function brightnessOf(filter: string | undefined, shown: Element | null | undefined) {
+  const probe = document.createElement('span');
+  document.body.append(probe);
+  probe.style.filter = filter ?? '';
+  const resolved = filter
+    ? getComputedStyle(probe).filter
+    : shown
+      ? getComputedStyle(shown).filter
+      : '';
+  probe.remove();
+  const found = /brightness\(([\d.]+)\)/.exec(resolved);
+  return found ? Math.round(Number(found[1]) * 100) : 100;
 }
 
-// `filter` with its brightness() set to `percent`, keeping every other function in it.
+// `filter` with its whole brightness() function set to `percent`, keeping every other function.
 function withBrightness(filter: string | undefined, percent: number) {
   const next = `brightness(${percent}%)`;
   if (!filter || filter === 'none') return next;
-  return /brightness\(/i.test(filter)
-    ? filter.replace(/brightness\([^)]*\)/i, next)
-    : `${filter} ${next}`;
+  let found = false;
+  const text = parseListOfComponentValues(tokenize({ css: filter }))
+    .map((node) => {
+      if (!isFunctionNode(node) || node.getName().toLowerCase() !== 'brightness')
+        return node.toString();
+      found = true;
+      return next;
+    })
+    .join('');
+  return found ? text : `${text} ${next}`;
 }
 
 // What the geometry rows show at `frame`: an animated lane's value there, else the declaration.
@@ -309,7 +328,7 @@ function Geometry({
         <NumberParam
           label="brightness"
           name={SCENE_CONTROLS.brightness}
-          value={brightnessOf(getDecl(html, selector, 'filter'))}
+          value={brightnessOf(getDecl(html, selector, 'filter'), shown)}
           min={0}
           max={200}
           step={1}
