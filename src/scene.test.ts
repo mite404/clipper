@@ -125,6 +125,8 @@ describe('scene css stays local', () => {
       `.p { background: url("${escaped}"); }`,
       '.p { background: url("data:image/svg+xml,<svg onload=x>"); }',
       'url(data:image/gif;base64,R0lG)'.replace('data:', 'd\\61ta:'),
+      `<img src="data:image/gif;base64,${'R0lGOD'.repeat(12)}\n  R0lG">`,
+      `.p { background: url(\n  "data:image/png;base64,iVBORw0KGgo\n  AAAA"); }`,
     ])
       expect(() => withoutStills(text)).toThrow(/Nothing was sent/);
   });

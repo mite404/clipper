@@ -290,12 +290,17 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
   doc.querySelector('.scene')?.setAttribute('data-fps', rate);
   const prior = new Map(previous.map((layer) => [layer.id, layer]));
   const seen = new Set<string>();
+  const uids = new Set<string>();
   for (const el of doc.querySelectorAll('.scene [id]')) {
     if (seen.has(el.id))
       throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
     seen.add(el.id);
     // An explicitly empty identity starts a new layer even if it reuses a CSS selector.
     identifyLayer(el, el.getAttribute('data-layer-id') === '' ? undefined : prior.get(el.id));
+    const uid = el.getAttribute('data-layer-id')!;
+    if (uids.has(uid))
+      throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
+    uids.add(uid);
   }
   return convertEntrances(doc, serialize(doc));
 }

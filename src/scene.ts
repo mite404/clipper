@@ -127,10 +127,12 @@ export function withoutStills(text: string) {
   if (media.some((url) => !/;base64,/i.test(url))) refuse();
   const stills: string[] = [];
   // A data: URL, or any long encoded run, which also catches a payload behind an escaped prefix.
-  const short = text.replace(
-    /data:[^\s"'()\\<>]+|[a-z\d+/=%]{64,}/gi,
-    (found) => `clipper-still-${stills.push(found)}`,
-  );
+  const short = text.replace(/data:[^\s"'()\\<>]+|[a-z\d+/=%]{64,}/gi, (found, at: number) => {
+    // A data: URL must end at its closing quote, bracket or tag; one wrapped over lines would
+    // leave its continuation in the prompt.
+    if (/^data:/i.test(found) && !/^["')>]?$/.test(text.charAt(at + found.length))) refuse();
+    return `clipper-still-${stills.push(found)}`;
+  });
   if (/;base64,/i.test(short)) refuse();
   const restore = (reply: string) =>
     reply.replace(/clipper-still-(\d+)/g, (name, n: string) => stills[Number(n) - 1] ?? name);

@@ -800,6 +800,13 @@ test('an opened slide keeps its layers and cadence, and no media reaches the mod
   expect(reopened).toContain('data-fps="24"');
   expect(reopened).not.toMatch(/http-equiv|Fonts embedded by Clipper/);
   await expect(page.getByText('Not shown in preview', { exact: false })).toHaveCount(0);
+
+  // Two layers claiming one identity would share keyframes and Inspector edits: refused.
+  const [first] = ids(packed);
+  const shared = packed.replace(/(data-layer-id=")[^"]+/g, `$1${first}`);
+  await openFile('Shared.html', shared);
+  await expect(page.getByText(/Conflicting layer identity/).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit slide Shared' })).toHaveCount(0);
 });
 
 test('a lossy prompt reply is refused without changing the scene or its history', async ({
