@@ -9,7 +9,7 @@ import { SlideExportDialog } from './SlideExportDialog';
 import type { Slide } from './slides';
 import { SceneColour } from './SceneColour';
 import { SceneKeyframes } from './SceneKeyframes';
-import { centreOrigin, keyedAt, keyOrDecl, measure } from './SceneHandles';
+import { centreOrigin, keyedAt, keyOrDecl, measure, pivotLocked } from './SceneHandles';
 import { clipOf, setClip } from './scene-keyframes';
 import { Input } from '@ui-sdk/react/input';
 import {
@@ -243,7 +243,7 @@ function moveTo(
 function Geometry({
   html,
   layer,
-  shown,
+  host,
   frame,
   fps,
   onEdit,
@@ -251,14 +251,18 @@ function Geometry({
 }: {
   html: string;
   layer: SceneLayer;
-  /** The layer on the stage, for sizes the scene leaves to its classes or content. */
-  shown: Element | null | undefined;
+  /** The stage, for sizes the scene leaves to its classes or content. */
+  host: RefObject<HTMLDivElement | null>;
   frame: number;
   fps: number;
   onEdit: Edit;
   onSettle?: Settle;
 }) {
   const selector = `#${layer.id}`;
+  // Looked up again on each edit: the stage redraws, so an element from this render can be stale.
+  const find = () =>
+    host.current?.shadowRoot?.getElementById(layer.id) as HTMLElement | null | undefined;
+  const shown = find();
   const start = useRef<string | null>(null); // → the scene before this interaction's first edit
   const edit = (change: (scene: string) => string) => {
     start.current ??= html;
@@ -310,18 +314,25 @@ function Geometry({
         max={1000}
         step={1}
         unit="%"
-        onChange={(value) =>
+        onChange={(value) => {
+          const el = find();
+          if (el && pivotLocked(html, layer, el)) {
+            toast.error('Scale is keyed around another pivot, so it cannot grow from the centre.', {
+              id: 'scale-pivot',
+            });
+            return;
+          }
           edit((scene) =>
             keyOrDecl(
-              shown?.isConnected ? centreOrigin(scene, layer, shown as HTMLElement, fps) : scene,
+              el ? centreOrigin(scene, layer, el, fps) : scene,
               layer,
               'scale',
               [value],
               frame,
               fps,
             ),
-          )
-        }
+          );
+        }}
         onCommit={settle}
       />
       {picture && (
@@ -369,8 +380,6 @@ function Target({
 }) {
   const { id } = layer;
   const selector = `#${id}`;
-  // A size the scene leaves to its classes or content reads from the stage.
-  const shown = host.current?.shadowRoot?.getElementById(id);
   const text = getText(html, id);
   const font = firstFamily(getDecl(html, selector, 'font-family')) ?? INHERIT;
   const decl = (property: string, value: string) =>
@@ -430,7 +439,7 @@ function Target({
       <Geometry
         html={html}
         layer={layer}
-        shown={shown}
+        host={host}
         frame={frame}
         fps={fps}
         onEdit={onEdit}

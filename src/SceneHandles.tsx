@@ -119,6 +119,15 @@ export function keyedAt(
  * position key included, so the layer stays where it shows on the stage. Scale then grows from
  * the centre. `el` is the layer on the stage at `frame`.
  */
+const centred = (scene: string, id: string, el: HTMLElement) => {
+  const { ox, oy } = measure(el);
+  return getDecl(scene, `#${id}`, 'transform-origin') === 'center' || (ox === 0.5 && oy === 0.5);
+};
+
+/** Keyed scale around another pivot: one position shift cannot keep every keyed frame in place. */
+export const pivotLocked = (scene: string, layer: Pick<Layer, 'id' | 'uid'>, el: HTMLElement) =>
+  !centred(scene, layer.id, el) && !!propertyTracks(scene).get(layer.uid)?.scale.length;
+
 export function centreOrigin(
   scene: string,
   layer: Pick<Layer, 'id' | 'uid'>,
@@ -126,9 +135,7 @@ export function centreOrigin(
   fps: number,
 ) {
   const selector = `#${layer.id}`;
-  const { ox, oy } = measure(el);
-  if (getDecl(scene, selector, 'transform-origin') === 'center' || (ox === 0.5 && oy === 0.5))
-    return scene;
+  if (centred(scene, layer.id, el)) return scene;
   const centre = () => {
     const b = el.getBoundingClientRect();
     return [b.left + b.width / 2, b.top + b.height / 2] as const;
@@ -142,8 +149,7 @@ export function centreOrigin(
   const dx = Math.round((x0 - x1) * k * 10) / 10,
     dy = Math.round((y0 - y1) * k * 10) / 10;
   let next = setDecl(scene, selector, 'transform-origin', 'center');
-  // ponytail: one shift for every key holds while scale and rotation are not keyed; a keyed scale
-  // would need the shift worked out per key.
+  // One shift fits every frame because scale is unkeyed here; pivotLocked refuses the keyed case.
   const keys = propertyTracks(next).get(layer.uid)?.position ?? [];
   for (const { time, values } of keys)
     next = editProperty(next, layer.uid, 'position', {

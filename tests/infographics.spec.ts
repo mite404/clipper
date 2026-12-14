@@ -1199,8 +1199,16 @@ test('Inspector geometry follows keyframes and the scene pivot, scrubs undo in o
     const b = (await square.boundingBox())!;
     return [b.x + b.width / 2, b.y + b.height / 2];
   };
-  // 100 to 200% grows about the visible centre, at every keyed frame, whatever the scene's pivot.
+  // A scale keyed around the corner pivot is refused before the scene changes.
   await act(page, 'Scene frame', 'setValue', 250);
+  await act(page, 'Add scale keyframe', 'press');
+  const keyed = await scene(page);
+  await act(page, 'Layer scale', 'setValue', 150);
+  expect(await scene(page)).toBe(keyed);
+  await expect(page.getByText('Scale is keyed around another pivot')).toBeVisible();
+  await act(page, 'Remove scale keyframe', 'press');
+
+  // 100 to 200% grows about the visible centre, at every keyed frame, whatever the scene's pivot.
   await act(page, 'Add position keyframe', 'press');
   await act(page, 'Scene frame', 'setValue', 280);
   await act(page, 'Layer X', 'setValue', 900);
