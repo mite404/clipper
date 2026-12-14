@@ -47,7 +47,7 @@ import {
   useStage,
 } from './scene-stage';
 import type { Slide, Slides } from './slides';
-import './infographics.css';
+import './infographics-mode.css';
 
 type Model = { baseUrl: string; model: string; key: string };
 type Reference = { uid: string; id: string; name: string; frame: number; fps: number };
