@@ -160,6 +160,21 @@ function NumberParam({
   );
 }
 
+// brightness() in a filter, as a percent: 1.2 and 120% both read 120.
+function brightnessOf(filter = '') {
+  const found = /brightness\(\s*([\d.]+)(%?)\s*\)/i.exec(filter);
+  return found ? Number(found[1]) * (found[2] ? 1 : 100) : 100;
+}
+
+// `filter` with its brightness() set to `percent`, keeping every other function in it.
+function withBrightness(filter: string | undefined, percent: number) {
+  const next = `brightness(${percent}%)`;
+  if (!filter || filter === 'none') return next;
+  return /brightness\(/i.test(filter)
+    ? filter.replace(/brightness\([^)]*\)/i, next)
+    : `${filter} ${next}`;
+}
+
 // What the geometry rows show at `frame`: an animated lane's value there, else the declaration.
 function geometry(
   html: string,
@@ -209,7 +224,7 @@ function moveTo(
 function Geometry({
   html,
   layer,
-  laid,
+  shown,
   frame,
   fps,
   onEdit,
@@ -217,7 +232,8 @@ function Geometry({
 }: {
   html: string;
   layer: SceneLayer;
-  laid: ReturnType<typeof measure> | undefined;
+  /** The layer on the stage, for sizes the scene leaves to its classes or content. */
+  shown: Element | null | undefined;
   frame: number;
   fps: number;
   onEdit: Edit;
@@ -233,7 +249,15 @@ function Geometry({
     if (start.current !== null) onSettle?.(start.current);
     start.current = null;
   };
-  const { position, scale, values } = geometry(html, layer, laid, frame, fps);
+  const { position, scale, values } = geometry(
+    html,
+    layer,
+    shown ? measure(shown) : undefined,
+    frame,
+    fps,
+  );
+  // Only a layer with an embedded picture in its background has a brightness.
+  const picture = !!shown && getComputedStyle(shown).backgroundImage.includes('url("data:image');
   const move = (axis: 0 | 1, value: number) =>
     edit((scene) => moveTo(scene, layer, position, axis, value, frame, fps));
   const size = (side: 'width' | 'height', value: number) =>
@@ -270,35 +294,29 @@ function Geometry({
         onChange={(value) => edit((scene) => keyOrDecl(scene, layer, 'scale', [value], frame, fps))}
         onCommit={settle}
       />
+      {picture && (
+        <NumberParam
+          label="brightness"
+          name={SCENE_CONTROLS.brightness}
+          value={brightnessOf(getDecl(html, selector, 'filter'))}
+          min={0}
+          max={200}
+          step={1}
+          unit="%"
+          onChange={(value) =>
+            edit((scene) =>
+              setDecl(
+                scene,
+                selector,
+                'filter',
+                withBrightness(getDecl(scene, selector, 'filter'), value),
+              ),
+            )
+          }
+          onCommit={settle}
+        />
+      )}
     </>
-  );
-}
-
-// Brightness, only for a layer whose background is an embedded picture.
-function Brightness({
-  html,
-  selector,
-  layer,
-  onChange,
-}: {
-  html: string;
-  selector: string;
-  layer: Element | null | undefined;
-  onChange: (filter: string) => void;
-}) {
-  if (!layer || !getComputedStyle(layer).backgroundImage.startsWith('url("data:image')) return null;
-  const value = /brightness\(\s*([\d.]+)%/.exec(getDecl(html, selector, 'filter') ?? '')?.[1];
-  return (
-    <NumberParam
-      label="brightness"
-      name={SCENE_CONTROLS.brightness}
-      value={Number(value ?? 100)}
-      min={0}
-      max={200}
-      step={1}
-      unit="%"
-      onChange={(next) => onChange(`brightness(${next}%)`)}
-    />
   );
 }
 
@@ -323,7 +341,6 @@ function Target({
   const selector = `#${id}`;
   // A size the scene leaves to its classes or content reads from the stage.
   const shown = host.current?.shadowRoot?.getElementById(id);
-  const laid = shown ? measure(shown) : undefined;
   const text = getText(html, id);
   const font = firstFamily(getDecl(html, selector, 'font-family')) ?? INHERIT;
   const decl = (property: string, value: string) =>
@@ -383,17 +400,11 @@ function Target({
       <Geometry
         html={html}
         layer={layer}
-        laid={laid}
+        shown={shown}
         frame={frame}
         fps={fps}
         onEdit={onEdit}
         onSettle={onSettle}
-      />
-      <Brightness
-        html={html}
-        selector={selector}
-        layer={shown}
-        onChange={(v) => decl('filter', v)}
       />
       <Slider
         className="ig-param"

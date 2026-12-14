@@ -1294,3 +1294,51 @@ test('a picture layer has a brightness row that filters the stage, and other lay
   );
   await expect(brightness).toHaveValue('150');
 });
+
+test('brightness reads any syntax, keeps other filters, shows under a gradient and undoes a scrub in one step', async ({
+  page,
+}) => {
+  const still =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const source = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
+    '#shape-box-1 {',
+    `#shape-box-1 {\n        background: linear-gradient(#0008, #0008), url("${still}") center / cover;\n        filter: blur(2px) brightness(1.2);`,
+  );
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide .html' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Graded.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(source),
+  });
+  await expect(page.getByRole('button', { name: 'Edit slide Graded' })).toBeVisible();
+  const photo = page.locator('canvas #shape-box-1');
+  const rule = async () => /#shape-box-1 \{([^}]*)\}/.exec(await scene(page))?.[1] ?? '';
+  const brightness = page.getByRole('textbox', { name: 'Layer brightness' });
+  await act(page, 'Layers', 'setValue', await photo.getAttribute('data-layer-id'));
+  await expect(brightness).toHaveValue('120');
+
+  await act(page, 'Layer brightness', 'setValue', 150);
+  await expect.poll(rule).toContain('filter: blur(2px) brightness(150%)');
+  await expect(photo).toHaveCSS('filter', 'blur(2px) brightness(1.5)');
+
+  const name = page
+    .getByLabel('Inspector')
+    .locator('.ig-param-label')
+    .filter({ hasText: /^brightness$/ });
+  const at = (await name.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 20, at.y + at.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(rule).toContain('filter: blur(2px) brightness(160%)');
+  const undo = page.getByRole('button', { name: 'Undo layer action' });
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect.poll(rule).toContain('filter: blur(2px) brightness(150%)');
+});
