@@ -364,7 +364,7 @@ function useSceneHistory(
   html: string,
   scene: ReturnType<typeof parseScene>,
   edit: (change: (s: string) => string) => boolean,
-  previewing: boolean, // → Inspector edits land on the preview, so they take no step
+  inspect: (change: (s: string) => string) => void,
 ) {
   const [past, setPast] = useState<{ html: string; updated: string; label: string }[]>([]);
   const latest = useRef(html);
@@ -374,6 +374,14 @@ function useSceneHistory(
   }, [html]);
   const requireCurrent = () => {
     if (latest.current !== html) throw new Error('The slide changed. Send the request again.');
+  };
+  const settle = (from: string) => {
+    const updated = written.current;
+    if (from !== updated)
+      setPast((p) => [...p, { html: from, updated, label: SCENE_CONTROLS.undoLayer }]);
+  };
+  const record = (change: (s: string) => string) => {
+    if (edit((s) => (written.current = change(s)))) settle(html);
   };
   const before = past.at(-1);
   return {
@@ -389,11 +397,10 @@ function useSceneHistory(
     },
     // Inspector edits go live as they happen; `settle` makes the finished interaction one step.
     track: (change: (s: string) => string) => (s: string) => (written.current = change(s)),
-    settle: (from: string) => {
-      const updated = written.current;
-      if (!previewing && from !== updated)
-        setPast((p) => [...p, { html: from, updated, label: SCENE_CONTROLS.undoLayer }]);
-    },
+    settle,
+    inspectorSettle: inspect === edit ? settle : undefined,
+    keyEdit: inspect === edit ? record : inspect,
+    record,
     undo: () => {
       if (before?.updated !== html) return;
       if (edit((current) => (current === before.updated ? before.html : current)))
@@ -452,12 +459,8 @@ function Editor({
   const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now, ringed);
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
-  const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle } = useSceneHistory(
-    html,
-    scene,
-    edit,
-    !!pending,
-  );
+  const history = useSceneHistory(html, scene, edit, inspect);
+  const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle, record } = history;
   const direct = editable(selected, pending, picking, progress);
   const handled = editable(selected, pending, !ringed, progress);
 
@@ -582,7 +585,8 @@ function Editor({
           frames={scene.frames}
           fps={scene.fps}
           onEdit={(change) => inspect(track(change))}
-          onSettle={settle}
+          onKeyEdit={history.keyEdit}
+          onSettle={history.inspectorSettle}
         />
         <ExportControls
           slide={slide}
@@ -609,7 +613,9 @@ function Editor({
         onSelect={setPicked}
         onPlaying={setPlaying}
         onTime={setTime}
-        onEdit={edit}
+        onEdit={record}
+        onClipEdit={(change) => edit(track(change))}
+        onClipSettle={settle}
       />
     </>
   );

@@ -53,6 +53,36 @@ test('dragging a layer bar follows the pointer to its final position', async ({ 
   await expect(end).toHaveValue(String(Number(to) + 40));
 });
 
+test('undo restores a bar move, a trim, and keyframe edits one step at a time', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const grip = page.locator('.ig-bar-grip').filter({ hasText: /^shape-box-1$/ });
+  await expect(grip).toBeVisible();
+  const before = await scene(page);
+  const bar = (await grip.boundingBox())!;
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width / 2 + 60, bar.y + bar.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => scene(page)).not.toBe(before);
+  const moved = await scene(page);
+  await page.getByRole('slider', { name: 'shape-box-1 end' }).press('ArrowLeft');
+  await expect.poll(() => scene(page)).not.toBe(moved);
+  const trimmed = await scene(page);
+  await act(page, 'Add position keyframe', 'press');
+  await expect.poll(() => scene(page)).not.toBe(trimmed);
+  const undo = page.getByRole('button', { name: 'Undo layer action' });
+  for (const previous of [trimmed, moved, before]) {
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect.poll(() => scene(page)).toBe(previous);
+  }
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
 type Deck = { open: string; slides: { id: string; name: string; html: string }[] };
 const deck = (page: Page) =>
   page.evaluate(

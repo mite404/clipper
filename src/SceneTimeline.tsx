@@ -6,6 +6,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -32,6 +33,12 @@ import { clock, rulerMarks, timecode } from './timeline-model';
 
 type Edit = (change: (html: string) => string) => void;
 type Window = { start: number; end: number };
+const layerLabel = (layer: Layer) => layer.name || layer.id;
+const shownProperties = (
+  layer: Layer,
+  expanded: ReadonlySet<string>,
+  tracks: ReturnType<typeof propertyTracks>,
+) => (expanded.has(layer.uid) ? propertiesFor(layer.id, tracks.get(layer.uid)) : []);
 
 // Dragging a bar's body moves its whole window; its ends are the slider's own thumbs.
 function dragWindow(
@@ -39,6 +46,7 @@ function dragWindow(
   { start, end }: Window,
   frames: number,
   onWindow: (start: number, end: number) => void,
+  onCommit: () => void,
 ) {
   const grip = event.currentTarget;
   const perPixel = frames / (grip.parentElement?.clientWidth || 1); // → frames per CSS pixel
@@ -50,23 +58,42 @@ function dragWindow(
   };
   grip.setPointerCapture(event.pointerId);
   grip.addEventListener('pointermove', move);
-  grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), {
-    once: true,
-  });
+  grip.addEventListener(
+    'lostpointercapture',
+    () => {
+      grip.removeEventListener('pointermove', move);
+      onCommit();
+    },
+    { once: true },
+  );
 }
 
 function Bar({
   layer,
+  html,
   window,
   frames,
   onWindow,
+  onSettle,
 }: {
   layer: Layer;
+  html: string;
   /** The layer's animation, in frames. */
-  window: Window;
+  window: Window | null | undefined;
   frames: number;
   onWindow: (start: number, end: number) => void;
+  onSettle: (from: string) => void;
 }) {
+  const before = useRef<string | null>(null);
+  const change = (start: number, end: number) => {
+    before.current ??= html;
+    onWindow(start, end);
+  };
+  const settle = () => {
+    if (before.current !== null) onSettle(before.current);
+    before.current = null;
+  };
+  if (!window) return null;
   const end = Math.min(window.end, frames);
   const place = {
     left: `${(window.start / frames) * 100}%`,
@@ -84,8 +111,9 @@ function Bar({
         value={[window.start, end]}
         onValueChange={(next) => {
           const [from = window.start, to = end] = [next].flat();
-          onWindow(from, to);
+          change(from, to);
         }}
+        onValueCommit={settle}
       >
         <SliderControl>
           <SliderTrack>
@@ -99,9 +127,9 @@ function Bar({
         className="ig-bar-grip"
         aria-hidden="true"
         style={place}
-        onPointerDown={(event) => dragWindow(event, { ...window, end }, frames, onWindow)}
+        onPointerDown={(event) => dragWindow(event, { ...window, end }, frames, change, settle)}
       >
-        {layer.name || layer.id}
+        {layerLabel(layer)}
       </span>
     </>
   );
@@ -134,6 +162,25 @@ function Ruler({ frames, nominal, marks }: { frames: number; nominal: 24 | 30; m
   );
 }
 
+function ScenePlay({
+  playing,
+  onPlaying,
+}: {
+  playing: boolean;
+  onPlaying: (value: boolean) => void;
+}) {
+  return (
+    <Toggle
+      className="ig-play"
+      aria-label={SCENE_CONTROLS.play}
+      pressed={playing}
+      onPressedChange={onPlaying}
+    >
+      {playing ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+    </Toggle>
+  );
+}
+
 /** The timeline: transport, the scene clock on a frame ruler, and a bar for every layer. */
 export function SceneTimeline({
   html,
@@ -147,6 +194,8 @@ export function SceneTimeline({
   onPlaying,
   onTime,
   onEdit,
+  onClipEdit,
+  onClipSettle,
 }: {
   html: string;
   layers: Layer[];
@@ -161,6 +210,10 @@ export function SceneTimeline({
   onPlaying: (playing: boolean) => void;
   onTime: (frame: number) => void;
   onEdit: Edit;
+  /** Applies a live bar edit without adding a separate Undo step. */
+  onClipEdit: Edit;
+  /** Records the finished bar move or trim as one Undo step. */
+  onClipSettle: (from: string) => void;
 }) {
   const nominal = fps === 30 ? 30 : 24;
   const seconds = frames / nominal;
@@ -196,14 +249,7 @@ export function SceneTimeline({
       }
     >
       <div className="ig-transport" ref={label}>
-        <Toggle
-          className="ig-play"
-          aria-label={SCENE_CONTROLS.play}
-          pressed={playing}
-          onPressedChange={onPlaying}
-        >
-          {playing ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-        </Toggle>
+        <ScenePlay playing={playing} onPlaying={onPlaying} />
         <output>
           {now} <i>f</i>
         </output>
@@ -266,7 +312,7 @@ export function SceneTimeline({
               }
               data-open={expanded.has(layer.uid) || undefined}
             >
-              <code>{layer.name || layer.id}</code> {layer.preview}
+              <code>{layerLabel(layer)}</code> {layer.preview}
             </ListboxItem>
           ))}
         </Listbox>
@@ -277,26 +323,25 @@ export function SceneTimeline({
                 aria-label={`Toggle ${layer.id} properties`}
                 aria-expanded={expanded.has(layer.uid)}
                 aria-description="Show or hide the property keyframe lanes for this layer."
-                title={`Animated properties for ${layer.name || layer.id}`}
+                title={`Animated properties for ${layerLabel(layer)}`}
                 onClick={() => toggle(layer.uid)}
               >
                 <ChevronRight size={13} />
               </Button>
-              {expanded.has(layer.uid) &&
-                propertiesFor(layer.id, tracks.get(layer.uid)).map((property) => (
-                  <PropertyWatch
-                    key={property}
-                    id={layer.id}
-                    property={property}
-                    name={laneName(property, tracks.get(layer.uid))}
-                    keyed={
-                      !!tracks
-                        .get(layer.uid)
-                        ?.[property]?.some((k) => Math.round(k.time * fps) === now)
-                    }
-                    select={() => flushSync(() => onSelect(layer.uid))}
-                  />
-                ))}
+              {shownProperties(layer, expanded, tracks).map((property) => (
+                <PropertyWatch
+                  key={property}
+                  id={layer.id}
+                  property={property}
+                  name={laneName(property, tracks.get(layer.uid))}
+                  keyed={
+                    !!tracks
+                      .get(layer.uid)
+                      ?.[property]?.some((k) => Math.round(k.time * fps) === now)
+                  }
+                  select={() => flushSync(() => onSelect(layer.uid))}
+                />
+              ))}
             </div>
           ))}
         </div>
@@ -305,6 +350,7 @@ export function SceneTimeline({
         {layers.map((layer) => {
           // The clip: the frames this element is on screen for. Its keyframes sit inside it.
           const window = getTiming(html, layer.id, fps);
+          const current = layer.uid === selected ? now : null;
           return (
             <Fragment key={layer.uid}>
               <div
@@ -313,39 +359,38 @@ export function SceneTimeline({
                 data-selected={layer.uid === selected || undefined}
                 onPointerDownCapture={() => onSelect(layer.uid)}
               >
-                {window && (
-                  <Bar
-                    layer={layer}
-                    window={window}
-                    frames={frames}
-                    onWindow={(start, end) =>
-                      onEdit((text) => setClip(text, layer.id, layer.uid, start, end, fps))
-                    }
-                  />
-                )}
+                <Bar
+                  layer={layer}
+                  html={html}
+                  window={window}
+                  frames={frames}
+                  onWindow={(start, end) =>
+                    onClipEdit((text) => setClip(text, layer.id, layer.uid, start, end, fps))
+                  }
+                  onSettle={onClipSettle}
+                />
               </div>
-              {expanded.has(layer.uid) &&
-                propertiesFor(layer.id, tracks.get(layer.uid)).map((property) => (
-                  <PropertyLane
-                    key={property}
-                    name={laneName(property, tracks.get(layer.uid))}
-                    id={layer.id}
-                    move={(from, frame, values) =>
-                      onEdit((scene) =>
-                        editProperty(scene, layer.uid, property, { from, frame, values, fps }),
-                      )
-                    }
-                    keys={tracks.get(layer.uid)?.[property] ?? []}
-                    frames={frames}
-                    fps={fps}
-                    current={layer.uid === selected ? now : null}
-                    seek={(frame) => {
-                      onPlaying(false);
-                      onSelect(layer.uid);
-                      onTime(frame);
-                    }}
-                  />
-                ))}
+              {shownProperties(layer, expanded, tracks).map((property) => (
+                <PropertyLane
+                  key={property}
+                  name={laneName(property, tracks.get(layer.uid))}
+                  id={layer.id}
+                  move={(from, frame, values) =>
+                    onEdit((scene) =>
+                      editProperty(scene, layer.uid, property, { from, frame, values, fps }),
+                    )
+                  }
+                  keys={tracks.get(layer.uid)?.[property] ?? []}
+                  frames={frames}
+                  fps={fps}
+                  current={current}
+                  seek={(frame) => {
+                    onPlaying(false);
+                    onSelect(layer.uid);
+                    onTime(frame);
+                  }}
+                />
+              ))}
             </Fragment>
           );
         })}

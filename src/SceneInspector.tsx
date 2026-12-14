@@ -549,6 +549,7 @@ export function LayerInspector({
   frames,
   fps,
   onEdit,
+  onKeyEdit,
   onSettle,
 }: {
   html: string;
@@ -559,6 +560,8 @@ export function LayerInspector({
   frames: number;
   fps: number;
   onEdit: Edit;
+  /** Records a completed keyframe edit. */
+  onKeyEdit: Edit;
   /** Records one finished Inspector interaction, from the scene it started on, as an Undo step. */
   onSettle?: Settle;
 }) {
@@ -575,7 +578,7 @@ export function LayerInspector({
         fps={fps}
         onSettle={onSettle}
       />
-      <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onEdit} />
+      <SceneKeyframes html={html} layer={selected} frame={now} fps={fps} onEdit={onKeyEdit} />
       <Parameters
         html={html}
         id={selected.id}
