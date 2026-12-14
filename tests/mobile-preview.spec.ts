@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+test.use({
+  channel: 'chromium',
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+});
 
 test('only a slide floats on a phone and keeps playing through both double taps', async ({
   page,
@@ -10,9 +15,13 @@ test('only a slide floats on a phone and keeps playing through both double taps'
   await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Infographics' }).tap();
   await page.getByRole('button', { name: 'New slide' }).tap();
+  await page.getByRole('option', { name: /text-step-2/ }).tap();
   const picture = page.locator('.ig-stage');
   const frame = page.getByRole('slider', { name: 'Scene frame', includeHidden: true });
   await expect(picture).toBeVisible();
+  const handles = picture.locator('.ig-handles');
+  await expect(handles).toHaveCount(1);
+  await expect(handles).toBeHidden();
   const before = (await picture.boundingBox())!;
   expect(before.width).toBeLessThan(200);
   expect(before.x + before.width).toBeCloseTo(378, 0);
@@ -46,9 +55,13 @@ test('only a slide floats on a phone and keeps playing through both double taps'
   await twice(center.x + 45, center.y + 24);
   const restore = page.getByRole('button', { name: 'Return to floating preview' });
   await expect(restore).toBeInViewport();
+  await expect(handles).toBeHidden();
   expect((await picture.boundingBox())!.width).toBeCloseTo(390, 0);
+  // Tap the selected layer after its entrance, when it can receive pointer events.
+  await expect.poll(async () => Number(await frame.inputValue())).toBeGreaterThan(129);
   const at = await frame.inputValue();
-  await twice(185, 425);
+  const layer = (await picture.locator('#text-step-2').boundingBox())!;
+  await twice(layer.x + layer.width / 2, layer.y + layer.height / 2);
   await expect(restore).toBeHidden();
   await expect.poll(async () => (await picture.boundingBox())!.x).toBeCloseTo(center.x, 0);
   await expect.poll(async () => (await picture.boundingBox())!.y).toBeCloseTo(center.y, 0);

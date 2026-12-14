@@ -64,6 +64,9 @@
 .preview-bounds[data-full] :is(.compose-stage, .ig-stage) {
   max-width: min(100%, 100dvh * 16 / 9);
 }
+.preview-bounds[data-mobile] .ig-handles {
+  display: none;
+}
 .preview-bounds[data-mobile]:not([data-full]) :is(.compose-stage, .ig-stage) {
   pointer-events: none;
   interactivity: inert;

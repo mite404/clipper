@@ -254,7 +254,7 @@ export function SceneHandles({
   const begin = (e: PointerEvent, grip: Grip | null, target: Element) => {
     const el = element(),
       c = canvas();
-    if (!el || !c || !layer) return;
+    if (!el || !c || !layer || c.closest('.preview-bounds[data-mobile]')) return;
     e.preventDefault();
     e.stopPropagation();
     onPause();
