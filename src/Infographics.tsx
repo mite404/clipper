@@ -322,7 +322,8 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
     x = 0,
     y = 0;
   const wheel = (event: WheelEvent) => {
-    if (!event.deltaY) return;
+    // Fullscreen shows the whole composition, so the zoom waits unseen for the exit.
+    if (!event.deltaY || panel.matches(':fullscreen')) return;
     event.preventDefault();
     const unit = [1, 16, panel.clientHeight][event.deltaMode] ?? 1;
     const next = Math.max(0.25, Math.min(8, scale * 2 ** ((-event.deltaY * unit) / 500)));
@@ -337,9 +338,10 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
   return () => panel.removeEventListener('wheel', wheel);
 }
 
-// Bounding boxes are editing marks: not while picking, and never over a fullscreen composition.
-const drawsBoxes = (boxes: boolean, picking: boolean, fullscreen: boolean) =>
-  boxes && !picking && !fullscreen;
+// Bounding boxes are editing marks: never drawn over a fullscreen composition.
+const drawsBoxes = (ringed: boolean, fullscreen: boolean) => ringed && !fullscreen;
+// The editor marks layers while boxes are on and the picker is not choosing.
+const marksLayers = (boxes: boolean, picking: boolean) => boxes && !picking;
 
 // The stage's one stable ref: the wheel zoom binds once, and the stage is the fullscreen element.
 function useStageScreen() {
@@ -349,7 +351,15 @@ function useStageScreen() {
     return previewWheelZoom(panel);
   }, []);
   const { active, toggle } = useFullscreen(stage);
-  return { stageRef, fullscreen: active, toggleFullscreen: toggle };
+  // A phone's full-screen panel is not the stage, so MobilePreview reports it here.
+  const [phoneFull, setPhoneFull] = useState(false);
+  return {
+    stageRef,
+    fullscreen: active,
+    toggleFullscreen: toggle,
+    clear: active || phoneFull,
+    setPhoneFull,
+  };
 }
 
 function useLayerReview(
@@ -459,7 +469,7 @@ function Editor({
   const [time, setTime] = useState(Number.MAX_SAFE_INTEGER); // frames; clamped, so it opens on the end
   const [playing, setPlaying] = useState(false);
   const [alpha, setAlpha] = useState(false);
-  const { stageRef, fullscreen, toggleFullscreen } = useStageScreen();
+  const { stageRef, fullscreen, toggleFullscreen, clear, setPhoneFull } = useStageScreen();
 
   const edit = (change: (html: string) => string, expectedHtml?: string) =>
     deck.edit(slide.id, change, expectedHtml);
@@ -473,8 +483,14 @@ function Editor({
   const now = Math.min(Math.floor(time), scene.frames - 1);
   const { selected, uid, outline } = selection(scene, picked, picking);
   const [boxes, setBoxes] = useState(true);
-  const ringed = drawsBoxes(boxes, picking, fullscreen); // → the stage draws bounding boxes
-  const { canvasRef, hostRef, progress, exportMov } = useStage(scene, alpha, outline, now, ringed);
+  const ringed = marksLayers(boxes, picking);
+  const { canvasRef, hostRef, progress, exportMov } = useStage(
+    scene,
+    alpha,
+    outline,
+    now,
+    drawsBoxes(ringed, clear),
+  );
   usePlayback(playing, scene.frames, scene.fps, setTime);
 
   const history = useSceneHistory(html, scene, edit, inspect);
@@ -533,7 +549,7 @@ function Editor({
         chat.host,
       )}
 
-      <MobilePreview playing={playing} onPlay={() => setPlaying(!playing)}>
+      <MobilePreview playing={playing} onPlay={() => setPlaying(!playing)} onFull={setPhoneFull}>
         <div ref={stageRef} className="ig-stage" data-picking={picking} data-alpha={alpha}>
           <canvas
             ref={canvasRef}

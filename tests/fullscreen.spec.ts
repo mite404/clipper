@@ -100,3 +100,87 @@ for (const [mode, open, stage, picture] of [
     });
   });
 }
+
+const fitName = { name: 'Fit', exact: true } as const;
+const lines = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.querySelector('.ig-stage canvas')!;
+    const edge = (element: Element) => {
+      const css = getComputedStyle(element);
+      return [css.borderTopWidth, css.outlineStyle === 'none' ? '0px' : css.outlineWidth];
+    };
+    return [...edge(canvas), ...edge(document.fullscreenElement!)];
+  });
+
+test('Graphics fits the whole composition when zoomed, and the zoom returns on exit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openGraphics(page);
+  const canvas = page.getByLabel('Scene', { exact: true });
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -400);
+  const zoom = () => canvas.evaluate((el) => (el as HTMLElement).style.transform);
+  await expect.poll(zoom).not.toBe('');
+  const zoomed = await zoom();
+  await page.getByRole('button', fitName).click();
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  const full = (await canvas.boundingBox())!;
+  expect(full.x).toBeGreaterThanOrEqual(0);
+  expect(full.y).toBeGreaterThanOrEqual(0);
+  expect(full.x + full.width).toBeLessThanOrEqual(1441);
+  expect(full.y + full.height).toBeLessThanOrEqual(1001);
+  // The wheel does not move a zoom nobody can see.
+  await page.mouse.wheel(0, -400);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  expect(await zoom()).toBe(zoomed);
+});
+
+for (const [mode, open] of [
+  ['Video', openVideo],
+  ['Graphics', openGraphics],
+] as const)
+  test(`${mode}: F and Fit never throw when fullscreen is refused or absent`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      const rejections: string[] = [];
+      Object.assign(window, { rejections });
+      addEventListener('unhandledrejection', (event) => rejections.push(String(event.reason)));
+      Element.prototype.requestFullscreen = () => Promise.reject(new TypeError('refused'));
+    });
+    await open(page);
+    await page.locator('body').click({ position: { x: 4, y: 4 } });
+    await page.keyboard.press('f');
+    await page.getByRole('button', fitName).click();
+    await page.waitForTimeout(300);
+    expect(await fullscreenClass(page)).toBeNull();
+    expect(
+      await page.evaluate(() => (window as unknown as { rejections: string[] }).rejections),
+    ).toEqual([]);
+    expect(errors).toEqual([]);
+    // No Fullscreen API at all: the caption is static and F does nothing.
+    await page.evaluate(() => {
+      Reflect.deleteProperty(Element.prototype, 'requestFullscreen');
+      Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined });
+    });
+    await page.keyboard.press('f');
+    await page.waitForTimeout(300);
+    expect(errors).toEqual([]);
+  });
+
+test('Graphics: Esc after a keyboard Fit puts focus back on Fit', async ({ page }) => {
+  await openGraphics(page);
+  const fit = page.getByRole('button', fitName);
+  await fit.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fullscreenClass(page)).toContain('ig-stage');
+  expect(await lines(page)).toEqual(['0px', '0px', '0px', '0px']);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => fullscreenClass(page)).toBeNull();
+  await expect(fit).toBeFocused();
+  expect(await fit.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+  await expect(fit).toHaveAttribute('aria-pressed', 'false');
+});

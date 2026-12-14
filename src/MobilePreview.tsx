@@ -10,6 +10,7 @@ import {
 import { Expand, Shrink, Move, Pause, Play } from 'lucide-react';
 import { Button } from '@ui-sdk/react/button';
 import { graphicBehavior, SCENE_CONTROLS } from './agent';
+import { FullscreenHint } from './fullscreen';
 import './mobile-preview.css';
 
 const phone = matchMedia(
@@ -141,14 +142,19 @@ export function MobilePreview({
   children,
   playing,
   onPlay,
+  onFull,
 }: {
   children: ReactNode;
   playing: boolean;
   onPlay: () => void;
+  /** Told whether the phone's full-screen panel is up, so the stage can draw the composition alone. */
+  onFull: (full: boolean) => void;
 }) {
   const mobile = useSyncExternalStore(subscribe, () => phone.matches);
   const { full, bounds, toggle } = usePreviewScreen();
   const { stop, next, handlers } = usePreviewGesture(full, toggle);
+  const shown = mobile && full;
+  useEffect(() => onFull(shown), [onFull, shown]);
   const label = full ? SCENE_CONTROLS.floatPreview : SCENE_CONTROLS.expandPreview;
   const transport = playing ? SCENE_CONTROLS.pausePreview : SCENE_CONTROLS.playPreview;
   return (
@@ -156,8 +162,9 @@ export function MobilePreview({
       ref={bounds}
       className="preview-bounds"
       data-mobile={mobile || undefined}
-      data-full={mobile && full ? '' : undefined}
+      data-full={shown ? '' : undefined}
     >
+      <FullscreenHint show={shown} />
       <div
         className="preview-tile"
         style={{ '--snap-x': stops[stop][0], '--snap-y': stops[stop][1] } as CSSProperties}

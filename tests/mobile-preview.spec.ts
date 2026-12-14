@@ -100,3 +100,33 @@ test('only a slide floats on a phone and keeps playing through both double taps'
   await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toBeHidden();
   expect((await picture.boundingBox())!.width).toBeGreaterThan(200);
 });
+
+test('touch Expand shows the composition alone with the exit hint, as Fit does', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('radio', { name: 'Infographics' }).tap();
+  await page.getByRole('button', { name: 'New slide' }).tap();
+  const hint = page.getByText('Exit fullscreen - Esc');
+  await expect(hint).toHaveCount(0);
+  await page.getByRole('button', { name: 'Expand mobile preview' }).tap();
+  const restore = page.getByRole('button', { name: 'Return to floating preview' });
+  await expect(restore).toBeVisible();
+  await expect(hint).toBeVisible();
+  await expect(page.locator('.ig-pick-dock')).toBeHidden();
+  // No line around the frame: not on the canvas, not on the full-screen panel.
+  const edges = await page.evaluate(() => {
+    const line = (element: Element) => {
+      const css = getComputedStyle(element);
+      return [css.borderTopWidth, css.outlineStyle === 'none' ? '0px' : css.outlineWidth];
+    };
+    return [
+      ...line(document.querySelector('.ig-stage canvas')!),
+      ...line(document.querySelector('.preview-bounds')!),
+    ];
+  });
+  expect(edges).toEqual(['0px', '0px', '0px', '0px']);
+  await restore.tap();
+  await expect(hint).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Expand mobile preview' })).toBeVisible();
+});

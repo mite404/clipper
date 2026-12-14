@@ -317,15 +317,21 @@
   font-size: 8px;
   color: var(--ig-label);
 }
-.ig-stage:fullscreen {
+:is(.ig-stage:fullscreen, .preview-bounds[data-full] .ig-stage) {
   padding: 0;
 }
-/* Fullscreen shows the composition alone: no picker, no layer overlays. */
-.ig-stage:fullscreen :is(.ig-pick-dock, .ig-pick-actions, .ig-pick-hint, .ig-target, .ig-handles) {
+/* Fullscreen, on a desktop stage or a phone's panel, shows the composition alone: no picker, no
+   layer overlays, no line around the frame. The zoom of the editor view is set aside, not lost. */
+:is(.ig-stage:fullscreen, .preview-bounds[data-full] .ig-stage)
+  :is(.ig-pick-dock, .ig-pick-actions, .ig-pick-hint, .ig-target, .ig-handles) {
   display: none;
 }
-.ig-stage:fullscreen canvas {
+:is(.ig-stage:fullscreen, .preview-bounds[data-full] .ig-stage) canvas {
   outline: 0;
+  transform: none !important;
+}
+.ig-stage:fullscreen .fit-fullscreen {
+  display: none;
 }
 .preview-bounds[data-mobile] .ig-stage .fit-fullscreen {
   display: none;

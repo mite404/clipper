@@ -38,6 +38,7 @@
 }
 .preview-bounds[data-full] {
   inset: 0;
+  outline: 0;
   background: #101112;
   pointer-events: auto;
 }

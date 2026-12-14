@@ -1,5 +1,5 @@
 // Composition-only fullscreen, shared by Video and Graphics: the Fit button, the F key and Esc.
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Maximize2 } from 'lucide-react';
 
 // Where a typed F belongs to the field or the open list, not to the stage.
@@ -26,15 +26,24 @@ const typing = (target: EventTarget | null) =>
  */
 export function useFullscreen(stage: RefObject<HTMLElement | null>, enabled = true) {
   const [active, setActive] = useState(false);
+  // What held focus on entry, to take it back on exit: the Fit button hides while fullscreen.
+  const opener = useRef<Element | null>(null);
   const toggle = useCallback(() => {
     const target = stage.current;
     if (!target) return;
-    if (document.fullscreenElement === target) void document.exitFullscreen();
-    else void target.requestFullscreen();
+    opener.current = document.activeElement;
+    // A browser without the API, or one that refuses the request, leaves the editor as it was.
+    if (document.fullscreenElement === target) void document.exitFullscreen().catch(() => {});
+    else void target.requestFullscreen?.()?.catch(() => {});
   }, [stage]);
   useEffect(() => {
     // A stage that is not mounted (another mode) is never the fullscreen element.
-    const sync = () => setActive(!!stage.current && document.fullscreenElement === stage.current);
+    const sync = () => {
+      const on = !!stage.current && document.fullscreenElement === stage.current;
+      setActive(on);
+      if (!on && document.activeElement === document.body && opener.current?.isConnected)
+        (opener.current as HTMLElement).focus();
+    };
     document.addEventListener('fullscreenchange', sync);
     return () => document.removeEventListener('fullscreenchange', sync);
   }, [stage]);
@@ -75,11 +84,16 @@ export function FitButton({ active, onToggle }: { active: boolean; onToggle: () 
 }
 
 /** Shown on entry; it starts fading after two seconds (see `.esc-pill`). */
-export function FullscreenHint() {
-  return <span className="esc-pill">Exit fullscreen - Esc</span>;
+export function FullscreenHint({ show }: { show: boolean }) {
+  return show ? <span className="esc-pill">Exit fullscreen - Esc</span> : null;
 }
 
-/** The stage's fullscreen chrome: the Fit button, or the exit hint while fullscreen. */
+/** The stage's fullscreen chrome: the Fit button, plus the exit hint while fullscreen. */
 export function FullscreenControl({ active, onToggle }: { active: boolean; onToggle: () => void }) {
-  return active ? <FullscreenHint /> : <FitButton active={active} onToggle={onToggle} />;
+  return (
+    <>
+      <FullscreenHint show={active} />
+      <FitButton active={active} onToggle={onToggle} />
+    </>
+  );
 }

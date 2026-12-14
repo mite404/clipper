@@ -4141,7 +4141,7 @@ export function App() {
                     </div>
                   )}
                 </FileDrop>
-                {stageFullscreen && <FullscreenHint />}
+                <FullscreenHint show={stageFullscreen} />
               </div>
               <div className="compose-caption">
                 <span>
