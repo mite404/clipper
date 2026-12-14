@@ -461,9 +461,7 @@ test('timeline colors distinguish layer types and persist independently of artwo
   await act(page, 'New slide', 'press');
   const color = (id: string) =>
     page
-      .locator('.ig-track')
-      .filter({ has: page.locator('.ig-bar-grip', { hasText: id }) })
-      .locator('[data-slot="slider-indicator"]')
+      .locator(`.ig-bar:has([aria-label="${id} start"]) [data-slot="slider-indicator"]`)
       .evaluate((el) => getComputedStyle(el).backgroundColor);
   const text = await color('text-heading');
   expect(await color('text-kicker')).toBe(text);

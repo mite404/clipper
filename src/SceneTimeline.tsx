@@ -140,7 +140,7 @@ function Bar({
         style={place}
         onPointerDown={(event) => dragWindow(event, { ...window, end }, frames, change, settle)}
       >
-        {layerLabel(layer)}
+        {layer.name || (layer.id.startsWith('line-') ? 'Shape Layer - Line' : layer.id)}
       </span>
     </>
   );
