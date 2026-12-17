@@ -600,7 +600,7 @@ export function usePlayback(
   const end = Math.min(outMark, length - 1);
   const start = Math.min(inMark, Math.max(0, end - 1));
   const initialFrame = useEffectEvent(() => (now < start || now >= end ? start : now));
-  const modes = useEffectEvent(() => ({ loop, pingPong }));
+  const modes = useEffectEvent(() => ({ loop, pingPong, wrap: loop && !pingPong }));
   const finish = useEffectEvent(stop);
   useEffect(() => {
     if (!playing) return;
@@ -608,20 +608,24 @@ export function usePlayback(
     let direction = 1;
     let last = performance.now();
     let raf = requestAnimationFrame(function tick(at) {
-      const { loop, pingPong } = modes();
+      const { loop, pingPong, wrap } = modes();
       if (!pingPong) direction = 1;
       frame += (((at - last) * fps) / 1000) * direction;
       last = at;
-      const boundary = direction === 1 ? end : start;
-      if (direction * (frame - boundary) >= 0) {
-        frame = boundary;
-        if (start === end || (!loop && (direction === -1 || !pingPong))) {
-          setTime(frame);
-          finish();
-          return;
+      if (wrap) {
+        // Out is an included frame. Wrap at the start of the following frame.
+        frame = start + ((frame - start) % (end - start + 1));
+      } else {
+        const boundary = direction === 1 ? end : start;
+        if (direction * (frame - boundary) >= 0) {
+          frame = boundary;
+          if (start === end || (!loop && (direction === -1 || !pingPong))) {
+            setTime(frame);
+            finish();
+            return;
+          }
+          direction *= -1;
         }
-        if (pingPong) direction *= -1;
-        else frame = start;
       }
       setTime(frame);
       raf = requestAnimationFrame(tick);

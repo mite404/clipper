@@ -48,6 +48,23 @@ test('transport plays the marked range once, wraps, or reverses', async ({ page 
   await expect(play).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('a two-frame forward loop shows both In and Out', async ({ page }) => {
+  const timeline = await openSlide(page);
+  const transport = timeline.getByRole('group', { name: 'Scene transport' });
+  const readout = transport.getByLabel('Playhead frame');
+  const play = transport.getByRole('button', { name: 'Play scene' });
+  await transport.getByRole('button', { name: 'Go to start' }).click();
+  await timeline.getByRole('slider', { name: 'Scene frame' }).press('ArrowRight');
+  await expect(readout).toHaveText('1 f');
+  await transport.getByRole('button', { name: 'Set Out at playhead' }).click();
+  await transport.getByRole('button', { name: 'Loop', exact: true }).click();
+  await play.click();
+  await expect.poll(() => readout.textContent(), { intervals: [16] }).toBe('0 f');
+  await expect.poll(() => readout.textContent(), { intervals: [16] }).toBe('1 f');
+  await expect.poll(() => readout.textContent(), { intervals: [16] }).toBe('0 f');
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('transport stays centered and snap applies only when enabled', async ({ page }) => {
   const timeline = await openSlide(page);
   const transport = timeline.getByRole('group', { name: 'Scene transport' });
