@@ -195,17 +195,20 @@ test('audio sources are marked on a bar over the waveform with the same buttons'
   await expect(rangeOut(page)).toHaveText('14 s');
 });
 
+// The four source cards' pictures; slide cards in the pool carry a picture of their own.
+const sourceFaces = (page: Page) => page.locator('button.asset .asset-image');
+
 test('Clip view lists sources compactly, selects like the thumbnails, and goes back', async ({
   page,
 }) => {
   await openEditor(page);
-  await expect(page.locator('.asset-image')).toHaveCount(4);
+  await expect(sourceFaces(page)).toHaveCount(4);
   await page.getByRole('button', { name: 'Clip view', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Clip view', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await expect(page.locator('.asset-image')).toHaveCount(0);
+  await expect(sourceFaces(page)).toHaveCount(0);
   // Resolution and frame speed sit on the icon row right of the icon; length alone on line two.
   await expect(asset(page, 'Flower study').locator('.asset-specs')).toHaveText(
     '960 × 540 · 30 fps',
@@ -227,5 +230,5 @@ test('Clip view lists sources compactly, selects like the thumbnails, and goes b
   await page.mouse.wheel(0, -100);
   await expect(position(page)).toHaveText('00:01');
   await page.getByRole('button', { name: 'Thumbnail view', exact: true }).click();
-  await expect(page.locator('.asset-image')).toHaveCount(4);
+  await expect(sourceFaces(page)).toHaveCount(4);
 });

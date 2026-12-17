@@ -10,12 +10,15 @@ test.use({
 test('narrowing an open slide suppresses the move cursor without clearing selection', async ({
   page,
 }) => {
+  // The starter's #text-heading is the slide under test, so the bundled demo slides stay out.
+  await page.route('**/scenes/demo/*.html', (route) => route.fulfill({ status: 404 }));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await page.getByRole('button', { name: 'New slide' }).click();
   const canvas = page.getByLabel('Scene', { exact: true });
   const heading = canvas.locator('#text-heading');
+  await expect(heading).toBeVisible(); // → the layer is drawn before the mouse goes to it
   const hover = async () => {
     const at = (await heading.boundingBox())!;
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 });
