@@ -14,6 +14,8 @@ async function openVideo(page: Page) {
 }
 
 async function openGraphics(page: Page) {
+  // The starter slide is the one under test, so the bundled demo slides stay out of the pool.
+  await page.route('**/scenes/demo/*.html', (route) => route.fulfill({ status: 404 }));
   await page.goto('/');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   const unsupported = page.getByText('needs a browser with HTML-in-Canvas');
