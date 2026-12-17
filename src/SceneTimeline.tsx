@@ -11,7 +11,18 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ChevronRight, Pause, Play, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ChevronRight,
+  Gauge,
+  Magnet,
+  Pause,
+  Play,
+  Repeat,
+  Repeat2,
+  SkipBack,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { flushSync } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
@@ -27,7 +38,7 @@ import { SCENE_CONTROLS, timingLabel } from './agent';
 import { getTiming } from './scene';
 import { propertiesFor, propertyTracks, editProperty, setClip, laneName } from './scene-keyframes';
 import { PropertyLane, PropertyWatch, runPropertyKey } from './ScenePropertyLane';
-import type { Layer } from './scene-stage';
+import type { Layer, usePlayback } from './scene-stage';
 import { runTimelineZoomKey, TimelineScale, useTimelineScale } from './Timeline';
 import { clock, rulerMarks, timecode } from './timeline-model';
 
@@ -186,6 +197,30 @@ function ScenePlay({
 const propertyKey = (event: KeyboardEvent) =>
   document.querySelector(':fullscreen, [data-full]') || runPropertyKey(event);
 
+function PlaybackRange({ start, end, frames }: Window & { frames: number }) {
+  if (start === 0 && end === frames - 1) return null;
+  return (
+    <div
+      className="ig-playback-range"
+      style={{ left: `${(start / frames) * 100}%`, right: `${((frames - end) / frames) * 100}%` }}
+    />
+  );
+}
+
+// Pointer scrubbing can snap to quarter-second stops; keys and direct seeks stay frame-accurate.
+const scrubFrame = (frame: number, reason: string, snap: boolean, fps: number, frames: number) =>
+  snap && (reason === 'track-press' || reason === 'drag')
+    ? Math.min(frames - 1, Math.round((Math.round((frame * 4) / fps) * fps) / 4))
+    : frame;
+
+type SceneClock = {
+  now: number;
+  playing: boolean;
+  playback: ReturnType<typeof usePlayback>;
+  onPlaying: (value: boolean) => void;
+  onTime: (frame: number) => void;
+};
+
 /** The timeline: transport, the scene clock on a frame ruler, and a bar for every layer. */
 export function SceneTimeline({
   html,
@@ -193,11 +228,8 @@ export function SceneTimeline({
   selected,
   frames,
   fps,
-  now,
-  playing,
+  transport,
   onSelect,
-  onPlaying,
-  onTime,
   onEdit,
   onClipEdit,
   onClipSettle,
@@ -208,18 +240,16 @@ export function SceneTimeline({
   /** How many frames the scene runs. */
   frames: number;
   fps: number;
-  /** The frame the scene clock is on. */
-  now: number;
-  playing: boolean;
+  /** The live scene clock and its playback controls. */
+  transport: SceneClock;
   onSelect: (id: string | null) => void;
-  onPlaying: (playing: boolean) => void;
-  onTime: (frame: number) => void;
   onEdit: Edit;
   /** Applies a live bar edit without adding a separate Undo step. */
   onClipEdit: Edit;
   /** Records the finished bar move or trim as one Undo step. */
   onClipSettle: (from: string) => void;
 }) {
+  const { now, playback, onPlaying, onTime } = transport;
   const nominal = fps === 30 ? 30 : 24;
   const seconds = frames / nominal;
   const display = useTimelineScale(seconds, nominal, 'fit');
@@ -233,6 +263,7 @@ export function SceneTimeline({
     return () => window.removeEventListener('keydown', keydown);
   }, []);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [snap, setSnap] = useState(true);
   const tracks = useMemo(() => propertyTracks(html), [html]);
   const toggle = (uid: string) => {
     onSelect(uid);
@@ -253,11 +284,7 @@ export function SceneTimeline({
         { '--ig-now': now / frames, '--ig-track-width': `${seconds * scale}px` } as CSSProperties
       }
     >
-      <div className="ig-transport" ref={label}>
-        <ScenePlay playing={playing} onPlaying={onPlaying} />
-        <output>
-          {now} <i>f</i>
-        </output>
+      <div className="ig-timeline-gutter-head" ref={label}>
         <span className="ig-timecode">{timecode(now, nominal)}</span>
         <Button
           aria-label={SCENE_CONTROLS.zoomOut}
@@ -275,6 +302,7 @@ export function SceneTimeline({
         </Button>
       </div>
       <div className="ig-ruler">
+        <PlaybackRange start={playback.start} end={playback.end} frames={frames} />
         <Ruler
           frames={frames}
           nominal={nominal}
@@ -286,9 +314,9 @@ export function SceneTimeline({
           max={frames}
           step={1}
           value={now}
-          onValueChange={(next) => {
+          onValueChange={(next, { reason }) => {
             onPlaying(false);
-            onTime(Number(next));
+            onTime(scrubFrame(Number(next), reason, snap, fps, frames));
           }}
         >
           <SliderControl>
@@ -405,8 +433,78 @@ export function SceneTimeline({
   );
   return (
     <section id="slide-timeline" className="ig-timeline" aria-label="Timeline">
+      <SceneTransport {...transport} snap={snap} setSnap={setSnap} />
       <TimelineScale {...display} />
       {grid}
     </section>
+  );
+}
+
+function SceneTransport({
+  now,
+  playing,
+  playback,
+  snap,
+  setSnap,
+  onPlaying,
+  onTime,
+}: SceneClock & {
+  snap: boolean;
+  setSnap: (value: boolean) => void;
+}) {
+  return (
+    <div className="ig-transport" role="group" aria-label="Scene transport">
+      <div className="ig-transport-group">
+        <Button
+          aria-label="Go to start"
+          onClick={() => {
+            onPlaying(false);
+            onTime(0);
+          }}
+        >
+          <SkipBack size={15} aria-hidden="true" />
+        </Button>
+        <ScenePlay playing={playing} onPlaying={onPlaying} />
+        <Toggle aria-label="Loop" pressed={playback.loop} onPressedChange={playback.setLoop}>
+          <Repeat size={15} aria-hidden="true" />
+        </Toggle>
+      </div>
+      <output aria-label="Playhead frame" aria-live="off">
+        {now} <i>f</i>
+        <Gauge size={14} aria-hidden="true" />
+      </output>
+      <Toggle
+        aria-label="Ping-pong"
+        pressed={playback.pingPong}
+        onPressedChange={playback.setPingPong}
+      >
+        <Repeat2 size={15} aria-hidden="true" />
+      </Toggle>
+      <div className="ig-transport-group ig-transport-marks">
+        <Button
+          aria-label="Set In at playhead"
+          disabled={now >= playback.end}
+          onClick={() => {
+            onPlaying(false);
+            playback.setIn(now);
+          }}
+        >
+          [
+        </Button>
+        <Button
+          aria-label="Set Out at playhead"
+          disabled={now <= playback.start}
+          onClick={() => {
+            onPlaying(false);
+            playback.setOut(now);
+          }}
+        >
+          ]
+        </Button>
+      </div>
+      <Toggle aria-label="Snap" pressed={snap} onPressedChange={setSnap}>
+        <Magnet size={15} aria-hidden="true" />
+      </Toggle>
+    </div>
   );
 }

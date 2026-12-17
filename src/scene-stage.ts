@@ -1,6 +1,6 @@
 // The Infographics stage: a scene file mounted in a shadow root, drawn into a canvas with
 // Chromium's HTML-in-Canvas API, held on one clock, and rendered frame by frame to ProRes.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { serialize, sourceRoot } from './scene-source';
 import { BufferTarget, CanvasSource, MovOutputFormat, Output } from 'mediabunny';
 import {
@@ -584,22 +584,49 @@ export function useStage(
   return { canvasRef, hostRef, progress, exportMov };
 }
 
-/** Advances the scene clock, in frames, while playing, looping after the last of `length`. */
+/** Advances the scene clock within the marked range, optionally wrapping or reversing. */
 export function usePlayback(
   playing: boolean,
   length: number,
   fps: number,
-  setTime: (next: (t: number) => number) => void,
+  now: number,
+  setTime: (frame: number) => void,
+  stop: () => void,
 ) {
+  const [inMark, setIn] = useState(0);
+  const [outMark, setOut] = useState(Infinity);
+  const [loop, setLoop] = useState(false);
+  const [pingPong, setPingPong] = useState(false);
+  const end = Math.min(outMark, length - 1);
+  const start = Math.min(inMark, Math.max(0, end - 1));
+  const initialFrame = useEffectEvent(() => (now < start || now >= end ? start : now));
+  const modes = useEffectEvent(() => ({ loop, pingPong }));
+  const finish = useEffectEvent(stop);
   useEffect(() => {
     if (!playing) return;
+    let frame = initialFrame();
+    let direction = 1;
     let last = performance.now();
     let raf = requestAnimationFrame(function tick(at) {
-      const advance = ((at - last) * fps) / 1000;
-      setTime((t) => (Math.min(t, length) + advance) % length);
+      const { loop, pingPong } = modes();
+      if (!pingPong) direction = 1;
+      frame += (((at - last) * fps) / 1000) * direction;
       last = at;
+      const boundary = direction === 1 ? end : start;
+      if (direction * (frame - boundary) >= 0) {
+        frame = boundary;
+        if (start === end || (!loop && (direction === -1 || !pingPong))) {
+          setTime(frame);
+          finish();
+          return;
+        }
+        if (pingPong) direction *= -1;
+        else frame = start;
+      }
+      setTime(frame);
       raf = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(raf);
-  }, [playing, length, fps, setTime]);
+  }, [playing, start, end, fps, setTime]);
+  return { start, end, setIn, setOut, loop, setLoop, pingPong, setPingPong };
 }

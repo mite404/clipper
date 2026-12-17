@@ -495,7 +495,9 @@ function Editor({
     now,
     unlessShown(ringed, clear),
   );
-  usePlayback(playing, scene.frames, scene.fps, setTime);
+  const playback = usePlayback(playing, scene.frames, scene.fps, now, setTime, () =>
+    setPlaying(false),
+  );
 
   const history = useSceneHistory(html, scene, edit, inspect);
   const { requireCurrent, replace, undo, undoLabel, canUndo, track, settle, record } = history;
@@ -649,11 +651,8 @@ function Editor({
         selected={uid}
         frames={scene.frames}
         fps={scene.fps}
-        now={now}
-        playing={playing}
+        transport={{ now, playing, playback, onPlaying: setPlaying, onTime: setTime }}
         onSelect={setPicked}
-        onPlaying={setPlaying}
-        onTime={setTime}
         onEdit={record}
         onClipEdit={(change) => edit(track(change))}
         onClipSettle={settle}
