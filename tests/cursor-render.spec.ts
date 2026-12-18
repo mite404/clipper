@@ -421,7 +421,7 @@ test('the front screen-role clip owns the cursor and framing in preview, Copy fr
       copy: [] as number[],
       export: [] as number[][],
       overlapCopies: [] as { worst: number; magenta: number }[],
-      overlapExport: [] as { worst: number; magenta: number }[],
+      overlapExport: [] as { worst: number; over: number; magenta: number }[],
     };
     try {
       // 1. V3 alone, still zoom: the first test's hand-derived probes hit V3's cursor.
@@ -459,8 +459,14 @@ test('the front screen-role clip owns the cursor and framing in preview, Copy fr
         const da = reference.frames[i].getContext('2d').getImageData(0, 0, 1280, 720).data;
         const db = frame.getContext('2d').getImageData(0, 0, 1280, 720).data;
         let worst = 0;
-        for (let j = 0; j < da.length; j++) worst = Math.max(worst, Math.abs(da[j] - db[j]));
-        return { worst, magenta: magenta(frame) };
+        let over = 0; // → pixels whose largest channel differs by 24 or more
+        for (let j = 0; j < da.length; j += 4) {
+          let pixel = 0;
+          for (let c = 0; c < 4; c++) pixel = Math.max(pixel, Math.abs(da[j + c] - db[j + c]));
+          worst = Math.max(worst, pixel);
+          if (pixel >= 24) over++;
+        }
+        return { worst, over, magenta: magenta(frame) };
       });
       reference.input.dispose();
       overlap.input.dispose();
@@ -503,13 +509,24 @@ test('the front screen-role clip owns the cursor and framing in preview, Copy fr
     copy: result.overlapCopies.map((frame) => frame.worst),
     export: result.overlapExport.map((frame) => frame.worst),
   };
+  const over = result.overlapExport.map((frame) => frame.over);
   test
     .info()
     .annotations.push({ type: 'worst channel difference', description: JSON.stringify(worst) });
+  test
+    .info()
+    .annotations.push({ type: 'export pixels at 24 or more', description: JSON.stringify(over) });
   console.log(`worst channel difference ${JSON.stringify(worst)}`);
-  for (const frame of [...result.overlapCopies, ...result.overlapExport]) {
+  console.log(`export pixels at 24 or more ${JSON.stringify(over)}`);
+  for (const frame of result.overlapCopies) {
     expect(frame.magenta).toBe(0);
     expect(frame.worst).toBeLessThan(24);
+  }
+  // Two lossy encodes of the same picture differ by a pixel or two at the VP9 quantizer's edge
+  // (4-core runs: at most 1 pixel in 900 frames); a moved cursor changes 448 or more.
+  for (const frame of result.overlapExport) {
+    expect(frame.magenta).toBe(0);
+    expect(frame.over).toBeLessThanOrEqual(16);
   }
   page.on('dialog', (dialog) => dialog.accept());
   // Each file has a different clip count from the one before it, so the count shows it opened.
