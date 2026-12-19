@@ -14,9 +14,6 @@ env:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    # Headroom for the growing UI suite: CLIP-49's agent/transcribe specs took test:ui past 20
-    # minutes and the job died on this cap with every check green. Hang guards stay per step.
-    # Both 30-minute runs on CLIP-2b were still making progress after 400 of 414 tests.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -61,6 +58,37 @@ jobs:
         run: npm run check:code -- --fail-on-baseline-growth --baseline-base "$BASELINE_BASE"
       - run: npm test
       - run: npm run build
+
+  # The browser suite, one serial worker per runner: four shards of every project but performance,
+  # and the performance specs alone, so their timings never share a runner with another browser.
+  # Shard 4 holds every 3840px case, still one test at a time.
+  browser:
+    name: browser (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    # Headroom for the growing UI suite: CLIP-49's agent/transcribe specs took test:ui past 20
+    # minutes and the job died on this cap with every check green. Hang guards stay per step.
+    # Both 30-minute runs on CLIP-2b were still making progress after 400 of 414 tests.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4, performance]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm install --global npm@10.9.10
+      - run: npm ci
+      - uses: actions/cache@v6
+        with:
+          path: public/models
+          key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
+      - run: npm run fetch:whisper
+      - run: npm run fetch:xeet-fonts
+      - run: npm run fetch:scene-fonts
+      # Playwright's web servers serve this build on every runner; they build the app themselves.
       - run: npm run build-storybook
       - name: Install browser and media inspection tools
         # The apt mirror has hung this step for 15 of the job's 20 minutes; it normally takes about
@@ -96,10 +124,38 @@ jobs:
           retry timeout -k 10 180 npx playwright install chromium
           retry sudo timeout -k 10 90 apt-get update
           retry sudo timeout -k 10 150 apt-get install -y ffmpeg
-      - run: npm run test:ui -- --workers=1
+      # Shards take every project the config lists except performance, so a new project is sharded
+      # rather than skipped.
+      - name: Run browser tests (${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
+        shell: bash # -eo pipefail: a failed listing stops the step instead of running every project
+        run: |
+          if [ "$PART" = performance ]; then
+            args=--project=performance
+          else
+            projects=$(npx playwright test --list --reporter=json |
+              jq -r '.config.projects[].name | select(. != "performance") | "--project=" + .')
+            args="--shard=$PART $projects"
+          fi
+          npm run test:ui -- --workers=1 $args
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: browser-failures
+          name: browser-failures-${{ strategy.job-index }}
           path: test-results/
           if-no-files-found: ignore
+
+  # The one result per commit: green only when the checks and every browser part passed.
+  ci:
+    if: ${{ always() }}
+    needs: [quality, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          QUALITY: ${{ needs.quality.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "quality: $QUALITY, browser: $BROWSER"
+          [ "$QUALITY" = success ] && [ "$BROWSER" = success ]
