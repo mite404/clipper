@@ -132,6 +132,8 @@ test('releases a replaced background only once no edit in history can bring it b
   page,
 }) => {
   test.setTimeout(120000);
+  // A controllable clock, so the edits below cross the gesture fold without waiting it out.
+  await page.clock.install();
   await trackUrls(page);
   await openEditor(page);
   const base = await liveUrls(page);
@@ -157,7 +159,7 @@ test('releases a replaced background only once no edit in history can bring it b
   const shadow = page.getByRole('slider', { name: 'Panel shadow' });
   for (let i = 1; i <= 52; i++) {
     await shadow.fill(String(i % 2 ? 10 : 20));
-    await page.waitForTimeout(850); // past the 800 ms fold, so each is its own step
+    await page.clock.fastForward(850); // past the 800 ms fold, so each is its own step
   }
   await expect(page.getByRole('button', { name: 'Select one.webp', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Select three.png', exact: true })).toBeVisible();
