@@ -137,8 +137,8 @@ jobs:
       # rather than skipped. Playwright cuts its test order into contiguous shards; the weights are
       # each shard's test count, chosen so measured test time splits evenly. Every test still runs
       # exactly once whatever the weights, so stale weights only unbalance the shards.
-      # ponytail: weights are hand-measured and drift as tests change; recompute when the slowest
-      # shard runs well past the others.
+      # ponytail: weights are measured and drift as tests change; recompute them with
+      # scripts/shard-weights.mjs when the slowest shard runs well past the others.
       - name: Run browser tests (${{ matrix.part }})
         env:
           PART: ${{ matrix.part }}
