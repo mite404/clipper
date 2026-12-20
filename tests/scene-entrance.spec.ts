@@ -4,19 +4,20 @@ import { expect, test } from '@playwright/test';
 test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
 test('reloading a saved slide preserves a percentage-based resting position', async ({ page }) => {
-  await page.goto('/?agent-test');
-  await page.evaluate(() => {
-    const html = `<style>
+  const html = `<style>
       .scene {position:relative;width:100%;height:1080px}
       #text-heading {position:absolute;left:50%;top:100px;animation:move 2s linear both}
       @keyframes move {from {left:100px}}
     </style><main class="scene"><h1 id="text-heading">Heading</h1></main>`;
-    localStorage.setItem(
-      'clipper.slides',
-      JSON.stringify({ slides: [{ id: 'old', name: 'Saved', html }], open: 'old', lastRate: '30' }),
-    );
-  });
-  await page.reload();
+  await page.addInitScript(
+    (html) =>
+      localStorage.setItem(
+        'clipper.slides',
+        JSON.stringify({ slides: [{ id: 'old', name: 'Saved', html }], open: 'old', lastRate: '30' }),
+      ),
+    html,
+  );
+  await page.goto('/?agent-test');
   await page.getByRole('button', { name: 'Edit slide Saved' }).dblclick();
   const frameSlider = page.getByRole('slider', { name: 'Scene frame', exact: true });
   const layer = page.locator('canvas #text-heading');
