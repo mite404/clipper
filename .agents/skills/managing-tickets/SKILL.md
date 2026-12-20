@@ -42,12 +42,11 @@ repository root. This skill owns the workflow policy, not ticket status or curre
 - Use Storybook for shared controls, break-ui for affected layout edge cases, real Playwright
   verification and the project verify-clipper skill for affected journeys. Inspect rendered UI
   states and pointer/keyboard evidence for UI changes. Keep preview/copy/export behavior aligned.
-- Run affected checks and the existing full gates before delivery. The package scripts and CI define
-  the mechanical gates; use the verify-clipper skill for their execution details. Include
-  `node scripts/check-tickets.mjs` and `git diff --check` for ticket/guidance edits. Shared editor
-  changes require `node .agents/skills/verify-clipper/scripts/verify.mjs all`; performance changes
-  also require the isolated `performance` journey alone. Docs-only work needs applicable doc/link/
-  ticket checks; remote CI still runs the repository's full pipeline.
+- Run affected checks before delivery; the exact-candidate CI run is the full gate. The package
+  scripts and CI define the mechanical gates; use the verify-clipper skill for their execution
+  details. Include `node scripts/check-tickets.mjs` and `git diff --check` for ticket/guidance
+  edits. Performance changes also require the isolated `performance` journey alone. Docs-only work
+  needs applicable doc/link/ticket checks; remote CI still runs the repository's full pipeline.
 - Keep Fallow identity/stale-baseline checks and the shrink-only comparison against latest main.
   Never loosen thresholds, suppress failures or expand the baseline to manufacture a pass.
 - Use synthetic/public fixtures and local media APIs. Do not transfer, upload or call `view_media`
@@ -71,23 +70,29 @@ repository root. This skill owns the workflow policy, not ticket status or curre
 ## Deliver one tested ticket
 
 1. Obtain the coordinator's sole main push slot for the ticket and exact paths. Preserve unrelated
-   WIP separately; the delivery tree must be clean. Rebase onto fetched latest `origin/main`, rerun
-   affected/full gates and inspect the final exact diff. A local green on an older base is not the
-   final gate. Do not amend a reviewed candidate without qualifying the correction.
+   WIP separately; the delivery tree must be clean. Rebase onto fetched latest `origin/main`, run
+   affected checks and inspect the final exact diff. Do not amend a reviewed candidate without
+   qualifying the correction. The single delivery gate is green CI on the exact candidate SHA: push
+   it to an `accept-<sha>` branch and dispatch `ci.yml` there (owner decision, 2026-12-20). A local
+   full run is not a delivery gate. Any new SHA, including a rebase, needs its own green candidate
+   run.
 2. Check author and committer use `Ethan Anderson <150651098+mite404@users.noreply.github.com>`
    before publishing; rebasing can replace committer identity. Push one tested ticket to main
-   without force-push. Several commits may represent one ticket; CI's baseline comparison uses the
-   commit main held before the push.
+   without force-push, as a fast-forward to exactly the SHA that passed its candidate run; if main
+   moved, rebase and gate the new SHA. Several commits may represent one ticket; CI's baseline
+   comparison uses the commit main held before the push.
 3. Subscribe this working thread to exact pushed SHA/branch CI with `create_github_subscription`,
    `filter_kind: ci` and `automatic: true`. If a PR is opened, also subscribe to `pr-comments` for
    that repository/PR. Reuse equivalent active subscriptions; paused is not active. Verify them
    before handing back work. If unavailable, report that feedback will not return automatically.
-4. Wait for accepted review and successful required CI on the exact delivered main SHA. Inspect
-   failed checks/logs and fix failures caused by the change under the existing authorization;
-   subscribe to any authorized corrected SHA. Subscriptions grant no new push/deploy permission.
-5. Only after acceptance and exact-SHA green CI, mark the ticket Delivered in the master and release
-   its paths/push slot. Report actual commits, CI, remaining acceptance and ownership handoffs.
-   Local, committed, pushed, CI-accepted and deployed are different states.
+4. Main CI on the pushed SHA re-tests the tree the candidate run already passed, so do not hold the
+   push slot for it. Keep its subscription; if it fails, inspect the logs and fix failures caused by
+   the change under the existing authorization before the next push. Subscriptions grant no new
+   push/deploy permission.
+5. After the fast-forward push of a reviewed, candidate-green SHA, mark the ticket Delivered in the
+   master, citing the candidate run, and release its paths/push slot. Report actual commits, CI,
+   remaining acceptance and ownership handoffs. Local, committed, pushed, CI-accepted and deployed
+   are different states.
 6. Send the accepted main SHA and successful exact-SHA CI directly to the canonical preview owner
    listed in the master. Require that owner's promoted revision and verification receipt before
    describing the canonical portal as updated. A Space report or CI subscription is not promotion.
