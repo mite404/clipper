@@ -10,6 +10,10 @@ on:
         type: choice
         options: [npm, bun]
         default: npm
+      unit_probe:
+        description: Benchmark the three unit-test runners on one isolated runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,12 +74,36 @@ jobs:
           BASELINE_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
         run: npm run check:code -- --fail-on-baseline-growth --baseline-base "$BASELINE_BASE"
       - run: npm test
+      - name: Time the same unit suite under three runners
+        if: ${{ inputs.unit_probe && inputs.installer == 'bun' }}
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/unit-probe"
+          mkdir -p "$d"
+          for trial in 1 2 3 4 5 6; do
+            case $((trial % 3)) in
+              1) order=(node vitest-bun native) ;;
+              2) order=(vitest-bun native node) ;;
+              0) order=(native node vitest-bun) ;;
+            esac
+            for mode in "${order[@]}"; do
+              case "$mode" in
+                node) args=(node node_modules/vitest/vitest.mjs run src --reporter=junit --outputFile="$d/node.xml") ;;
+                vitest-bun) args=(bun node_modules/vitest/vitest.mjs run src --reporter=junit --outputFile="$d/vitest-bun.xml") ;;
+                native) args=(bun test ./src --reporter=junit --reporter-outfile="$d/native.xml" --reporter-junit-suites=flat) ;;
+              esac
+              /usr/bin/time -f "$trial $mode %e %x" -o "$d/time.tsv" -a "${args[@]}"
+              python3 -c 'import sys, xml.etree.ElementTree as E; r=E.parse(sys.argv[1]); cases=r.findall(".//testcase"); assert len(cases)==1198, len(cases); assert not any(r.findall(".//" + tag) for tag in ("failure", "error", "skipped")); print("verified", len(cases), "passing")' "$d/$mode.xml"
+            done
+          done
+          cat "$d/time.tsv"
       - run: npm run build
 
   # The browser suite, one serial worker per runner: four shards of every project but performance,
   # and the performance specs alone, so their timings never share a runner with another browser.
   # Shard 4 holds every 3840px case, still one test at a time.
   browser:
+    if: ${{ !inputs.unit_probe }}
     name: browser (${{ matrix.part }})
     runs-on: ubuntu-latest
     # Headroom for the growing UI suite: CLIP-49's agent/transcribe specs took test:ui past 20
@@ -168,7 +196,7 @@ jobs:
 
   # The one result per commit: green only when the checks and every browser part passed.
   ci:
-    if: ${{ always() }}
+    if: ${{ always() && !inputs.unit_probe }}
     needs: [quality, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
