@@ -24,7 +24,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { flushSync } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import {

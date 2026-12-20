@@ -341,7 +341,6 @@ function previewWheelZoom(panel: HTMLDivElement | null) {
 
 // Editing marks and gestures (layer boxes, the picker) are off while the composition is on show.
 const unlessShown = (on: boolean, shown: boolean) => on && !shown;
-// The editor marks layers while boxes are on and the picker is not choosing.
 
 // A composition on show is not edited: a click on it leaves the selection where it was.
 const keepWhile = (shown: boolean, was: string | null, next: string | null) => (shown ? was : next);
@@ -485,6 +484,13 @@ function useResolvedLanes(
   return resolved;
 }
 
+function selectedSceneActions(
+  source: React.ComponentProps<typeof SceneActions>['source'] | undefined,
+  props: Omit<React.ComponentProps<typeof SceneActions>, 'source'>,
+) {
+  return source && <SceneActions key={source.uid} source={source} {...props} />;
+}
+
 function Editor({
   slide,
   deck,
@@ -539,12 +545,7 @@ function Editor({
   const attach = (el: Element) => {
     const target = layerOf(el);
     setPicked(target.uid);
-    setReference({
-      ...target,
-      name: target.name || target.preview,
-      frame: now,
-      fps: scene.fps,
-    });
+    setReference({ ...target, name: target.name || target.preview, frame: now, fps: scene.fps });
     chat.show();
   };
 
@@ -637,21 +638,17 @@ function Editor({
         <Button className="ig-button" disabled={!canUndo} onClick={undo}>
           <Undo2 size={12} aria-hidden="true" /> {undoLabel}
         </Button>
-        {direct && (
-          <SceneActions
-            key={direct.uid}
-            html={html}
-            source={direct}
-            layers={scene.layers}
-            frame={now}
-            frames={scene.frames}
-            fps={scene.fps}
-            onTime={setTime}
-            host={hostRef}
-            onPause={() => setPlaying(false)}
-            onCommit={(next) => replace(next, SCENE_CONTROLS.undoLayer)}
-          />
-        )}
+        {selectedSceneActions(direct, {
+          html,
+          layers: scene.layers,
+          frame: now,
+          frames: scene.frames,
+          fps: scene.fps,
+          onTime: setTime,
+          host: hostRef,
+          onPause: () => setPlaying(false),
+          onCommit: (next) => replace(next, SCENE_CONTROLS.undoLayer),
+        })}
         <LayerInspector
           html={shown}
           host={hostRef}
