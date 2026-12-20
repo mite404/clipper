@@ -8,6 +8,12 @@
     "node": "26.15.1",
     "npm": "10.9.10"
   },
+  "trustedDependencies": [
+    "esbuild",
+    "lefthook",
+    "onnxruntime-node",
+    "protobufjs"
+  ],
   "scripts": {
     "dev": "vite --host 0.0.0.0 --strictPort",
     "fetch:whisper": "node scripts/fetch-whisper.mjs",
