@@ -8,6 +8,12 @@
     "node": "26.15.1",
     "npm": "10.9.10"
   },
+  "trustedDependencies": [
+    "esbuild",
+    "lefthook",
+    "onnxruntime-node",
+    "protobufjs"
+  ],
   "scripts": {
     "dev": "vite --host 0.0.0.0 --strictPort",
     "fetch:whisper": "node scripts/fetch-whisper.mjs",
@@ -15,7 +21,7 @@
     "fetch:scene-fonts": "node scripts/fetch-scene-fonts.mjs",
     "build": "npm run typecheck && vite build",
     "build:share": "vite build --mode share",
-    "test": "vitest run src",
+    "test": "bun test ./src",
     "test:ui": "playwright test",
     "typecheck": "npm run lint:typed -- --type-check",
     "typecheck:tsc": "tsc --noEmit",

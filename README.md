@@ -5,8 +5,13 @@ browser. No source media is uploaded and no account is required.
 
 ## Run
 
+Install the pinned Node, npm and Bun versions from `.node-version`, `package.json` and
+`.bun-version`. Bun installs dependencies and runs unit tests. npm still runs project scripts, and
+the orb bootstrap still uses `npm ci` with `package-lock.json`.
+
 ```bash
-npm ci
+test "$(bun --version)" = "$(cat .bun-version)"
+bun install --frozen-lockfile
 npm run fetch:whisper
 npm run fetch:xeet-fonts
 npm run fetch:scene-fonts
@@ -99,13 +104,14 @@ health baseline so formatting does not rewrite or reject Fallow's output. Becaus
 files, a read-only Node check retains the npm lock's generated two-space JSON layout and final
 newline. That check does not enforce property ordering or dependency validity.
 
-Node and npm versions are pinned in `.node-version` and `package.json`. Lefthook checks staged
-JavaScript/TypeScript without modifying or restaging files, then runs whole-project dead-code and
-type-aware Oxlint lint plus experimental Oxc compiler diagnostics. The build uses the same Oxc
-checks before Vite; neither it nor the hook runs standalone `tsc`. CI additionally runs
-`typecheck:tsc`. GitHub CI runs on pushes to `main`, using the locked dependencies and Chromium
-installed by Playwright. It builds both previews and runs all browser tests, including real HD/4K
-export inspection with FFmpeg. CI does not need Amp, personal credentials, or global node tools.
+`npm test` runs the unit suite with the Bun version pinned in `.bun-version`. Playwright still runs
+browser tests under Node. Lefthook checks staged JavaScript/TypeScript without modifying or
+restaging files, then runs whole-project dead-code and type-aware Oxlint lint plus experimental Oxc
+compiler diagnostics. The build uses the same Oxc checks before Vite; neither it nor the hook runs
+standalone `tsc`. CI additionally runs `typecheck:tsc`. GitHub CI runs on pushes to `main`, using
+the locked dependencies and Chromium installed by Playwright. It builds both previews and runs all
+browser tests, including real HD/4K export inspection with FFmpeg. CI does not need Amp, personal
+credentials, or global node tools.
 
 The approved Fallow health baseline records existing complexity debt, not resolved findings. Strict
 CI rejects new findings, stale baseline entries, and baseline growth compared with the commit `main`
