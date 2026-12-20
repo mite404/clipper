@@ -13,7 +13,11 @@ test('reloading a saved slide preserves a percentage-based resting position', as
     (html) =>
       localStorage.setItem(
         'clipper.slides',
-        JSON.stringify({ slides: [{ id: 'old', name: 'Saved', html }], open: 'old', lastRate: '30' }),
+        JSON.stringify({
+          slides: [{ id: 'old', name: 'Saved', html }],
+          open: 'old',
+          lastRate: '30',
+        }),
       ),
     html,
   );
