@@ -22,9 +22,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-          cache: npm
+          package-manager-cache: false
       - run: npm install --global npm@10.9.10
-      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
       # Whisper files are pinned by revision and SHA-256 in the script, so its hash keys the cache.
       - uses: actions/cache@v6
         with:
@@ -83,9 +86,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-          cache: npm
+          package-manager-cache: false
       - run: npm install --global npm@10.9.10
-      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
       - uses: actions/cache@v6
         with:
           path: public/models
