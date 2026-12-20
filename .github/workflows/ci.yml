@@ -51,11 +51,16 @@ jobs:
       # A push can carry several commits, so compare with the commit main held before it. HEAD^
       # would let a hotspot and its re-saved baseline through in any commit but the last. No run
       # is cancelled by a later push either: that push would compare against the unchecked one.
+      # A dispatched candidate run compares with the main commit it builds on, so it checks every
+      # commit the push will carry, the same range a push run on main checks.
       - name: Check code health against the commit before this push
         if: ${{ !cancelled() }}
         env:
-          BASELINE_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
-        run: npm run check:code -- --fail-on-baseline-growth --baseline-base "$BASELINE_BASE"
+          BASELINE_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=${BASELINE_BASE:-$(git merge-base origin/main HEAD^)}
+          echo "baseline: $base"
+          npm run check:code -- --fail-on-baseline-growth --baseline-base "$base"
       - run: npm test
       - run: npm run build
 
