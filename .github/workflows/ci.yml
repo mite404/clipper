@@ -67,9 +67,9 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  # The browser suite, one serial worker per runner: four shards of every project but performance,
+  # The browser suite, one serial worker per runner: six shards of every project but performance,
   # and the performance specs alone, so their timings never share a runner with another browser.
-  # Shard 4 holds every 3840px case, still one test at a time.
+  # Shards 5 and 6 hold the 3840px cases, still one test at a time.
   browser:
     name: browser (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/4, 2/4, 3/4, 4/4, performance]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6, performance]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -136,10 +136,15 @@ jobs:
           retry sudo timeout -k 10 90 apt-get update
           retry sudo timeout -k 10 150 apt-get install -y ffmpeg
       # Shards take every project the config lists except performance, so a new project is sharded
-      # rather than skipped.
+      # rather than skipped. Playwright cuts its test order into contiguous shards; the weights are
+      # each shard's test count, chosen so measured test time splits evenly. Every test still runs
+      # exactly once whatever the weights, so stale weights only unbalance the shards.
+      # ponytail: weights are hand-measured and drift as tests change; recompute when the slowest
+      # shard runs well past the others.
       - name: Run browser tests (${{ matrix.part }})
         env:
           PART: ${{ matrix.part }}
+          PWTEST_SHARD_WEIGHTS: 110:117:107:103:119:97
         shell: bash # -eo pipefail: a failed listing stops the step instead of running every project
         run: |
           if [ "$PART" = performance ]; then
