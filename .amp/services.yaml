@@ -1,7 +1,9 @@
 services:
   editor:
-    command: npm run build && npx vite preview --host 0.0.0.0 --port $PORT --strictPort
+    command:
+      bun run build && node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port $PORT
+      --strictPort
     port: 5173
   storybook:
-    command: npm run storybook
+    command: bun run storybook
     port: 6006

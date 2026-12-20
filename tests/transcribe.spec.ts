@@ -164,7 +164,7 @@ test('reports a missing model as not installed and any other model failure by it
   await files.route('**/models/**/config.json', (route) => route.fulfill({ status: 404 }));
   await panel.getByRole('button', { name: 'Transcribe', exact: true }).click();
   await expect(status(page)).toHaveText(
-    'Could not transcribe jfk.m4a. The transcription model is not installed. Run npm run fetch:whisper.',
+    'Could not transcribe jfk.m4a. The transcription model is not installed. Run bun run fetch:whisper.',
   );
   await files.unrouteAll();
   await files.route('**/models/**/*.onnx', (route) => route.fulfill({ status: 500 }));

@@ -70,7 +70,7 @@ async function doctor(needsTools) {
     await context.close();
   } catch (error) {
     throw new Error(
-      `Browser launch failed. Install with npx playwright install chromium, or correct CHROME_PATH. ${error.message}`,
+      `Browser launch failed. From the repo root, run node node_modules/@playwright/test/cli.js install chromium, or correct CHROME_PATH. ${error.message}`,
     );
   } finally {
     await browser?.close();

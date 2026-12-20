@@ -6,7 +6,7 @@ SECONDS=0
 
 echo 'Checking system media and download tools'
 missing=()
-for package in curl xz-utils ffmpeg; do
+for package in curl xz-utils unzip ffmpeg; do
   if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != 'install ok installed' ]]; then
     missing+=("$package")
   fi
@@ -32,29 +32,47 @@ if ! command -v node >/dev/null || [[ "$(node --version)" != "v$node_version" ]]
   (cd "$download"; grep "  $archive$" SHASUMS256.txt | sha256sum --check)
   sudo mkdir -p /usr/local/lib/nodejs
   sudo tar -xJf "$download/$archive" -C /usr/local/lib/nodejs
-  for binary in node npm npx; do
-    sudo ln -sf "/usr/local/lib/nodejs/node-v$node_version-linux-$arch/bin/$binary" "/usr/local/bin/$binary"
-  done
+  sudo ln -sf "/usr/local/lib/nodejs/node-v$node_version-linux-$arch/bin/node" /usr/local/bin/node
 fi
 
-npm_version="$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).packageManager.split("@")[1]')"
-if [[ "$(npm --version)" != "$npm_version" ]]; then
-  sudo npm install --global "npm@$npm_version"
+bun_version="$(cat .bun-version)"
+if ! command -v bun >/dev/null || [[ "$(bun --version)" != "$bun_version" ]]; then
+  echo "Installing Bun $bun_version"
+  case "$(uname -m)" in
+    x86_64) platform=bun-linux-x64-baseline ;;
+    aarch64) platform=bun-linux-aarch64 ;;
+    *) echo 'Unsupported Bun architecture' >&2; exit 1 ;;
+  esac
+  (
+    download="$(mktemp -d)"
+    trap 'rm -rf "$download"' EXIT
+    cd "$download"
+    release="https://github.com/oven-sh/bun/releases/download/bun-v$bun_version"
+    curl --fail --silent --show-error --location --compressed "$release/$platform.zip" -o "$platform.zip"
+    curl --fail --silent --show-error --location --compressed "$release/SHASUMS256.txt" -o SHASUMS256.txt
+    grep -E " [* ]?$platform\.zip$" SHASUMS256.txt | sha256sum --check
+    unzip -q "$platform.zip"
+    sudo install "$platform/bun" /usr/local/bin/bun
+  )
 fi
-echo "Toolchain ready after ${SECONDS}s: Node $(node --version), npm $(npm --version)"
+if [[ "$(bun --version)" != "$bun_version" ]]; then
+  echo "Expected Bun $bun_version on PATH" >&2
+  exit 1
+fi
+echo "Toolchain ready after ${SECONDS}s: Node $(node --version), Bun $(bun --version)"
 
 echo 'Installing locked dependencies and Git hooks'
-npm ci --no-audit --no-fund
+bun install --frozen-lockfile
 echo "Dependencies ready after ${SECONDS}s"
-npm run fetch:whisper
-npm run fetch:xeet-fonts
-npm run fetch:scene-fonts
+bun run fetch:whisper
+bun run fetch:xeet-fonts
+bun run fetch:scene-fonts
 
 echo 'Installing and checking Playwright Chromium'
-npx --no-install playwright install chromium
+node node_modules/@playwright/test/cli.js install chromium
 browser_check='const {chromium} = await import("@playwright/test"); const browser = await chromium.launch(); await browser.close();'
 if ! node --input-type=module -e "$browser_check"; then
-  npx --no-install playwright install-deps chromium
+  node node_modules/@playwright/test/cli.js install-deps chromium
   node --input-type=module -e "$browser_check"
 fi
 

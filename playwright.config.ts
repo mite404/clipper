@@ -53,19 +53,19 @@ export default defineConfig({
   webServer: process.env.CI
     ? [
         {
-          command: `npm run dev -- --port ${new URL(baseURL).port} --strictPort`,
+          command: `bun run dev --port ${new URL(baseURL).port}`,
           url: baseURL,
         },
         {
-          command: `npm run build && npx vite preview --host 127.0.0.1 --port ${new URL(productionURL).port} --strictPort`,
+          command: `bun run build && node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${new URL(productionURL).port} --strictPort`,
           url: productionURL,
         },
         {
-          command: `npx vite preview --host 127.0.0.1 --port ${new URL(storybookURL).port} --strictPort --outDir storybook-static`,
+          command: `node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${new URL(storybookURL).port} --strictPort --outDir storybook-static`,
           url: `${storybookURL}/iframe.html`,
         },
         {
-          command: `npm run build:share && npx vite preview --mode share --host 127.0.0.1 --port ${new URL(shareURL).port} --strictPort`,
+          command: `bun run build:share && node node_modules/vite/bin/vite.js preview --mode share --host 127.0.0.1 --port ${new URL(shareURL).port} --strictPort`,
           url: shareURL,
         },
       ]

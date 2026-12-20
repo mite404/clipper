@@ -23,7 +23,6 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: npm install --global npm@10.9.10
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -33,16 +32,16 @@ jobs:
         with:
           path: public/models
           key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
-      - run: npm run fetch:whisper
+      - run: bun run fetch:whisper
       # The post preview's font packs: @xeet/core's open faces plus pinned open substitutes.
-      - run: npm run fetch:xeet-fonts
-      - run: npm run fetch:scene-fonts
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run lint:typed
-      - run: npm run typecheck
+      - run: bun run fetch:xeet-fonts
+      - run: bun run fetch:scene-fonts
+      - run: bun run format:check
+      - run: bun run lint
+      - run: bun run lint:typed
+      - run: bun run typecheck
       - name: Check standalone TypeScript diagnostics
-        run: npm run typecheck:tsc
+        run: bun run typecheck:tsc
       - name: Check ticket identity and review coverage
         run: node scripts/check-tickets.mjs
       # './Timeline' and './timeline' are one file on a case-insensitive disk (macOS, Windows), where
@@ -63,9 +62,9 @@ jobs:
         run: |
           base=${BASELINE_BASE:-$(git merge-base origin/main HEAD^)}
           echo "baseline: $base"
-          npm run check:code -- --fail-on-baseline-growth --baseline-base "$base"
-      - run: npm test
-      - run: npm run build
+          bun run check:code --fail-on-baseline-growth --baseline-base "$base"
+      - run: bun run test
+      - run: bun run build
 
   # The browser suite, one serial worker per runner: six shards of every project but performance,
   # and the performance specs alone, so their timings never share a runner with another browser.
@@ -87,7 +86,6 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: npm install --global npm@10.9.10
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -96,11 +94,11 @@ jobs:
         with:
           path: public/models
           key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
-      - run: npm run fetch:whisper
-      - run: npm run fetch:xeet-fonts
-      - run: npm run fetch:scene-fonts
+      - run: bun run fetch:whisper
+      - run: bun run fetch:xeet-fonts
+      - run: bun run fetch:scene-fonts
       # Playwright's web servers serve this build on every runner; they build the app themselves.
-      - run: npm run build-storybook
+      - run: bun run build-storybook
       - name: Install browser and media inspection tools
         # The apt mirror has hung this step for 15 of the job's 20 minutes; it normally takes about
         # 25 seconds. Each command gets a short bound and three attempts, and the step as a whole
@@ -130,9 +128,9 @@ jobs:
           # Anything that runs apt goes through `sudo timeout`: timeout must be root to stop what apt
           # started, and `playwright install --with-deps` would run its apt under a root sudo that an
           # unprivileged timeout cannot stop, so install the system dependencies separately.
-          retry sudo env "PATH=$PATH" timeout -k 10 180 npx playwright install-deps chromium ||
+          retry sudo env "PATH=$PATH" timeout -k 10 180 node node_modules/@playwright/test/cli.js install-deps chromium ||
             { diagnose; exit 1; }
-          retry timeout -k 10 180 npx playwright install chromium
+          retry timeout -k 10 180 node node_modules/@playwright/test/cli.js install chromium
           retry sudo timeout -k 10 90 apt-get update
           retry sudo timeout -k 10 150 apt-get install -y ffmpeg
       # Shards take every project the config lists except performance, so a new project is sharded
@@ -150,11 +148,11 @@ jobs:
           if [ "$PART" = performance ]; then
             args=--project=performance
           else
-            projects=$(npx playwright test --list --reporter=json |
+            projects=$(bun run test:ui --list --reporter=json |
               jq -r '.config.projects[].name | select(. != "performance") | "--project=" + .')
             args="--shard=$PART $projects"
           fi
-          npm run test:ui -- --workers=1 $args
+          bun run test:ui --workers=1 $args
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

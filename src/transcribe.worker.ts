@@ -26,7 +26,7 @@ type Chunk = { text: string; timestamp: [number, number | null] };
 async function load() {
   const config = await fetch(`${env.localModelPath}${WHISPER.model}/config.json`);
   if (!config.ok || !config.headers.get('content-type')?.includes('json'))
-    throw new Error('The transcription model is not installed. Run npm run fetch:whisper.');
+    throw new Error('The transcription model is not installed. Run bun run fetch:whisper.');
   return pipeline('automatic-speech-recognition', WHISPER.model, {
     device: 'wasm',
     dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },

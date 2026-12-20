@@ -3,8 +3,8 @@ pre-commit:
   jobs:
     - name: lint-staged
       glob: '*.{ts,tsx,js,mjs,cjs}'
-      run: npx --no-install oxlint --deny-warnings --no-error-on-unmatched-pattern {staged_files}
+      run: node_modules/.bin/oxlint --deny-warnings --no-error-on-unmatched-pattern {staged_files}
     - name: fallow
-      run: npm run check:deadcode
+      run: bun run check:deadcode
     - name: typecheck
-      run: npm run typecheck
+      run: bun run typecheck

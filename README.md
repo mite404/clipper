@@ -5,35 +5,35 @@ browser. No source media is uploaded and no account is required.
 
 ## Run
 
-Install the pinned Node, npm and Bun versions from `.node-version`, `package.json` and
-`.bun-version`. Bun installs dependencies and runs unit tests. npm still runs project scripts, and
-the orb bootstrap still uses `npm ci` with `package-lock.json`.
+Install the pinned Node and Bun versions from `.node-version` and `.bun-version`. Bun installs from
+`bun.lock`, runs project scripts, and runs unit tests. Vite, Storybook, and Playwright still use
+Node.
 
 ```bash
 test "$(bun --version)" = "$(cat .bun-version)"
 bun install --frozen-lockfile
-npm run fetch:whisper
-npm run fetch:xeet-fonts
-npm run fetch:scene-fonts
-npm run dev
+bun run fetch:whisper
+bun run fetch:xeet-fonts
+bun run fetch:scene-fonts
+bun run dev
 ```
 
-`npm run fetch:whisper` downloads the pinned Whisper `tiny.en` files (about 42 MB) into the
+`bun run fetch:whisper` downloads the pinned Whisper `tiny.en` files (about 42 MB) into the
 git-ignored `public/models/` and checks each one's SHA-256. Clipper serves them itself, so
 transcription never downloads anything at runtime.
 
-`npm run fetch:xeet-fonts` builds the post preview's font packs into the git-ignored
+`bun run fetch:xeet-fonts` builds the post preview's font packs into the git-ignored
 `vendor/xeet/fonts/`. They are @xeet/core's open-licence faces, with Twemoji and Noto Sans JP in
 place of Apple Color Emoji and Hiragino Sans, each checked against a pinned SHA-256. The committed
 `vendor/xeet` wasm has Inter and Arimo in place of Chirp and Arial; `scripts/build-xeet-wasm.sh`
 rebuilds it. Credits are in `vendor/xeet/FONTS.txt`, and the licence notices of every Rust crate in
 the wasm, which the script generates, in `vendor/xeet/THIRD-PARTY.txt`. Run it before
-`npm run build:share` too.
+`bun run build:share` too.
 
-`npm run dev` serves on port 5173 and exits with a port-in-use error if it is taken, rather than
+`bun run dev` serves on port 5173 and exits with a port-in-use error if it is taken, rather than
 moving to another port. In an Amp orb, run `amp orb services ensure` for supervised editor and
 Storybook previews. Use the portal URLs it prints rather than sharing localhost URLs. The editor
-service holds 5173, so beside it run `npm run dev -- --port <free port>`.
+service holds 5173, so beside it run `bun run dev --port <free port>`.
 
 ## What works
 
@@ -82,30 +82,27 @@ not a claim that the still-image prototype already had video editing.
 ## Verify
 
 ```bash
-npm run format:check
-npm run lint
-npm run lint:typed
-npm run typecheck
-npm run typecheck:tsc
-npm run check:code
-npm test
-npm run build
-npm run build-storybook
-CHROME_PATH=/path/to/chrome npm run test:ui
+bun run format:check
+bun run lint
+bun run lint:typed
+bun run typecheck
+bun run typecheck:tsc
+bun run check:code
+bun run test
+bun run build
+bun run build-storybook
+CHROME_PATH=/path/to/chrome bun run test:ui
 ```
 
-`npm run typecheck` uses Oxlint's experimental compiler diagnostics through `oxlint-tsgolint`. CI
-also runs `typecheck:tsc` to retain the standalone TypeScript compiler gate. `npm run format` writes
-Oxfmt formatting across the whole repository by default. `npm run format -- path/to/file` limits
-rewriting to selected files. `npm run format:check` checks every Oxfmt-supported file Git does not
-ignore, subject to Oxfmt's ignore rules, without rewriting files. Passing a path with
-`npm run format:check -- path/to/file` does not scope Oxfmt. Oxfmt ignores the generated Fallow
-health baseline so formatting does not rewrite or reject Fallow's output. Because Oxfmt skips lock
-files, a read-only Node check retains the npm lock's generated two-space JSON layout and final
-newline. That check does not enforce property ordering or dependency validity.
+`bun run typecheck` uses Oxlint's experimental compiler diagnostics through `oxlint-tsgolint`. CI
+also runs `typecheck:tsc` to retain the standalone TypeScript compiler gate. `bun run format` writes
+Oxfmt formatting across the whole repository by default. `bun run format path/to/file` limits
+rewriting to selected files. `bun run format:check` checks every Oxfmt-supported file Git does not
+ignore, subject to Oxfmt's ignore rules, without rewriting files. Oxfmt ignores the generated Fallow
+health baseline so formatting does not rewrite or reject Fallow's output.
 
-`npm test` runs the unit suite with the Bun version pinned in `.bun-version`. Playwright still runs
-browser tests under Node. Lefthook checks staged JavaScript/TypeScript without modifying or
+`bun run test` runs the unit suite with the Bun version pinned in `.bun-version`. Playwright still
+runs browser tests under Node. Lefthook checks staged JavaScript/TypeScript without modifying or
 restaging files, then runs whole-project dead-code and type-aware Oxlint lint plus experimental Oxc
 compiler diagnostics. The build uses the same Oxc checks before Vite; neither it nor the hook runs
 standalone `tsc`. CI additionally runs `typecheck:tsc`. GitHub CI runs on pushes to `main`, using
@@ -127,7 +124,7 @@ codec, decoded-pixel, audio, framing, auto-zoom, and cursor checks. Node-side fi
 require a development browser target. New specs default to production unless explicitly classified
 as source-import fixtures. Storybook and uninstrumented performance have separate projects.
 
-Outside CI, `npm run test:ui` needs a dev server on `BASE_URL` (default :5173) and a production
+Outside CI, `bun run test:ui` needs a dev server on `BASE_URL` (default :5173) and a production
 preview on `PERF_URL` (default :4173). The orb editor service on :5173 is a production preview, so
 use `verify.mjs`, or set `BASE_URL` and `PERF_URL` to ports you started yourself. `BASE_URL` selects
 development Vite (default `http://localhost:5173`), `PERF_URL` selects the production editor

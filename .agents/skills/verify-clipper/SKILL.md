@@ -16,10 +16,10 @@ server.
 
 ## Launch
 
-Run `npm ci` if dependencies are absent. Install the lockfile's browser with
-`npx playwright install chromium` if doctor requests it. FFmpeg and ffprobe must be on PATH for
-export inspection and the MP4/MOV import test in `media` and `editor`. Orb bootstrap supplies these
-dependencies.
+Run `bun install --frozen-lockfile` if dependencies are absent. Install the lockfile's browser with
+`node node_modules/@playwright/test/cli.js install chromium` if doctor requests it. FFmpeg and
+ffprobe must be on PATH for export inspection and the MP4/MOV import test in `media` and `editor`.
+Orb bootstrap supplies these dependencies.
 
 Use the executable CLI from any working directory. From the repository root:
 
@@ -38,7 +38,7 @@ The production and Storybook builds are created only for journeys that need them
 directories. Vite development serves export fixtures; a separate production preview serves the
 responsiveness test. `publish` and `all` also build the post page (`vite build --mode share`) into
 the run's own directory and serve it there. `BASE_URL`, `PERF_URL`, `STORYBOOK_URL` and `SHARE_URL`
-from the caller are deliberately replaced with isolated URLs. Use the existing `npm run test:ui` for
+from the caller are deliberately replaced with isolated URLs. Use the existing `bun run test:ui` for
 an explicitly external target.
 
 ## Doctor
@@ -59,41 +59,41 @@ not required with Playwright Chromium installed.
 Three places run mechanical checks. Verify the actual GitHub run before claiming remote CI passed.
 
 Pre-commit (Lefthook, nothing on push): staged-file `oxlint --deny-warnings`, whole-project
-`npm run check:deadcode` and `npm run typecheck`. The latter runs type-aware Oxlint lint and
+`bun run check:deadcode` and `bun run typecheck`. The latter runs type-aware Oxlint lint and
 experimental Oxc compiler diagnostics. Nothing formats or tests at commit time.
 
 GitHub CI (`.github/workflows/ci.yml`) runs on pushes to `main` and manual dispatch, not on pull
 requests. In order:
 
 ```bash
-npm run format:check
-npm run lint
-npm run lint:typed
-npm run typecheck
-npm run typecheck:tsc
+bun run format:check
+bun run lint
+bun run lint:typed
+bun run typecheck
+bun run typecheck:tsc
 node scripts/check-tickets.mjs
-npm run check:code -- --fail-on-baseline-growth --baseline-base "<commit main held before the push>"
-npm test
-npm run build
-npm run build-storybook
-npm run test:ui -- --workers=1
+bun run check:code --fail-on-baseline-growth --baseline-base "<commit main held before the push>"
+bun run test
+bun run build
+bun run build-storybook
+bun run test:ui --workers=1
 ```
 
 CI also refuses file names that differ only by case, using the `git ls-files` check in its YAML. The
 Fallow health baseline retains existing complexity debt and may shrink, not grow. Local
-`npm run check:code` without the two flags does not prove that; give the base ref a commit such as
+`bun run check:code` without the two flags does not prove that; give the base ref a commit such as
 `HEAD^`, or the pre-push `origin/main`, when you run it.
 
 Local only, not in CI or a hook:
 
 ```bash
-npm audit
+bun audit
 node --test .agents/skills/verify-clipper/scripts/verify.test.mjs
 ```
 
 The helper's Node tests guard the CLI and the production/dev project split. They do not run in CI.
 Oxfmt covers the project skill and feature map; the staged JavaScript lint hook also covers the
-helpers. `npm run test:ui` outside CI expects servers already running, so use `verify.mjs`.
+helpers. `bun run test:ui` outside CI expects servers already running, so use `verify.mjs`.
 
 `build` runs the same Oxc checks as the hook, then Vite. Neither invokes standalone `tsc`; CI
 additionally runs `typecheck:tsc`. Unit tests prove frame splits, ripple isolation, and zoom
@@ -177,7 +177,7 @@ ports, `results.json` for each test and assertion failure, and `run.log` for bui
 Browser subdirectories contain traces and final screenshots. No project records video: an ffmpeg
 encoder that never exits would hold a test's browser context open past its timeout. Performance also
 omits traces to avoid measurement overhead. Editor captures use 2x; the performance project uses 1x.
-Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
+Open a trace with `node node_modules/@playwright/test/cli.js show-trace <path-to-trace.zip>`.
 
 Inspect screenshots and clips before reporting visual quality. A capture without inspection is not
 visual verification. Report every mapped feature as verified, failed, or skipped. Exit 0 means the
