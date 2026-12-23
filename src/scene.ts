@@ -373,6 +373,9 @@ function layersIn(scene: string) {
   });
 }
 
+/** Whether the shared vocabulary lists this layer id. */
+export const inVocabulary = (id: string) => LAYER_IDS.some((pattern) => pattern.test(id));
+
 /**
  * The layers in a scene file whose id starts with another kind than the layer is, such as a text
  * layer named `shape-…`. A layer's id starts with its kind: `text-`, `shape-` or `line-`.
@@ -388,7 +391,7 @@ export function offVocabulary(scene: string): string[] {
   return [
     ...layersIn(scene)
       .map(({ id }) => id)
-      .filter((id) => !LAYER_IDS.some((pattern) => pattern.test(id))),
+      .filter((id) => !inVocabulary(id)),
     ...motions.filter((name) => !MOTIONS.has(name)),
   ];
 }

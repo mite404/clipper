@@ -67,7 +67,7 @@ export type TextSample = {
 
 /** A rule that failed or could not be checked, over the frames it applies to. */
 export type Finding = {
-  rule: 'headlineFont' | 'headlineLargest' | 'headlinePresent' | 'messageBubbles';
+  rule: 'headlineFont' | 'headlineLargest' | 'headlinePresent' | 'messageBubbles' | 'layerName';
   kind: 'violation' | 'unverified';
   severity: z.infer<typeof severity>;
   layers: string[];

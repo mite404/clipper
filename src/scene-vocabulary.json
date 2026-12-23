@@ -70,6 +70,16 @@
       "alsoCalled": ["footer", "footnote", "takeaway"]
     },
     {
+      "id": "text-line-N",
+      "purpose": "One line of a statement whose lines move separately.",
+      "alsoCalled": ["kinetic line", "lyric"]
+    },
+    {
+      "id": "text-message-N",
+      "purpose": "One chat message, painting its own bubble.",
+      "alsoCalled": ["chat bubble", "reply"]
+    },
+    {
       "id": "shape-box-N",
       "purpose": "The outline or fill behind one step, actor or idea in a diagram.",
       "alsoCalled": ["node", "card", "block"]
@@ -98,6 +108,21 @@
       "id": "line-arrow-N",
       "purpose": "A drawn line from the box with the same number to the next box.",
       "alsoCalled": ["connector", "edge"]
+    },
+    {
+      "id": "line-curve-N",
+      "purpose": "The plotted line of a chart, or the area under it.",
+      "alsoCalled": ["trend line", "graph line"]
+    },
+    {
+      "id": "line-segment-N",
+      "purpose": "One slice of a donut or ring chart.",
+      "alsoCalled": ["slice", "arc"]
+    },
+    {
+      "id": "line-icon-N",
+      "purpose": "A small drawn symbol.",
+      "alsoCalled": ["glyph", "logo mark"]
     }
   ],
   "motions": [

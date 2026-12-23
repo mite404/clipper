@@ -7,6 +7,7 @@ test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHR
 type Box = { left: number; right: number; width: number; height: number };
 type Finding = {
   rule: string;
+  severity: string;
   kind: string;
   layers: string[];
   frames: [number, number][];
@@ -472,6 +473,46 @@ test('messages with the same words get identical bubbles on either side of the c
   expect([reply.width, replyRight.width]).toEqual([750, 750]);
   expect(reply.height).toBeGreaterThan(ask.height);
   expect(replyRight.height).toBe(reply.height);
+});
+
+test('a new layer is refused for a name that is wrong, and reported for one that is not listed', async ({
+  page,
+}) => {
+  const names = (body: string, from = scene('')) =>
+    page.evaluate(
+      async ({ draft, from }) => {
+        const [{ checkDraft }, { cleanScene, parseScene }] = await Promise.all([
+          import('/src/authoring.ts' as string),
+          import('/src/scene-stage.ts' as string),
+        ]);
+        const original = cleanScene(from, [], '30') as string;
+        const next = cleanScene(draft, parseScene(original).layers, '30') as string;
+        const { findings } = await checkDraft(next, original);
+        return (findings as Finding[])
+          .filter((f) => f.rule === 'layerName')
+          .map((f) => `${f.severity} ${f.measured}`);
+      },
+      { draft: scene('', body), from },
+    );
+  const head = '<p id="text-heading">Headline</p>';
+  for (const [body, measured] of [
+    ['<p id="element-2">Hi</p>', ['error "element-2" on a layer with words']],
+    ['<p id="text-2">Hi</p>', ['warning "text-2"']],
+    ['<p id="text-banana-1">Hi</p>', ['warning "text-banana-1"']],
+    ['<div id="shape-box-1">Hi</div>', ['error "shape-box-1" on a layer with words']],
+    ['<p id="text-label-1"> &nbsp;</p>', ['error "text-label-1" on a layer without words']],
+    ['<p>Hi</p>', ['error "Hi" outside any layer']],
+    // A box around a text layer has no words of its own, however the tags nest.
+    ['<div id="shape-box-1"><div></div><div id="text-step-1"><div></div>Hi</div></div>', []],
+    ['<svg id="line-curve-1" viewBox="0 0 9 9"><path d="M0 0L9 9"/></svg>', []],
+  ] as [string, string[]][])
+    expect(await names(head + body), body).toEqual(measured);
+  // An older slide's names are left alone; a new one beside them is not.
+  const old = `${head}<p id="element-2">Hi</p>`;
+  expect(await names(old, scene('', old))).toEqual([]);
+  expect(await names(`${old}<p id="element-3">Hi</p>`, scene('', old))).toEqual([
+    'error "element-3" on a layer with words',
+  ]);
 });
 
 test('a refused operation names itself and keeps nothing', async ({ page }) => {

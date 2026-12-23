@@ -10,7 +10,14 @@ import {
   type StyleGuide,
 } from './design-rules';
 import { measureScene } from './design-measure';
-import { SCENE, SCENE_PROMPT, localCss, sceneFromReply, withoutStills } from './scene';
+import {
+  SCENE,
+  SCENE_PROMPT,
+  inVocabulary,
+  localCss,
+  sceneFromReply,
+  withoutStills,
+} from './scene';
 import { OPERATIONS, applyOperation, listLayers } from './scene-operations';
 import { sourceRoot } from './scene-source';
 import { cleanScene, parseScene, requireEditableScene, type Layer } from './scene-stage';
@@ -130,7 +137,11 @@ const RULES = `House style guide, as JSON. Clipper checks it on every exported f
 visible frame through its exit, including while layers move and scale. The headline is the layer
 whose id the guide names; all other text is supporting. A chat message is one text layer that
 paints its own bubble, not a shape with text over it, and a slide with messages needs no headline. How you meet the guide is your choice.
-${JSON.stringify(HOUSE_GUIDE)}`;
+${JSON.stringify(HOUSE_GUIDE)}
+Clipper also refuses a new layer whose id does not start with what the layer is: text- holds words,
+line- is an inline SVG, shape- is anything else and holds no words of its own. All words belong to a
+text- layer. An id outside the vocabulary is reported to the user, so use a listed one when one fits.
+Layers already in the composition keep their ids.`;
 
 const operationPrompt = `You make motion graphics for Clipper by calling its operations on a composition of
 ${SCENE.width}x${SCENE.height}px. Clipper writes the CSS, layer identities and keyframes.
@@ -164,14 +175,84 @@ storage or timer. The program is one edit: if it throws, or any operation is ref
 ${RULES}`,
 };
 
-/** Check a draft against the guide, keeping the original's headline as the headline. */
-export const checkDraft = (
+type NameProblem = Pick<Finding, 'severity' | 'expected' | 'measured'>;
+const KINDS = {
+  line: 'an SVG drawing',
+  text: 'a layer with words',
+  shape: 'a layer without words',
+};
+
+// Each run of words in a scene, with the layer it belongs to: the nearest element with an id.
+function wordsIn(scene: Element) {
+  const words: { text: string; layer: Element | null }[] = [];
+  const walker = document.createTreeWalker(scene, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue?.trim();
+    if (text) words.push({ text, layer: node.parentElement!.closest('.scene [id]') });
+  }
+  return words;
+}
+
+function nameProblem({ id, localName }: Element, hasWords: boolean): NameProblem | undefined {
+  const written = hasWords ? 'text' : 'shape';
+  const kind = localName === 'svg' ? 'line' : written;
+  if (!id.startsWith(`${kind}-`))
+    return {
+      severity: 'error',
+      expected: `an id that starts with ${kind}-`,
+      measured: `"${id}" on ${KINDS[kind]}`,
+    };
+  return inVocabulary(id)
+    ? undefined
+    : { severity: 'warning', expected: 'an id from the vocabulary', measured: `"${id}"` };
+}
+
+// What is wrong with each layer's name, by layer id; words outside any layer are under ''.
+function nameProblems(html: string) {
+  const problems = new Map<string, NameProblem>();
+  const scene = sourceRoot(html).querySelector('.scene');
+  if (!scene) return problems;
+  const words = wordsIn(scene);
+  const loose = words.find(({ layer }) => !layer);
+  if (loose)
+    problems.set('', {
+      severity: 'error',
+      expected: 'all words inside a text- layer',
+      measured: `"${loose.text.slice(0, 40)}" outside any layer`,
+    });
+  const wordy = new Set(words.map(({ layer }) => layer));
+  for (const el of scene.querySelectorAll('[id]')) {
+    const problem = nameProblem(el, wordy.has(el));
+    if (problem) problems.set(el.id, problem);
+  }
+  return problems;
+}
+
+// The names this draft gets wrong. One the original already had is not the draft's doing.
+function nameFindings(draft: string, original: string, frames: number): Finding[] {
+  const before = nameProblems(original);
+  return [...nameProblems(draft)]
+    .filter(([id, { measured }]) => before.get(id)?.measured !== measured)
+    .map(([id, problem]) => ({
+      rule: 'layerName',
+      kind: 'violation',
+      layers: id ? [id] : [],
+      frames: [[0, frames - 1]],
+      ...problem,
+    }));
+}
+
+/**
+ * Check a draft's layer names, then its look against the guide, keeping the original's headline as
+ * the headline.
+ */
+export const checkDraft = async (
   draft: string,
   original: string,
   guide: StyleGuide = HOUSE_GUIDE,
   signal?: AbortSignal,
-) =>
-  measureScene(
+) => {
+  const measured = await measureScene(
     draft,
     guide,
     parseScene(original)
@@ -179,6 +260,9 @@ export const checkDraft = (
       .map((layer) => layer.uid),
     signal,
   );
+  const names = nameFindings(draft, original, measured.frames);
+  return { ...measured, findings: [...names, ...measured.findings] };
+};
 
 // The declarations and selectors the scene format refuses. The editor's own message says only that
 // some CSS is unsupported; the other routes' refusals name the value, so this one must too.
