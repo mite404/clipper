@@ -26,7 +26,9 @@ import { cleanScene, parseScene } from './scene-stage';
 const frame = z.number().int().min(0).max(3600);
 const pixels = z.number().min(-4000).max(4000);
 const colour = z.string().regex(/^#[\da-f]{6}$/i);
-const css = z.string().min(1).max(400);
+// A picture already in the scene: the model writes its short name and `restore` fills in the data.
+const PICTURE = /^url\((["']?)data:image\/(?:jpeg|png|webp);base64,[a-z\d+/=]+\1\)$/i;
+const css = z.union([z.string().min(1).max(400), z.string().regex(PICTURE)]);
 const layer = z.string().regex(/^[a-z][\w-]{0,60}$/i);
 // A layer's kind leads its id; the scene vocabulary lists the names.
 const newId = (kind: string) => z.string().regex(new RegExp(`^${kind}-[a-z\\d-]{1,50}$`));
@@ -78,8 +80,11 @@ export const OPERATIONS = {
       path: z.string().regex(/^[MLHVCSQTAZmlhvcsqtaz\d\s,.+-]{1,2000}$/),
       color: colour,
       thickness: z.number().min(1).max(400),
+      fill: colour.optional(),
     })
-    .describe('Add a stroked SVG path. path uses pixels within the width x height box.'),
+    .describe(
+      'Add a stroked SVG path. path uses pixels within the width x height box. fill paints the area it encloses, such as under a chart line.',
+    ),
   write: z
     .strictObject({ layer, text: z.string().min(1).max(500) })
     .describe("Replace a text layer's words."),
@@ -140,12 +145,19 @@ function find(html: string, id: string) {
   return refuse(`No layer "${id}". Layers: ${known.join(', ') || 'none'}.`);
 }
 
+// One value only: nothing that could close the declaration and open another.
+function supports(property: string, value: string) {
+  const rule = `a{${property}:${value}}`;
+  return (
+    (PICTURE.test(value) || !/[;{}<!]/.test(value)) &&
+    CSS.supports(property, value) &&
+    localCss(rule) === rule
+  );
+}
+
 function setStyles(html: string, id: string, values: z.infer<typeof styles>) {
   return Object.entries(values).reduce((source, [property, value]) => {
-    // One value only: nothing that could close the declaration and open another.
-    const rule = `a{${property}:${value}}`;
-    if (/[;{}<!]/.test(value) || !CSS.supports(property, value) || localCss(rule) !== rule)
-      refuse(`"${value}" is not a supported ${property}.`);
+    if (!supports(property, value)) refuse(`"${value}" is not a supported ${property}.`);
     return setDecl(source, `#${id}`, property, value);
   }, html);
 }
@@ -363,13 +375,7 @@ function stage(html: string, { clear, seconds, background }: Args<'stage'>) {
     if (seconds !== undefined) scene.setAttribute('data-duration', String(seconds));
   });
   if (background === undefined) return base;
-  const rule = `a{background:${background}}`;
-  if (
-    /[;{}<!]/.test(background) ||
-    !CSS.supports('background', background) ||
-    localCss(rule) !== rule
-  )
-    refuse(`"${background}" is not a supported background.`);
+  if (!supports('background', background)) refuse(`"${background}" is not a supported background.`);
   return setDecl(base, '.scene', 'background', background);
 }
 
@@ -383,7 +389,7 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
     }),
   shape: (html, { id, style = {}, ...at }) =>
     addLayer(html, id, { ...style, ...sized(at) }, (doc) => doc.createElement('div')),
-  line: (html, { id, path, color, thickness, ...at }) =>
+  line: (html, { id, path, color, thickness, fill = 'none', ...at }) =>
     addLayer(html, id, { ...sized(at), color }, (doc) => {
       const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
@@ -391,7 +397,7 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
       for (const [name, value] of Object.entries({
         d: path,
         pathLength: '1',
-        fill: 'none',
+        fill,
         stroke: 'currentColor',
       }))
         drawn.setAttribute(name, value);

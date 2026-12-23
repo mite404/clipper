@@ -327,6 +327,34 @@ test('retiming keys without naming an easing keeps the one they had', async ({ p
   expect(html).toContain('animation-timing-function: linear, cubic-bezier(0.9, 0.1, 0.2, 1)');
 });
 
+test('a filled line and a supplied picture draw as asked', async ({ page }) => {
+  const picture = `url(data:image/png;base64,${'A'.repeat(600)})`;
+  const { error, html } = await author(
+    page,
+    'operations',
+    JSON.stringify({
+      operations: [
+        { op: 'stage', background: picture },
+        {
+          op: 'line',
+          id: 'line-arrow-1',
+          left: 0,
+          top: 0,
+          width: 100,
+          height: 100,
+          path: 'M0 50 L100 0 V100 H0 Z',
+          color: '#ffffff',
+          thickness: 1,
+          fill: '#3f6247',
+        },
+      ],
+    }),
+  );
+  expect(error).toBe('');
+  expect(html).toContain(`background: ${picture};`);
+  expect(html).toContain('fill="#3f6247"');
+});
+
 test('a refused operation names itself and keeps nothing', async ({ page }) => {
   const list = (...operations: object[]) => JSON.stringify({ operations });
   const good = { op: 'write', layer: 'text-caption', text: 'New' };
@@ -344,6 +372,17 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
         style: { background: 'url(https://example.com/a.png)' },
       },
       'not a supported background',
+    ],
+    // Too long for a value, and not only a picture.
+    [
+      {
+        op: 'style',
+        layer: 'text-caption',
+        style: {
+          background: `url(data:image/png;base64,${'A'.repeat(600)}); } body { color: red`,
+        },
+      },
+      'style.background',
     ],
     [{ op: 'style', layer: 'text-caption', style: { 'animation-name': 'x' } }, 'style'],
     [
