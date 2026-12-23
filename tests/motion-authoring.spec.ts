@@ -442,6 +442,48 @@ test('a filled line and a supplied picture draw as asked', async ({ page }) => {
   expect(html).toContain('fill="#3f6247"');
 });
 
+// Draws a scene at one moment and returns its red pixels as [x, y].
+async function redPixels(page: Page, html: string, ms: number) {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.setContent(html);
+  await page.addStyleTag({ content: 'body { margin: 0; }' });
+  await page.evaluate((ms) => {
+    for (const motion of document.getAnimations()) {
+      motion.pause();
+      motion.currentTime = ms;
+    }
+  }, ms);
+  const shot = (await page.screenshot()).toString('base64');
+  await page.goto('/');
+  return page.evaluate(async (shot) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${shot}`;
+    await image.decode();
+    const canvas = new OffscreenCanvas(1920, 1080).getContext('2d')!;
+    canvas.drawImage(image, 0, 0);
+    const { data } = canvas.getImageData(0, 0, 1920, 1080);
+    const red: [number, number][] = [];
+    for (let i = 0; i < 1920 * 1080; i++)
+      if (data[i * 4]! > 127) red.push([i % 1920, Math.floor(i / 1920)]);
+    return red;
+  }, shot);
+}
+
+async function redRows(page: Page, html: string, times: number[]) {
+  const rows: number[][] = [];
+  for (const ms of times)
+    rows.push([...new Set((await redPixels(page, html, ms)).map(([, y]) => y))]);
+  return rows;
+}
+
+async function redArea(page: Page, html: string) {
+  const red = await redPixels(page, html, 500);
+  const span = (values: number[]) =>
+    values.reduce(([a, b], v) => [Math.min(a!, v), Math.max(b!, v)], [Infinity, 0]);
+  const [[left, right], [top, bottom]] = [span(red.map(([x]) => x)), span(red.map(([, y]) => y))];
+  return { left, top, right: right! + 1, bottom: bottom! + 1, pixels: red.length };
+}
+
 test('style guide: a border on one side of a box is a warning', async ({ page }) => {
   const box = (n: number, css: string) =>
     `#shape-box-${n} { position: absolute; top: 500px; left: ${n * 200}px; width: 90px; height: 90px; ${css} }`;
@@ -491,6 +533,85 @@ test('style guide: a border on one side of a box is a warning', async ({ page })
       'a border on the top unlike the other three sides',
     ],
   ]);
+});
+
+test('a rising headline stays behind one fixed edge and lands whole', async ({ page }) => {
+  const operations = [
+    { op: 'stage', clear: true, seconds: 1, background: '#000000' },
+    {
+      op: 'text',
+      id: 'text-heading',
+      text: 'gypsy jumps',
+      left: 100,
+      top: 300,
+      style: { 'font-size': '100px', 'line-height': '100px', color: '#ff0000' },
+    },
+    {
+      op: 'animate',
+      layer: 'text-heading',
+      property: 'rise',
+      keys: [
+        { frame: 6, value: 0 },
+        { frame: 16, value: 100 },
+      ],
+      easing: 'linear',
+    },
+  ];
+  const { error, html, findings } = await author(
+    page,
+    'operations',
+    JSON.stringify({ operations }),
+  );
+  expect(error).toBe('');
+  expect(findings).toEqual([]);
+  const rows = await redRows(page, html, [100, 200, 300, 400, 900]);
+  const [before, start, third, later, landed] = rows;
+  expect([before, start]).toEqual([[], []]);
+  // The edge is a tenth of the box below it, at 410px, for as long as the words are crossing it.
+  expect(third!.at(-1)).toBe(409);
+  expect(later!.at(-1)).toBeLessThanOrEqual(409);
+  expect(third![0]!).toBeGreaterThan(later![0]!);
+  expect(later![0]!).toBeGreaterThan(landed![0]!);
+  // Landed, its descenders are inside the edge.
+  expect(landed!.at(-1)).toBeLessThan(409);
+});
+
+test('ring slices meet on one circle, whatever share they take', async ({ page }) => {
+  const slice = (n: number, from: number, to: number) => ({
+    op: 'arc',
+    id: `line-segment-${n}`,
+    left: 700,
+    top: 300,
+    size: 400,
+    from,
+    to,
+    color: '#ff0000',
+    thickness: 60,
+  });
+  const reply = (...slices: object[]) =>
+    JSON.stringify({
+      operations: [{ op: 'stage', clear: true, background: '#000000' }, ...slices],
+    });
+  const areas = [];
+  for (const slices of [
+    [slice(1, 0, 100)],
+    [slice(1, 0, 50), slice(2, 50, 80), slice(3, 80, 100)],
+    [slice(1, 0, 25)],
+  ]) {
+    const { error, html } = await author(page, 'operations', reply(...slices));
+    expect(error).toBe('');
+    areas.push(await redArea(page, html));
+  }
+  const [whole, split, quarter] = areas;
+  const ring = Math.PI * (200 ** 2 - 140 ** 2);
+  expect(whole).toMatchObject({ left: 700, top: 300, right: 1100, bottom: 700 });
+  expect(split).toMatchObject({ left: 700, top: 300, right: 1100, bottom: 700 });
+  expect(Math.abs(whole!.pixels - ring)).toBeLessThan(ring * 0.01);
+  expect(Math.abs(split!.pixels - ring)).toBeLessThan(ring * 0.01);
+  // The first quarter is the top right one.
+  expect(quarter).toMatchObject({ left: 900, top: 300, right: 1100, bottom: 500 });
+  const { error } = await author(page, 'operations', reply(slice(1, 80, 50)));
+  expect(error).toContain('Hint: Make to larger than from.');
 });
 
 test('a drawn line ends round past its box unless it asks for flat ends', async ({ page }) => {

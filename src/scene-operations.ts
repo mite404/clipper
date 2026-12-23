@@ -51,7 +51,7 @@ const STYLES = [
   ...['border-top', 'border-right', 'border-bottom', 'border-left', 'text-shadow'],
   ...['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'mix-blend-mode'],
   ...['background-size', 'background-position', 'background-repeat', 'mask-image'],
-  ...['stroke-linecap', 'stroke-linejoin'],
+  ...['stroke-linecap', 'stroke-linejoin', 'text-decoration'],
 ] as const;
 const styles = z.partialRecord(z.enum(STYLES), css, {
   // Zod's types leave out this code, which is what a record of listed keys reports.
@@ -129,7 +129,22 @@ export const OPERATIONS = {
       fill: colour.optional(),
     })
     .describe(
-      'Add a stroked SVG path. path uses pixels within the width x height box. fill paints the area it encloses, such as under a chart line. Ends and corners are round, and a round end reaches half the thickness past the path. Set ends to flat only where pieces must meet flush, such as donut chart slices.',
+      'Add a stroked SVG path. path uses pixels within the width x height box. fill paints the area it encloses, such as under a chart line. Ends and corners are round, and a round end reaches half the thickness past the path. Set ends to flat only where pieces must meet flush.',
+    ),
+  arc: z
+    .strictObject({
+      id: newId('line'),
+      left: pixels,
+      top: pixels,
+      size: pixels.min(1),
+      from: z.number().min(0).max(100),
+      to: z.number().min(0).max(100),
+      color: colour,
+      thickness: z.number().min(1).max(400),
+      ends: z.enum(['round', 'flat']).optional(),
+    })
+    .describe(
+      'Add part of a ring, such as a donut chart slice. size is the outer diameter of the whole ring, and every slice of one ring takes the same left, top, size and thickness. from and to are percentages of the way round, clockwise from the top: slices of 50, 30 and 20 run 0 to 50, 50 to 80 and 80 to 100. Use this, never a path of your own, for rings. Ends are flat unless you ask for round. It takes draw like a line.',
     ),
   write: z
     .strictObject({ layer, text: z.string().min(1).max(500) })
@@ -138,7 +153,7 @@ export const OPERATIONS = {
   animate: z
     .strictObject({
       layer,
-      property: z.enum(['position', 'scale', 'opacity', 'reveal', 'type', 'grow', 'draw']),
+      property: z.enum(['position', 'scale', 'opacity', 'reveal', 'type', 'grow', 'draw', 'rise']),
       keys: z
         .array(z.strictObject({ frame, value: z.union([z.number(), z.tuple([pixels, pixels])]) }))
         .min(1)
@@ -146,7 +161,7 @@ export const OPERATIONS = {
       easing: easing.optional(),
     })
     .describe(
-      "Replace one property's keys, keeping its easing unless you give one. Frames count from the start of the composition. position is [left, top] in pixels; the rest are percentages: scale, opacity, reveal (mask from the left edge), type (typed characters), grow (a shape's height from its bottom edge), draw (a line's length). grow and draw take exactly two keys, from 0 to 100.",
+      "Replace one property's keys, keeping its easing unless you give one. Frames count from the start of the composition. position is [left, top] in pixels; the rest are percentages: scale, opacity, reveal (mask from the left edge), type (typed characters), grow (a shape's height from its bottom edge), draw (a line's length), rise (text moving up into place from behind a fixed edge just below it). grow, draw and rise take exactly two keys, from 0 to 100. For a headline that reveals upward use rise alone, never a patch over the text.",
     ),
   clip: z
     .strictObject({ layer, start: frame, end: frame })
@@ -262,6 +277,12 @@ const sized = (at: { left: number; top: number; width: number; height: number })
 // Motion the keyframe lanes cannot hold: it stays CSS, after the layer's clip animation.
 const CSS_MOTION = {
   grow: { kind: 'shape-', from: 'scale: 1 0', rest: ['transform-origin', 'bottom'] },
+  // The box moves down by as much as the mask cuts from its bottom, so the edge stays still.
+  rise: {
+    kind: 'text-',
+    from: 'translate: 0 110%; clip-path: inset(-10% -100% 100% -100%)',
+    rest: ['clip-path', 'inset(-10% -100% -10% -100%)'],
+  },
   draw: { kind: 'line-', from: 'stroke-dashoffset: 1.001', rest: ['stroke-dasharray', '1.001'] },
 } as const;
 
@@ -324,7 +345,8 @@ function curveOf(html: string, uid: string, property: Property) {
 
 function animate(html: string, args: Args<'animate'>) {
   const { property } = args;
-  if (property === 'grow' || property === 'draw') return animateCss(html, args, property);
+  if (property === 'grow' || property === 'draw' || property === 'rise')
+    return animateCss(html, args, property);
   const { uid } = find(html, args.layer);
   if (!propertiesFor(args.layer).includes(property))
     refuse(
@@ -471,6 +493,27 @@ function stage(html: string, { clear, seconds, background }: Args<'stage'>) {
   return setDecl(base, '.scene', 'background', background);
 }
 
+// Two halves, because one arc command cannot close a whole circle.
+function arc(html: string, { size, from, to, ends = 'flat', ...rest }: Args<'arc'>) {
+  if (to <= from)
+    refuse(`An arc from ${from} to ${to} has no length.`, 'Make to larger than from.');
+  if (rest.thickness > size / 2)
+    refuse(
+      `A ${rest.thickness}px ring does not fit a ${size}px circle.`,
+      `Use a thickness of at most ${size / 2}.`,
+    );
+  const radius = (size - rest.thickness) / 2;
+  const at = (percent: number) => {
+    const turn = (percent / 100) * 2 * Math.PI;
+    return [size / 2 + radius * Math.sin(turn), size / 2 - radius * Math.cos(turn)]
+      .map((v) => v.toFixed(3))
+      .join(' ');
+  };
+  const half = (percent: number) => `A${radius} ${radius} 0 0 1 ${at(percent)}`;
+  const path = `M${at(from)} ${half((from + to) / 2)} ${half(to)}`;
+  return RUN.line(html, { ...rest, ends, width: size, height: size, path });
+}
+
 const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
   stage,
   text: (html, { id, text, style = {}, ...at }) =>
@@ -523,6 +566,7 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
       svg.append(drawn);
       return svg;
     }),
+  arc,
   write: (html, { layer: id, text }) => {
     find(html, id);
     return getText(html, id) === undefined
