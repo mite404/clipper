@@ -442,6 +442,73 @@ test('a filled line and a supplied picture draw as asked', async ({ page }) => {
   expect(html).toContain('fill="#3f6247"');
 });
 
+test('a drawn line ends round past its box unless it asks for flat ends', async ({ page }) => {
+  const line = (n: number, more = {}) => ({
+    op: 'line',
+    id: `line-arrow-${n}`,
+    left: 200,
+    top: n * 200,
+    width: 400,
+    height: 40,
+    path: 'M0 20 L400 20',
+    color: '#ff0000',
+    thickness: 40,
+    ...more,
+  });
+  const draw = (layer: string) => ({
+    op: 'animate',
+    layer,
+    property: 'draw',
+    keys: [
+      { frame: 10, value: 0 },
+      { frame: 20, value: 100 },
+    ],
+  });
+  const operations = [
+    { op: 'stage', clear: true, seconds: 1, background: '#000000' },
+    line(1),
+    line(2, { ends: 'flat' }),
+    line(3),
+    { op: 'style', layer: 'line-arrow-3', style: { 'stroke-linecap': 'butt' } },
+    draw('line-arrow-1'),
+    draw('line-arrow-2'),
+  ];
+  const { error, html } = await author(page, 'operations', JSON.stringify({ operations }));
+  expect(error).toBe('');
+
+  // Where each line starts and stops across its middle row, at one moment.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.setContent(html);
+  await page.addStyleTag({ content: 'body { margin: 0; }' });
+  const spans = async (ms: number) => {
+    await page.evaluate((ms) => {
+      for (const motion of document.getAnimations()) {
+        motion.pause();
+        motion.currentTime = ms;
+      }
+    }, ms);
+    const shot = (await page.screenshot()).toString('base64');
+    return page.evaluate(async (shot) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${shot}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(1920, 1080).getContext('2d')!;
+      canvas.drawImage(image, 0, 0);
+      return [220, 420, 620].map((y) => {
+        const { data } = canvas.getImageData(0, y, 1920, 1);
+        const lit = [...Array(1920).keys()].filter((x) => data[x * 4]! > 127);
+        return lit.length ? [lit[0], lit.at(-1)! + 1] : [];
+      });
+    }, shot);
+  };
+  expect(await spans(0)).toEqual([[], [], [200, 600]]);
+  expect(await spans(900)).toEqual([
+    [180, 620],
+    [200, 600],
+    [200, 600],
+  ]);
+});
+
 test('messages with the same words get identical bubbles on either side of the column', async ({
   page,
 }) => {

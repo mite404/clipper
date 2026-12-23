@@ -51,6 +51,7 @@ const STYLES = [
   ...['border-top', 'border-right', 'border-bottom', 'border-left', 'text-shadow'],
   ...['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'mix-blend-mode'],
   ...['background-size', 'background-position', 'background-repeat', 'mask-image'],
+  ...['stroke-linecap', 'stroke-linejoin'],
 ] as const;
 const styles = z.partialRecord(z.enum(STYLES), css, {
   // Zod's types leave out this code, which is what a record of listed keys reports.
@@ -124,10 +125,11 @@ export const OPERATIONS = {
         ),
       color: colour,
       thickness: z.number().min(1).max(400),
+      ends: z.enum(['round', 'flat']).optional(),
       fill: colour.optional(),
     })
     .describe(
-      'Add a stroked SVG path. path uses pixels within the width x height box. fill paints the area it encloses, such as under a chart line.',
+      'Add a stroked SVG path. path uses pixels within the width x height box. fill paints the area it encloses, such as under a chart line. Ends and corners are round, and a round end reaches half the thickness past the path. Set ends to flat only where pieces must meet flush, such as donut chart slices.',
     ),
   write: z
     .strictObject({ layer, text: z.string().min(1).max(500) })
@@ -247,6 +249,10 @@ const placed = ({ left, top }: { left: number; top: number }) => ({
   left: `${left}px`,
   top: `${top}px`,
 });
+const ENDS = {
+  round: { 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+  flat: {},
+};
 const sized = (at: { left: number; top: number; width: number; height: number }) => ({
   ...placed(at),
   width: `${at.width}px`,
@@ -500,8 +506,9 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
     ),
   shape: (html, { id, style = {}, ...at }) =>
     addLayer(html, id, { ...style, ...sized(at) }, (doc) => doc.createElement('div')),
-  line: (html, { id, path, color, thickness, fill = 'none', ...at }) =>
-    addLayer(html, id, { ...sized(at), color }, (doc) => {
+  line: (html, { id, path, color, thickness, ends = 'round', fill = 'none', ...at }) =>
+    // Visible overflow keeps the box from cutting an end that reaches past it.
+    addLayer(html, id, { ...sized(at), color, overflow: 'visible', ...ENDS[ends] }, (doc) => {
       const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
       const drawn = doc.createElementNS('http://www.w3.org/2000/svg', 'path');

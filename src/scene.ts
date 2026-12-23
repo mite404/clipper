@@ -485,7 +485,9 @@ animation-fill-mode: both. Use from/to or percentage stops with editable propert
 translate in pixels, uniform scale, opacity, and clip-path: inset(0 N% 0 0) for a mask reveal.
 Set the resting values in the layer rule. Use named ease or cubic-bezier easing, not steps except
 for typing. To draw a line, use an inline SVG path with pathLength="1" and animate stroke-dashoffset;
-use a separate layer if you also need other motion. Keep everything else in
+use a separate layer if you also need other motion. Give drawn lines stroke-linecap: round and
+stroke-linejoin: round, with overflow: visible on the SVG so its box does not cut the ends. Use flat
+ends only where pieces must meet flush, such as donut chart slices. Keep everything else in
 the file as it is unless asked to change it. A request for a new slide replaces the layers and
 removes the rules they no longer use.
 
