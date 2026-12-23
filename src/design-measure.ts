@@ -9,6 +9,7 @@ import { SCENE, firstFamily, fontsIn } from './scene';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import { holdFrame, mount, parseScene, registerFonts } from './scene-stage';
 import {
+  borderFindings,
   checkDesign,
   type BubbleProbe,
   type Finding,
@@ -255,13 +256,43 @@ const PROBES = [
   'Every bubble in a conversation wraps the same words in the same place. '.repeat(4),
 ];
 
+const paintsBackground = (style: CSSStyleDeclaration) =>
+  !transparent(style.backgroundColor) || style.backgroundImage !== 'none';
+
+const SIDES = ['top', 'right', 'bottom', 'left'];
+
+// The side whose border stands out from the other three: the only one, or the thick or coloured one.
+function oddSide(style: CSSStyleDeclaration) {
+  const painted = SIDES.map((side) => {
+    const width = parseFloat(style.getPropertyValue(`border-${side}-width`));
+    const color = style.getPropertyValue(`border-${side}-color`);
+    return width > 0 && !transparent(color) ? `${width} ${color}` : '';
+  });
+  if (new Set(painted).size !== 2) return undefined;
+  return SIDES.find((_, i) => painted[i] && painted.filter((p) => p === painted[i]).length === 1);
+}
+
+// Each layer with a box whose border stands out on one side, and that side. A line under plain words
+// is not a box, and neither is a flat element drawn as a rule or a triangle.
+// ponytail: read once before any motion, so a border that keyframes change is judged as it rests.
+function oneSidedBorders(root: Element) {
+  const found = new Map<string, string>(); // layer id → side
+  for (const el of root.querySelectorAll('*')) {
+    const layer = el.closest('[id]')?.id;
+    if (!layer || !el.clientWidth || !el.clientHeight) continue;
+    const style = getComputedStyle(el);
+    const side = oddSide(style);
+    if (side && (layer.startsWith('shape-') || paintsBackground(style))) found.set(layer, side);
+  }
+  return found;
+}
+
 // The element that paints a message's bubble: the layer, or a box inside it around the words.
 function bubbleOf(el: Element, layer: Element) {
   for (let at: Element | null = el; at && layer.contains(at); at = at.parentElement) {
     const style = getComputedStyle(at);
     const bordered = parseFloat(style.borderTopWidth) > 0 && !transparent(style.borderTopColor);
-    if (!transparent(style.backgroundColor) || style.backgroundImage !== 'none' || bordered)
-      return at;
+    if (paintsBackground(style) || bordered) return at;
   }
   return undefined;
 }
@@ -394,6 +425,7 @@ export async function measureScene(
       ...pinned.map((uid) => `[data-layer-id="${CSS.escape(uid)}"]`),
     ].join(', ');
     const runs = textRuns(root, roles);
+    const borders = oneSidedBorders(root);
     const words = new Map<string, number>();
     for (const { layer, el } of runs)
       words.set(layer, (el.closest('[id]')?.textContent ?? '').trim().split(/\s+/).length);
@@ -435,7 +467,7 @@ export async function measureScene(
       samples.map((sample) => ({ ...sample, bubbles: bubbles.get(sample.layer) })),
     );
     return {
-      findings: checkDesign(guide, judged),
+      findings: [...checkDesign(guide, judged), ...borderFindings(guide, borders, scene.frames)],
       layers: readings(frames, scene.fps, words),
       frames: scene.frames,
       fps: scene.fps,

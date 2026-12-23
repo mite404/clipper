@@ -442,6 +442,57 @@ test('a filled line and a supplied picture draw as asked', async ({ page }) => {
   expect(html).toContain('fill="#3f6247"');
 });
 
+test('style guide: a border on one side of a box is a warning', async ({ page }) => {
+  const box = (n: number, css: string) =>
+    `#shape-box-${n} { position: absolute; top: 500px; left: ${n * 200}px; width: 90px; height: 90px; ${css} }`;
+  const found = await check(
+    page,
+    scene(
+      [
+        box(1, 'background: #333333; border-left: 10px solid #4faf62;'),
+        box(2, 'border: 4px solid #4faf62;'),
+        box(3, 'border-top: 4px solid #4faf62; border-bottom: 4px solid #4faf62;'),
+        box(4, 'height: 0; border-top: 4px solid #4faf62;'),
+        box(5, 'border: 4px solid #4faf62; border-width: 0 0 4px;'),
+        box(6, 'border: 1px solid #ffffff; border-top: 6px solid #4faf62;'),
+        '#text-heading { border-bottom: 4px solid #4faf62; }',
+        '#text-caption { background: #333333; border-top: 4px solid #4faf62; }',
+      ].join('\n'),
+      `<p id="text-heading">Headline</p><p id="text-caption">Caption</p>${[1, 2, 3, 4, 5, 6]
+        .map((n) => `<div id="shape-box-${n}"></div>`)
+        .join('')}`,
+    ),
+  );
+  expect(
+    found.map(({ rule, severity, layers, measured }) => [rule, severity, ...layers, measured]),
+  ).toEqual([
+    [
+      'oneSidedBorder',
+      'warning',
+      'text-caption',
+      'a border on the top unlike the other three sides',
+    ],
+    [
+      'oneSidedBorder',
+      'warning',
+      'shape-box-1',
+      'a border on the left unlike the other three sides',
+    ],
+    [
+      'oneSidedBorder',
+      'warning',
+      'shape-box-5',
+      'a border on the bottom unlike the other three sides',
+    ],
+    [
+      'oneSidedBorder',
+      'warning',
+      'shape-box-6',
+      'a border on the top unlike the other three sides',
+    ],
+  ]);
+});
+
 test('a drawn line ends round past its box unless it asks for flat ends', async ({ page }) => {
   const line = (n: number, more = {}) => ({
     op: 'line',

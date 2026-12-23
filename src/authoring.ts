@@ -183,7 +183,9 @@ export function runScript(
 const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
 visible frame through its exit, including while layers move and scale. The headline is the layer
 whose id the guide names; all other text is supporting. A chat message is one text layer that
-paints its own bubble, not a shape with text over it, and a slide with messages needs no headline. How you meet the guide is your choice.
+paints its own bubble, not a shape with text over it, and a slide with messages needs no headline.
+A box has the same border on every side or none at all: no accent stripe on one side unless the
+request asks for it. How you meet the guide is your choice.
 ${JSON.stringify(HOUSE_GUIDE)}
 Clipper also refuses a new layer whose id does not start with what the layer is: text- holds words,
 line- is an inline SVG, shape- is anything else and holds no words of its own. All words belong to a

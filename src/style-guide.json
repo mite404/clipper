@@ -9,6 +9,9 @@
       "severity": "warning"
     }
   },
+  "shapes": {
+    "oneSidedBorder": { "severity": "warning" }
+  },
   "relationships": [
     {
       "source": "headline",

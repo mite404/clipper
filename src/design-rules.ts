@@ -41,6 +41,7 @@ export const StyleGuide = z.strictObject({
     message: z.array(z.string().min(1)),
   }),
   typography: z.strictObject({ headline: typography }),
+  shapes: z.strictObject({ oneSidedBorder: z.strictObject({ severity }) }),
   relationships: z.array(z.union([headlineSize, bubbleSize])),
 });
 export type StyleGuide = z.infer<typeof StyleGuide>;
@@ -67,7 +68,13 @@ export type TextSample = {
 
 /** A rule that failed or could not be checked, over the frames it applies to. */
 export type Finding = {
-  rule: 'headlineFont' | 'headlineLargest' | 'headlinePresent' | 'messageBubbles' | 'layerName';
+  rule:
+    | 'headlineFont'
+    | 'headlineLargest'
+    | 'headlinePresent'
+    | 'messageBubbles'
+    | 'oneSidedBorder'
+    | 'layerName';
   kind: 'violation' | 'unverified';
   severity: z.infer<typeof severity>;
   layers: string[];
@@ -259,6 +266,26 @@ export function checkDesign(guide: StyleGuide, frames: TextSample[][]): Finding[
   }
   return findings();
 }
+
+/**
+ * Reports each box whose border stands out on one side.
+ * @param sides the side that stands out, by layer id
+ */
+export const borderFindings = (
+  guide: StyleGuide,
+  sides: Map<string, string>,
+  frames: number,
+): Finding[] =>
+  [...sides].map(([layer, side]) => ({
+    rule: 'oneSidedBorder',
+    kind: 'violation',
+    severity: guide.shapes.oneSidedBorder.severity,
+    layers: [layer],
+    frames: [[0, frames - 1]],
+    expected: `the same border on every side of ${layer}, or none`,
+    measured: `a border on the ${side} unlike the other three sides`,
+    hint: `Remove border-${side} from ${layer}, or give all four sides the same border.`,
+  }));
 
 /** Whether a composition may be kept: warnings are reported but do not block. */
 export const passes = (findings: Finding[]) => findings.every((f) => f.severity !== 'error');
