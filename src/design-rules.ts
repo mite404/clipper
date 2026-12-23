@@ -41,6 +41,7 @@ export const StyleGuide = z.strictObject({
     message: z.array(z.string().min(1)),
   }),
   typography: z.strictObject({ headline: typography }),
+  text: z.strictObject({ unobstructed: z.strictObject({ severity }) }),
   shapes: z.strictObject({ oneSidedBorder: z.strictObject({ severity }) }),
   relationships: z.array(z.union([headlineSize, bubbleSize])),
 });
@@ -66,6 +67,14 @@ export type TextSample = {
   bubbles?: BubbleProbe[];
 };
 
+/** Text that layer `by` covers or strikes through, over `share` of one of its lines. */
+export type Obstruction = {
+  layer: string;
+  by: string;
+  how: 'covered' | 'crossed';
+  share: number;
+};
+
 /** A rule that failed or could not be checked, over the frames it applies to. */
 export type Finding = {
   rule:
@@ -74,6 +83,7 @@ export type Finding = {
     | 'headlinePresent'
     | 'messageBubbles'
     | 'oneSidedBorder'
+    | 'textUnobstructed'
     | 'layerName';
   kind: 'violation' | 'unverified';
   severity: z.infer<typeof severity>;
@@ -285,6 +295,28 @@ export const borderFindings = (
     expected: `the same border on every side of ${layer}, or none`,
     measured: `a border on the ${side} unlike the other three sides`,
     hint: `Remove border-${side} from ${layer}, or give all four sides the same border.`,
+  }));
+
+/** Reports each layer whose words another layer hides or strikes through on a frame. */
+export const obstructionFindings = (
+  guide: StyleGuide,
+  found: (Obstruction & { frame: number })[],
+): Finding[] =>
+  found.map(({ layer, by, how, share, frame }) => ({
+    rule: 'textUnobstructed',
+    kind: 'violation',
+    severity: guide.text.unobstructed.severity,
+    layers: [layer, by],
+    frames: [[frame, frame]],
+    expected: `nothing over or through the words of ${layer}`,
+    measured:
+      how === 'covered'
+        ? `${by} covers ${Math.round(share * 100)}% of a line`
+        : `${by} runs through a line like a strikethrough`,
+    hint:
+      how === 'covered'
+        ? `Move ${layer} or ${by} so they do not overlap, or draw ${layer} after ${by}.`
+        : `Move ${by} above or below the words, or end it before them. For words meant to be struck out, set text-decoration: line-through on ${layer}.`,
   }));
 
 /** Whether a composition may be kept: warnings are reported but do not block. */

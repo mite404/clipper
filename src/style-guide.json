@@ -9,6 +9,9 @@
       "severity": "warning"
     }
   },
+  "text": {
+    "unobstructed": { "severity": "error" }
+  },
   "shapes": {
     "oneSidedBorder": { "severity": "warning" }
   },

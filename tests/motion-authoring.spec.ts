@@ -535,6 +535,52 @@ test('style guide: a border on one side of a box is a warning', async ({ page })
   ]);
 });
 
+test('style guide: words that something covers or strikes through are refused', async ({
+  page,
+}) => {
+  const at = (css: string) => `{ position: absolute; ${css} }`;
+  // Each word is 40px type in a 48px line at top: 300px, so its letters' bodies are near 324px.
+  const word = (css: string, more = '') =>
+    scene(
+      `#text-caption { line-height: 48px; margin: 0; white-space: nowrap; } #shape-box-1 ${at(css)} ${more}`,
+      '<p id="text-heading">Headline</p><p id="text-caption">Before the stay</p><div id="shape-box-1"></div>',
+    );
+  const line = 'left: 0; top: 323px; width: 900px;';
+  const measured = async (html: string) => (await check(page, html)).map((f) => f.measured);
+  const struck = ['shape-box-1 runs through a line like a strikethrough'];
+  const under = 'z-index: -1;';
+  const ground = '.scene { background: #ffffff; color: #101010; isolation: isolate; }';
+
+  expect(
+    await measured(word(`${line} height: 3px; background: #006838; ${under}`, ground)),
+  ).toEqual(struck);
+  expect(await measured(word(`${line} height: 3px; background: #006838;`, ground))).toEqual(struck);
+  // A faint gridline, an underline, a highlight and a card behind the words are all fine.
+  for (const css of [
+    `${line} height: 3px; background: #ebe9e4; ${under}`,
+    'left: 0; top: 343px; width: 900px; height: 3px; background: #006838;',
+    `left: 0; top: 320px; width: 900px; height: 24px; background: #8bbff5; ${under}`,
+    `left: 0; top: 280px; width: 900px; height: 90px; background: #006838; ${under}`,
+  ])
+    expect(await measured(word(css, ground)), css).toEqual([]);
+  // A card over the end of a pill, and the same card under it.
+  const pill = '#text-caption { background: #302e2d; color: #ffffff; padding: 0 40px; }';
+  const card = 'left: 390px; top: 200px; width: 400px; height: 300px; background: #ffffff;';
+  expect(await measured(word(card, pill))).toEqual([
+    expect.stringMatching(/^shape-box-1 covers \d+% of a line$/),
+  ]);
+  expect(
+    await measured(word(`${card} ${under}`, `${pill} .scene { isolation: isolate; }`)),
+  ).toEqual([]);
+  // A clear overlay hides nothing, and neither does a card that has left by then.
+  expect(await measured(word(`${card} background: rgba(255, 255, 255, 0.2);`, pill))).toEqual([]);
+  expect(
+    await measured(
+      word(`${card} animation: off 0.2s both;`, `${pill} @keyframes off { to { opacity: 0; } }`),
+    ),
+  ).toEqual([]);
+});
+
 test('a rising headline stays behind one fixed edge and lands whole', async ({ page }) => {
   const operations = [
     { op: 'stage', clear: true, seconds: 1, background: '#000000' },

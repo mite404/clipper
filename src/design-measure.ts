@@ -8,9 +8,11 @@
 import { SCENE, firstFamily, fontsIn } from './scene';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import { holdFrame, mount, parseScene, registerFonts } from './scene-stage';
+import { obstructions } from './design-cover';
 import {
   borderFindings,
   checkDesign,
+  obstructionFindings,
   type BubbleProbe,
   type Finding,
   type StyleGuide,
@@ -358,6 +360,29 @@ function probeBubbles(
   return probes;
 }
 
+// Text that something covers or strikes through halfway through its time on screen.
+// ponytail: one frame for each layer, so cover that only passes over it at another time is missed.
+function obstructed(
+  host: HTMLElement,
+  runs: Run[],
+  frames: Placed[][],
+  hold: (frame: number) => void,
+) {
+  const shown = new Map<string, number[]>(); // layer → the frames that show it
+  for (const [frame, samples] of frames.entries())
+    for (const { layer } of samples) shown.set(layer, [...(shown.get(layer) ?? []), frame]);
+  const byFrame = new Map<number, string[]>(); // middle frame → its layers
+  for (const [layer, seen] of shown) {
+    const middle = seen[seen.length >> 1]!;
+    byFrame.set(middle, [...(byFrame.get(middle) ?? []), layer]);
+  }
+  return [...byFrame].flatMap(([frame, layers]) => {
+    hold(frame);
+    const words = runs.filter(({ layer }) => layers.includes(layer));
+    return obstructions(host, words).map((found) => ({ ...found, frame }));
+  });
+}
+
 const leaves = (box: Box) =>
   box.left < 0 || box.top < 0 || box.right > STAGE.right || box.bottom > STAGE.bottom;
 
@@ -460,14 +485,18 @@ export async function measureScene(
     const messages = guide.roles.message.map((id) =>
       id.endsWith('N') ? `[id^="${CSS.escape(id.slice(0, -1))}"]` : `#${CSS.escape(id)}`,
     );
-    const bubbles = probeBubbles(root, frames, messages.join(', '), (frame) =>
-      holdFrame(host, frame, scene.fps),
-    );
+    const hold = (frame: number) => holdFrame(host, frame, scene.fps);
+    const hidden = obstructed(host, runs, frames, hold);
+    const bubbles = probeBubbles(root, frames, messages.join(', '), hold);
     const judged = frames.map((samples) =>
       samples.map((sample) => ({ ...sample, bubbles: bubbles.get(sample.layer) })),
     );
     return {
-      findings: [...checkDesign(guide, judged), ...borderFindings(guide, borders, scene.frames)],
+      findings: [
+        ...checkDesign(guide, judged),
+        ...borderFindings(guide, borders, scene.frames),
+        ...obstructionFindings(guide, hidden),
+      ],
       layers: readings(frames, scene.fps, words),
       frames: scene.frames,
       fps: scene.fps,
