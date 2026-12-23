@@ -202,7 +202,11 @@ ${JSON.stringify(Object.fromEntries(Object.entries(OPERATIONS).map(([name, schem
 
 /** What each route's model is told. The guide is the same text in all three. */
 const PROMPTS: Record<Route, string> = {
-  html: `${SCENE_PROMPT}\n\n${RULES}`,
+  html: `${SCENE_PROMPT}
+
+${RULES}
+If you write data-layer-name on a new layer, it must be the layer's id. Change the data-layer-name of
+a layer already in the composition only when the request asks for it.`,
   operations: `${operationPrompt}
 
 Reply with one JSON object and nothing else: {"operations": [{"op": "text", "id": "text-heading", …}, …]}.
@@ -288,6 +292,31 @@ function nameProblems(html: string) {
   return problems;
 }
 
+// "Text heading 1" → text-heading-1
+const asId = (label: string) =>
+  label
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
+
+// The timeline labels this draft writes that do not say the layer's id. The user may rename a layer
+// to anything, by hand or by asking, so a new label on a layer they already had is only reported.
+function labelFindings(draft: string, original: string, frames: number): Finding[] {
+  const before = new Map(parseScene(original).layers.map(({ uid, name }) => [uid, name]));
+  return parseScene(draft)
+    .layers.filter(({ uid, id, name }) => name && asId(name) !== id && before.get(uid) !== name)
+    .map(({ uid, id, name }) => ({
+      rule: 'layerName',
+      kind: 'violation',
+      severity: before.has(uid) ? 'warning' : 'error',
+      layers: [id],
+      frames: [[0, frames - 1]],
+      expected: `a timeline label that matches the id ${id}`,
+      measured: `the label "${name}"`,
+      hint: `Leave out data-layer-name, or write "${id}" in it.`,
+    }));
+}
+
 // The names this draft gets wrong. One the original already had is not the draft's doing.
 function nameFindings(draft: string, original: string, frames: number): Finding[] {
   const before = nameProblems(original);
@@ -303,8 +332,8 @@ function nameFindings(draft: string, original: string, frames: number): Finding[
 }
 
 /**
- * Check a draft's layer names, then its look against the guide, keeping the original's headline as
- * the headline.
+ * Check a draft's layer names and timeline labels, then its look against the guide, keeping the
+ * original's headline as the headline.
  */
 export const checkDraft = async (
   draft: string,
@@ -321,7 +350,8 @@ export const checkDraft = async (
     signal,
   );
   const names = nameFindings(draft, original, measured.frames);
-  return { ...measured, findings: [...names, ...measured.findings] };
+  const labels = labelFindings(draft, original, measured.frames);
+  return { ...measured, findings: [...names, ...labels, ...measured.findings] };
 };
 
 // The declarations and selectors the scene format refuses. The editor's own message says only that

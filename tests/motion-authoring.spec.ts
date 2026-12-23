@@ -518,6 +518,8 @@ test('a new layer is refused for a name that is wrong, and reported for one that
     ['<div id="shape-box-1">Hi</div>', ['error "shape-box-1" on a layer with words']],
     ['<p id="text-label-1"> &nbsp;</p>', ['error "text-label-1" on a layer without words']],
     ['<p>Hi</p>', ['error "Hi" outside any layer']],
+    ['<p id="text-label-1" data-layer-name="Element 2">Hi</p>', ['error the label "Element 2"']],
+    ['<p id="text-label-1" data-layer-name="Text label 1">Hi</p>', []],
     // A box around a text layer has no words of its own, however the tags nest.
     ['<div id="shape-box-1"><div></div><div id="text-step-1"><div></div>Hi</div></div>', []],
     ['<svg id="line-curve-1" viewBox="0 0 9 9"><path d="M0 0L9 9"/></svg>', []],
@@ -528,6 +530,12 @@ test('a new layer is refused for a name that is wrong, and reported for one that
   expect(await names(old, scene('', old))).toEqual([]);
   expect(await names(`${old}<p id="element-3">Hi</p>`, scene('', old))).toEqual([
     'error "element-3" on a layer with words',
+  ]);
+  // A label the user chose stays theirs; a prompt may rename a layer they had, and says so.
+  const named = (label: string) => `<p id="text-heading" data-layer-name="${label}">Headline</p>`;
+  expect(await names(named('Hook'), scene('', named('Hook')))).toEqual([]);
+  expect(await names(named('Opener'), scene('', named('Hook')))).toEqual([
+    'warning the label "Opener"',
   ]);
 });
 
