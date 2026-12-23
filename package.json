@@ -18,6 +18,7 @@
     "fetch:whisper": "node scripts/fetch-whisper.mjs",
     "fetch:xeet-fonts": "node scripts/fetch-xeet-fonts.mjs",
     "fetch:scene-fonts": "node scripts/fetch-scene-fonts.mjs",
+    "eval:motion": "node scripts/motion-eval.mjs",
     "shard:weights": "node scripts/shard-weights.mjs",
     "build": "bun run typecheck && vite build",
     "build:share": "vite build --mode share",
