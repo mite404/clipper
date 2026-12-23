@@ -81,7 +81,7 @@ for (const [name, css, expected] of [
   ],
   ['a caption stretched along one axis', '#text-caption { scale: 2 1; }', smaller([0, 59])],
   ['a serif headline', "#text-heading { font-family: 'Lora', serif; }", font('violation', [0, 59])],
-  ['a light headline', '#text-heading { font-weight: 400; }', font('violation', [0, 59])],
+  ['a light headline', '#text-heading { font-weight: 300; }', []],
   [
     'an approved font behind a missing one',
     "#text-heading { font-family: 'Nope', 'Inter'; }",

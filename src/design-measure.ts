@@ -81,8 +81,7 @@ function paintedFont(style: CSSStyleDeclaration, text: string): Font {
   const family = firstFamily(style.fontFamily) ?? '';
   const asked = Number(style.fontWeight);
   const shipped = SCENE_FONTS.find((f) => f.family.toLowerCase() === family.toLowerCase());
-  if (!shipped)
-    return { family, weight: asked, unverified: 'Clipper does not ship it, so it may fall back' };
+  if (!shipped) return { family, unverified: 'Clipper does not ship it, so it may fall back' };
   const weight = paintedWeight(shipped, asked);
   const loaded = [...document.fonts].some((face) => {
     const [from = 0, to = from] = face.weight.split(' ').map(Number);
@@ -93,11 +92,11 @@ function paintedFont(style: CSSStyleDeclaration, text: string): Font {
       weight <= to
     );
   });
-  if (!loaded) return { family, weight, unverified: 'its font file did not load' };
+  if (!loaded) return { family, unverified: 'its font file did not load' };
   const missing = missingGlyphs(shipped.family, weight, text);
   return missing.length
-    ? { family, weight, unverified: `no glyph for ${missing.join(' ')}, which falls back` }
-    : { family, weight };
+    ? { family, unverified: `no glyph for ${missing.join(' ')}, which falls back` }
+    : { family };
 }
 
 // An element's own rotate, scale and transform as one matrix; translation does not change size.

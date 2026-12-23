@@ -9,7 +9,7 @@ const text = (layer: string, size: number): TextSample => ({
   headline: layer === 'text-heading',
   min: size,
   max: size,
-  fonts: layer === 'text-heading' ? [{ family: 'Inter', weight: 700 }] : [],
+  fonts: layer === 'text-heading' ? [{ family: 'Inter' }] : [],
   unverified: [],
 });
 // One frame: a headline and, when it is visible, a caption.
@@ -79,6 +79,14 @@ propTest(
     },
   ),
 );
+
+it('warns about the headline font but blocks only on its size', () => {
+  const serif = (size: number) => ({ ...text('text-heading', size), fonts: [{ family: 'Lora' }] });
+  const kept = checkDesign(HOUSE_GUIDE, [[serif(41), text('text-caption', 40)]]);
+  expect(kept.map(({ rule, severity }) => [rule, severity])).toEqual([['headlineFont', 'warning']]);
+  expect(passes(kept)).toBe(true);
+  expect(passes(checkDesign(HOUSE_GUIDE, [[serif(40), text('text-caption', 40)]]))).toBe(false);
+});
 
 it('reports a warning rule without blocking the composition', () => {
   const [rule] = HOUSE_GUIDE.relationships;

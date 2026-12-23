@@ -5,7 +5,7 @@
   "typography": {
     "headline": {
       "fontFamily": ["Inter", "Helvetica Neue"],
-      "fontWeight": { "min": 600 }
+      "severity": "warning"
     }
   },
   "relationships": [

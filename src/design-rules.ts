@@ -8,8 +8,7 @@ import guideSource from './style-guide.json';
 const severity = z.enum(['error', 'warning']);
 const typography = z.strictObject({
   fontFamily: z.array(z.string().min(1)).min(1),
-  fontWeight: z.strictObject({ min: z.number().min(1).max(1000) }).optional(),
-  severity: severity.default('error'),
+  severity,
 });
 const relationship = z.strictObject({
   source: z.literal('headline'),
@@ -33,7 +32,7 @@ export type StyleGuide = z.infer<typeof StyleGuide>;
 export const HOUSE_GUIDE = StyleGuide.parse(guideSource);
 
 /** The face the browser paints a layer's text with; `unverified` says why that is not certain. */
-type PaintedFont = { family: string; weight: number; unverified?: string };
+type PaintedFont = { family: string; unverified?: string };
 /** One text layer on one frame, present only while some of its text can be seen. */
 export type TextSample = {
   layer: string;
@@ -93,10 +92,8 @@ const named = (family: string, approved: string[]) =>
 
 // Why this face breaks the guide's typography, or undefined when it is certain that it does not.
 function fontFailure(font: PaintedFont, rule: StyleGuide['typography']['headline']) {
-  const approved =
-    named(font.family, rule.fontFamily) && font.weight >= (rule.fontWeight?.min ?? 0);
-  if (!approved)
-    return { kind: 'violation' as const, measured: `${font.family} at weight ${font.weight}` };
+  if (!named(font.family, rule.fontFamily))
+    return { kind: 'violation' as const, measured: font.family };
   return font.unverified
     ? { kind: 'unverified' as const, measured: `${font.family}: ${font.unverified}` }
     : undefined;
@@ -106,12 +103,11 @@ type Failure = { worst: number; finding: Omit<Finding, 'frames'> };
 
 function fontFailures(guide: StyleGuide, headlines: TextSample[]): Failure[] {
   const rule = guide.typography.headline;
-  const weight = rule.fontWeight ? ` at weight ${rule.fontWeight.min} or more` : '';
   return headlines.flatMap(({ layer, fonts }) =>
     fonts.flatMap((font) => {
       const failure = fontFailure(font, rule);
       if (!failure) return [];
-      const expected = rule.fontFamily.join(' or ') + weight;
+      const expected = rule.fontFamily.join(' or ');
       const { severity } = rule;
       return [
         {
