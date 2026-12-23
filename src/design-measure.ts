@@ -8,7 +8,13 @@
 import { SCENE, firstFamily, fontsIn } from './scene';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import { holdFrame, mount, parseScene, registerFonts } from './scene-stage';
-import { checkDesign, type Finding, type StyleGuide, type TextSample } from './design-rules';
+import {
+  checkDesign,
+  type BubbleProbe,
+  type Finding,
+  type StyleGuide,
+  type TextSample,
+} from './design-rules';
 
 type Box = { left: number; top: number; right: number; bottom: number };
 type Placed = TextSample & { box: Box };
@@ -236,6 +242,84 @@ function textRuns(root: Element, headline: string) {
   return runs;
 }
 
+// Tried in every bubble beside the messages' own words: one short line, and enough to wrap.
+const PROBES = [
+  'Hi',
+  'Every bubble in a conversation wraps the same words in the same place. '.repeat(4),
+];
+
+// The element that paints a message's bubble: the layer, or a box inside it around the words.
+function bubbleOf(el: Element, layer: Element) {
+  for (let at: Element | null = el; at && layer.contains(at); at = at.parentElement) {
+    const style = getComputedStyle(at);
+    const bordered = parseFloat(style.borderTopWidth) > 0 && !transparent(style.borderTopColor);
+    if (!transparent(style.backgroundColor) || style.backgroundImage !== 'none' || bordered)
+      return at;
+  }
+  return undefined;
+}
+
+// The frame where a layer's type keeps one size longest, so a scaling entrance is not its size.
+function stillFrame(id: string, frames: Placed[][]) {
+  const at = new Map<number, number[]>(); // type size → the frames that show it
+  for (const [frame, samples] of frames.entries()) {
+    const max = samples.find(({ layer }) => layer === id)?.max;
+    if (max !== undefined) at.set(max, [...(at.get(max) ?? []), frame]);
+  }
+  return [...at.values()].sort((a, b) => b.length - a.length)[0]?.[0];
+}
+
+// Leaves a layer one text node to try words in, and returns it.
+function onlyWords(layer: Element) {
+  // Typed text is one element per character; its words are measured whole.
+  if (layer.querySelector('[data-glyph]')) layer.replaceChildren(layer.textContent);
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode())
+    if (node instanceof Text && node.data.trim()) nodes.push(node);
+  const [words, ...rest] = nodes;
+  for (const node of rest) node.data = '';
+  return words;
+}
+
+const dimensions = ({ width, height }: DOMRect): [number, number] => [width, height];
+
+function probeBubble(layer: Element, texts: string[]): BubbleProbe[] {
+  const words = onlyWords(layer);
+  const bubble = words && bubbleOf(words.parentElement!, layer);
+  if (!bubble) return [];
+  const range = document.createRange();
+  return texts.map((text) => {
+    words.data = text;
+    range.selectNodeContents(words);
+    return {
+      text,
+      bubble: dimensions(bubble.getBoundingClientRect()),
+      words: dimensions(range.getBoundingClientRect()),
+    };
+  });
+}
+
+// What every message's bubble measures around the same texts. Changes the mounted words, so it
+// comes after every other reading.
+function probeBubbles(
+  root: Element,
+  frames: Placed[][],
+  selector: string,
+  hold: (frame: number) => void,
+) {
+  const layers = selector ? [...root.querySelectorAll(selector)] : [];
+  const texts = [...new Set([...PROBES, ...layers.map((el) => el.textContent.trim())])];
+  const probes = new Map<string, BubbleProbe[]>();
+  for (const layer of layers) {
+    const still = stillFrame(layer.id, frames);
+    if (still === undefined) continue; // never on screen
+    hold(still);
+    probes.set(layer.id, probeBubble(layer, texts));
+  }
+  return probes;
+}
+
 const leaves = (box: Box) =>
   box.left < 0 || box.top < 0 || box.right > STAGE.right || box.bottom > STAGE.bottom;
 
@@ -334,8 +418,17 @@ export async function measureScene(
       // Long compositions keep the page responsive.
       if (frame % 60 === 59) await new Promise((next) => setTimeout(next));
     }
+    const messages = guide.roles.message.map((id) =>
+      id.endsWith('N') ? `[id^="${CSS.escape(id.slice(0, -1))}"]` : `#${CSS.escape(id)}`,
+    );
+    const bubbles = probeBubbles(root, frames, messages.join(', '), (frame) =>
+      holdFrame(host, frame, scene.fps),
+    );
+    const judged = frames.map((samples) =>
+      samples.map((sample) => ({ ...sample, bubbles: bubbles.get(sample.layer) })),
+    );
     return {
-      findings: checkDesign(guide, frames),
+      findings: checkDesign(guide, judged),
       layers: readings(frames, scene.fps, words),
       frames: scene.frames,
       fps: scene.fps,

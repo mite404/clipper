@@ -10,7 +10,7 @@ const typography = z.strictObject({
   fontFamily: z.array(z.string().min(1)).min(1),
   severity,
 });
-const relationship = z.strictObject({
+const headlineSize = z.strictObject({
   source: z.literal('headline'),
   target: z.literal('supportingText'),
   property: z.literal('effectiveFontSize'),
@@ -19,12 +19,29 @@ const relationship = z.strictObject({
   quantifier: z.literal('every'),
   severity,
 });
+// Chat bubbles hold different words, so they are compared as if each held the same ones.
+const bubbleSize = z.strictObject({
+  source: z.literal('message'),
+  target: z.literal('message'),
+  property: z.literal('bubbleSize'),
+  operator: z.literal('equalTo'),
+  given: z.literal('sameText'),
+  when: z.literal('simultaneouslyVisible'),
+  quantifier: z.literal('every'),
+  severity,
+});
 
-/** A style guide: which layers are the headline, and the rules. All other text is supporting. */
+/**
+ * A style guide: which layers are the headline and the chat messages, and the rules. All text but
+ * the headline is supporting. A trailing N in an id stands for any number.
+ */
 export const StyleGuide = z.strictObject({
-  roles: z.strictObject({ headline: z.array(z.string().min(1)).min(1) }),
+  roles: z.strictObject({
+    headline: z.array(z.string().min(1)).min(1),
+    message: z.array(z.string().min(1)),
+  }),
   typography: z.strictObject({ headline: typography }),
-  relationships: z.array(relationship),
+  relationships: z.array(z.union([headlineSize, bubbleSize])),
 });
 export type StyleGuide = z.infer<typeof StyleGuide>;
 
@@ -33,6 +50,8 @@ export const HOUSE_GUIDE = StyleGuide.parse(guideSource);
 
 /** The face the browser paints a layer's text with; `unverified` says why that is not certain. */
 type PaintedFont = { family: string; unverified?: string };
+/** A message's bubble and the text in it, in stage pixels, while it holds `text`. */
+export type BubbleProbe = { text: string; bubble: [number, number]; words: [number, number] };
 /** One text layer on one frame, present only while some of its text can be seen. */
 export type TextSample = {
   layer: string;
@@ -42,11 +61,13 @@ export type TextSample = {
   max: number;
   fonts: PaintedFont[];
   unverified: string[];
+  // Only on chat messages: the same texts tried in each. Empty when the layer paints no bubble.
+  bubbles?: BubbleProbe[];
 };
 
 /** A rule that failed or could not be checked, over the frames it applies to. */
 export type Finding = {
-  rule: 'headlineFont' | 'headlineLargest' | 'headlinePresent';
+  rule: 'headlineFont' | 'headlineLargest' | 'headlinePresent' | 'messageBubbles';
   kind: 'violation' | 'unverified';
   severity: z.infer<typeof severity>;
   layers: string[];
@@ -136,14 +157,57 @@ function sizeFailures(
   frame: number,
 ): Failure[] {
   const pairs = headlines.flatMap((head) => supporting.map((other) => [head, other] as const));
-  return guide.relationships.flatMap(({ severity }) =>
+  return guide.relationships.flatMap(({ property, severity }) =>
     pairs.flatMap(([head, other]) => {
+      if (property !== 'effectiveFontSize') return [];
       const failure = sizeFailure(head, other, frame);
       if (!failure) return [];
       const { worst, ...rest } = failure;
       const layers = [head.layer, other.layer];
       const expected = `${head.layer} larger than ${other.layer}`;
       return [{ worst, finding: { rule: 'headlineLargest', severity, layers, expected, ...rest } }];
+    }),
+  );
+}
+
+const EQUAL_BUBBLE_PX = 0.05;
+
+// One message's bubble against another's, when both hold the same text.
+function bubbleFailure(first: BubbleProbe[], other: BubbleProbe[]) {
+  if (!first.length || !other.length)
+    return { worst: 0, kind: 'unverified' as const, measured: 'a message that paints no bubble' };
+  const across = (a: BubbleProbe, b: BubbleProbe) =>
+    Math.max(
+      ...[...a.bubble, ...a.words].map((v, i) => Math.abs(v - [...b.bubble, ...b.words][i]!)),
+    );
+  const pairs = first.map((a, i) => ({ a, b: other[i]!, gap: across(a, other[i]!) }));
+  const { a, b, gap } = pairs.reduce((worst, pair) => (pair.gap > worst.gap ? pair : worst));
+  if (gap <= EQUAL_BUBBLE_PX) return undefined;
+  const show = (probe: BubbleProbe) =>
+    `${probe.bubble.map(px).join(' x ')} around text of ${probe.words.map(px).join(' x ')}`;
+  const text = a.text.length > 40 ? `${a.text.slice(0, 40)}…` : a.text;
+  return {
+    worst: gap,
+    kind: 'violation' as const,
+    measured: `${show(a)} against ${show(b)} when both hold "${text}"`,
+  };
+}
+
+// Every visible message against the first: equal to it, they are equal to each other.
+// ponytail: all messages on a frame are one conversation; two chats of different widths side by
+// side need a thread name to compare within.
+function bubbleFailures(guide: StyleGuide, samples: TextSample[]): Failure[] {
+  const [first, ...others] = samples.filter((s) => s.bubbles);
+  if (!first) return [];
+  return guide.relationships.flatMap(({ property, severity }) =>
+    others.flatMap((other) => {
+      const failure =
+        property === 'bubbleSize' ? bubbleFailure(first.bubbles!, other.bubbles!) : undefined;
+      if (!failure) return [];
+      const { worst, ...rest } = failure;
+      const layers = [first.layer, other.layer];
+      const expected = `the same bubble for the same text in ${layers.join(' and ')}`;
+      return [{ worst, finding: { rule: 'messageBubbles', severity, layers, expected, ...rest } }];
     }),
   );
 }
@@ -155,12 +219,13 @@ function sizeFailures(
  */
 export function checkDesign(guide: StyleGuide, frames: TextSample[][]): Finding[] {
   const { add, findings } = collector();
-  const headlineSeen = frames.some((samples) => samples.some((s) => s.headline));
+  // A conversation has no headline of its own.
+  const exempt = frames.some((samples) => samples.some((s) => s.headline || s.bubbles));
   for (const [frame, samples] of frames.entries()) {
     const headlines = samples.filter((s) => s.headline);
     const supporting = samples.filter((s) => !s.headline);
     // Rules nobody can apply are not a pass: without a headline there is nothing to compare.
-    if (!headlineSeen && supporting.length)
+    if (!exempt && supporting.length)
       add(frame, 0, {
         rule: 'headlinePresent',
         kind: 'unverified',
@@ -172,6 +237,7 @@ export function checkDesign(guide: StyleGuide, frames: TextSample[][]): Finding[
     for (const { worst, finding } of [
       ...fontFailures(guide, headlines),
       ...sizeFailures(guide, headlines, supporting, frame),
+      ...bubbleFailures(guide, samples),
     ])
       add(frame, worst, finding);
   }

@@ -52,6 +52,9 @@ const easing = z.union([
   z.tuple([z.number().min(0).max(1), z.number(), z.number().min(0).max(1), z.number()]),
 ]);
 
+// How much of the message history a bubble may fill before its text wraps.
+const BUBBLE_SHARE = 0.75;
+
 /** Every operation's arguments. The model reads these as JSON Schema; the app parses with them. */
 export const OPERATIONS = {
   stage: z
@@ -70,6 +73,19 @@ export const OPERATIONS = {
       style: styles.optional(),
     })
     .describe('Add a text layer. width and other CSS go in style.'),
+  message: z
+    .strictObject({
+      id: z.string().regex(/^text-message-\d{1,3}$/),
+      text: z.string().min(1).max(500),
+      from: z.enum(['left', 'right']),
+      left: pixels,
+      top: pixels,
+      width: pixels.min(1),
+      style: styles.optional(),
+    })
+    .describe(
+      `Add a chat message in its own bubble, one text layer. left and width are the message history column; from is the side of it the bubble sits on. The bubble is as wide as its text up to ${BUBBLE_SHARE * 100}% of the column, then the text wraps. Give every message the same type and padding; background, color and border-radius may differ by sender. The position keys of a bubble from the right are its top right corner.`,
+    ),
   shape: z
     .strictObject({ id: newId('shape'), ...box, style: styles.optional() })
     .describe('Add a box. Its fill is style.background.'),
@@ -155,7 +171,7 @@ function supports(property: string, value: string) {
   );
 }
 
-function setStyles(html: string, id: string, values: z.infer<typeof styles>) {
+function setStyles(html: string, id: string, values: Record<string, string>) {
   return Object.entries(values).reduce((source, [property, value]) => {
     if (!supports(property, value)) refuse(`"${value}" is not a supported ${property}.`);
     return setDecl(source, `#${id}`, property, value);
@@ -167,7 +183,7 @@ function setStyles(html: string, id: string, values: z.infer<typeof styles>) {
 function addLayer(
   html: string,
   id: string,
-  style: z.infer<typeof styles>,
+  style: Record<string, string>,
   build: (doc: Document) => Element,
 ) {
   const added = onSource(html, (root, scene) => {
@@ -387,6 +403,31 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
       el.textContent = text;
       return el;
     }),
+  message: (html, { id, text, from, left, top, width, style = {} }) =>
+    addLayer(
+      html,
+      id,
+      {
+        padding: '0.8em 1.4em',
+        'border-radius': '1em',
+        background: '#e9ece0',
+        color: '#2f3a30',
+        'line-height': '1.2',
+        ...style,
+        ...placed({ left: from === 'left' ? left : left + width, top }),
+        // Its right edge stays on the column however long the text is.
+        ...(from === 'right' && { translate: '-100% 0' }),
+        width: 'max-content',
+        'max-width': `${width * BUBBLE_SHARE}px`,
+        'box-sizing': 'border-box',
+        'white-space': 'normal',
+      },
+      (doc) => {
+        const el = doc.createElement('p');
+        el.textContent = text;
+        return el;
+      },
+    ),
   shape: (html, { id, style = {}, ...at }) =>
     addLayer(html, id, { ...style, ...sized(at) }, (doc) => doc.createElement('div')),
   line: (html, { id, path, color, thickness, fill = 'none', ...at }) =>

@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 // Whole journeys through the prompt box are in infographics.spec.ts.
 test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
 
+type Box = { left: number; right: number; width: number; height: number };
 type Finding = {
   rule: string;
   kind: string;
@@ -144,6 +145,65 @@ test('style guide: what cannot be measured is reported, never passed', async ({ 
     'headlineFont unverified',
   ]);
 });
+
+// Two messages in a 1000px column, with no headline: a question, and a longer reply that wraps.
+const chat = (css: string) =>
+  scene(
+    `#text-message-1, #text-message-2 { position: absolute; margin: 0; box-sizing: border-box; width: max-content; max-width: 600px; padding: 20px 40px; font-size: 32px; background: #e9ece0; }
+#text-message-1 { left: 100px; top: 100px; } #text-message-2 { left: 500px; top: 300px; }
+${css}`,
+    '<p id="text-message-1">Where is my order?</p><p id="text-message-2">It left our warehouse this morning and should reach you on Friday.</p>',
+  );
+const bubbles = (kind: string, ...frames: [number, number][]) => [
+  { rule: 'messageBubbles', kind, frames },
+];
+for (const [name, css, expected] of [
+  ['matching bubbles around different words', '', []],
+  [
+    'bubbles that differ only in colour and corners',
+    '#text-message-2 { background: #3f6247; color: #ffffff; border-radius: 6px 32px 32px 32px; }',
+    [],
+  ],
+  [
+    'a bubble that pops in',
+    '#text-message-2 { animation: pop 0.5s both; } @keyframes pop { from { scale: 0.8; } }',
+    [],
+  ],
+  [
+    'larger type in one bubble',
+    '#text-message-2 { font-size: 34px; }',
+    bubbles('violation', [0, 59]),
+  ],
+  [
+    'heavier type in one bubble',
+    '#text-message-2 { font-weight: 400; }',
+    bubbles('violation', [0, 59]),
+  ],
+  [
+    'more padding in one bubble',
+    '#text-message-2 { padding: 20px 41px; }',
+    bubbles('violation', [0, 59]),
+  ],
+  [
+    'a later line break in one bubble',
+    '#text-message-2 { max-width: 640px; }',
+    bubbles('violation', [0, 59]),
+  ],
+  [
+    'a fixed width in one bubble',
+    '#text-message-1 { width: 420px; }',
+    bubbles('violation', [0, 59]),
+  ],
+  ['a scaled bubble', '#text-message-2 { scale: 1.1; }', bubbles('violation', [0, 59])],
+  [
+    'a message with no bubble of its own',
+    '#text-message-2 { background: none; }',
+    bubbles('unverified', [0, 59]),
+  ],
+] as [string, string, unknown[]][])
+  test(`chat bubbles: ${name}`, async ({ page }) => {
+    expect(brief(await check(page, chat(css)))).toEqual(expected);
+  });
 
 test('style guide: renaming the headline in an edit does not change its role', async ({ page }) => {
   const findings = await page.evaluate(async (html) => {
@@ -353,6 +413,65 @@ test('a filled line and a supplied picture draw as asked', async ({ page }) => {
   expect(error).toBe('');
   expect(html).toContain(`background: ${picture};`);
   expect(html).toContain('fill="#3f6247"');
+});
+
+test('messages with the same words get identical bubbles on either side of the column', async ({
+  page,
+}) => {
+  const long = 'Your order left our warehouse this morning and should reach you on Friday. ';
+  const message = (n: number, from: string, text: string) => ({
+    op: 'message',
+    id: `text-message-${n}`,
+    text,
+    from,
+    left: 200,
+    top: n * 200 - 150,
+    width: 1000,
+    style: { 'font-size': '32px', background: n % 2 ? '#e9ece0' : '#f1eee3' },
+  });
+  const operations = [
+    { op: 'stage', clear: true, seconds: 1 },
+    message(1, 'left', 'Where is my order?'),
+    message(2, 'right', 'Where is my order?'),
+    message(3, 'left', long),
+    message(4, 'right', long),
+    {
+      op: 'animate',
+      layer: 'text-message-2',
+      property: 'opacity',
+      keys: [
+        { frame: 2, value: 0 },
+        { frame: 9, value: 100 },
+      ],
+    },
+  ];
+  const { error, html, findings } = await author(
+    page,
+    'operations',
+    JSON.stringify({ operations }),
+  );
+  expect(error).toBe('');
+  expect(findings).toEqual([]);
+  const boxes = await page.evaluate(async (html) => {
+    const { mount, parseScene, holdFrame } = await import('/src/scene-stage.ts' as string);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:0;top:0;width:1920px;height:1080px';
+    document.body.append(host);
+    mount(host, parseScene(html), false);
+    holdFrame(host, 29, 30);
+    return [1, 2, 3, 4].map((n) => {
+      const r = host.shadowRoot!.querySelector(`#text-message-${n}`)!.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, height: r.height };
+    });
+  }, html);
+  const [ask, askRight, reply, replyRight] = boxes as [Box, Box, Box, Box];
+  expect(askRight.width).toBeCloseTo(ask.width, 2);
+  expect(askRight.height).toBe(ask.height);
+  expect([ask.left, askRight.right]).toEqual([200, expect.closeTo(1200, 2)]);
+  expect(ask.width).toBeLessThan(750);
+  expect([reply.width, replyRight.width]).toEqual([750, 750]);
+  expect(reply.height).toBeGreaterThan(ask.height);
+  expect(replyRight.height).toBe(reply.height);
 });
 
 test('a refused operation names itself and keeps nothing', async ({ page }) => {

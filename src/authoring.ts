@@ -128,7 +128,8 @@ export function runScript(
 
 const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
 visible frame through its exit, including while layers move and scale. The headline is the layer
-whose id the guide names; all other text is supporting. How you meet the guide is your choice.
+whose id the guide names; all other text is supporting. A chat message is one text layer that
+paints its own bubble, not a shape with text over it, and a slide with messages needs no headline. How you meet the guide is your choice.
 ${JSON.stringify(HOUSE_GUIDE)}`;
 
 const operationPrompt = `You make motion graphics for Clipper by calling its operations on a composition of

@@ -1,6 +1,7 @@
 {
   "roles": {
-    "headline": ["text-heading"]
+    "headline": ["text-heading"],
+    "message": ["text-message-N"]
   },
   "typography": {
     "headline": {
@@ -14,6 +15,16 @@
       "target": "supportingText",
       "property": "effectiveFontSize",
       "operator": "greaterThan",
+      "when": "simultaneouslyVisible",
+      "quantifier": "every",
+      "severity": "error"
+    },
+    {
+      "source": "message",
+      "target": "message",
+      "property": "bubbleSize",
+      "operator": "equalTo",
+      "given": "sameText",
       "when": "simultaneouslyVisible",
       "quantifier": "every",
       "severity": "error"
