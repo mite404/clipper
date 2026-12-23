@@ -1,6 +1,7 @@
 // The authoring operations: small validated edits to a scene file, shared by the JSON route and the
 // script route. Each takes the scene text and returns new text, or throws and changes nothing.
 import { z } from 'zod';
+import { refusal } from './design-rules';
 import {
   frameTime,
   getDecl,
@@ -25,20 +26,36 @@ import { cleanScene, parseScene } from './scene-stage';
 
 const frame = z.number().int().min(0).max(3600);
 const pixels = z.number().min(-4000).max(4000);
-const colour = z.string().regex(/^#[\da-f]{6}$/i);
+const colour = z.string().regex(/^#[\da-f]{6}$/i, 'must be a 6-digit hex colour, such as #3f6247');
 // A picture already in the scene: the model writes its short name and `restore` fills in the data.
 const PICTURE = /^url\((["']?)data:image\/(?:jpeg|png|webp);base64,[a-z\d+/=]+\1\)$/i;
-const css = z.union([z.string().min(1).max(400), z.string().regex(PICTURE)]);
-const layer = z.string().regex(/^[a-z][\w-]{0,60}$/i);
+const css = z.union([z.string().min(1).max(400), z.string().regex(PICTURE)], {
+  error: 'must be CSS text of 1 to 400 characters, or one picture already in the scene',
+});
+const layer = z
+  .string()
+  .regex(/^[a-z][\w-]{0,60}$/i, 'must be the id of a layer, such as text-heading');
 // A layer's kind leads its id; the scene vocabulary lists the names.
-const newId = (kind: string) => z.string().regex(new RegExp(`^${kind}-[a-z\\d-]{1,50}$`));
+const newId = (kind: string) =>
+  z
+    .string()
+    .regex(
+      new RegExp(`^${kind}-[a-z\\d-]{1,50}$`),
+      `must start with ${kind}-, then lowercase letters, digits or hyphens`,
+    );
 const STYLES = [
   ...['left', 'top', 'width', 'height', 'padding', 'z-index', 'transform-origin', 'rotate'],
   ...['opacity', 'color', 'background', 'border', 'border-radius', 'box-shadow'],
   ...['filter', 'backdrop-filter', 'font-family', 'font-size', 'font-weight', 'font-style'],
   ...['line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space'],
 ] as const;
-const styles = z.partialRecord(z.enum(STYLES), css);
+const styles = z.partialRecord(z.enum(STYLES), css, {
+  // Zod's types leave out this code, which is what a record of listed keys reports.
+  error: (issue: { code?: string; keys?: string[] }) =>
+    issue.code === 'unrecognized_keys'
+      ? `cannot set ${issue.keys?.join(', ')}. Styles: ${STYLES.join(', ')}. Use animate for motion`
+      : undefined,
+});
 const box = { left: pixels, top: pixels, width: pixels.min(1), height: pixels.min(1) };
 const EASINGS = {
   linear: [0, 0, 1, 1],
@@ -47,10 +64,13 @@ const EASINGS = {
   'ease-out': [0, 0, 0.58, 1],
   'ease-in-out': [0.42, 0, 0.58, 1],
 } as const;
-const easing = z.union([
-  z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']),
-  z.tuple([z.number().min(0).max(1), z.number(), z.number().min(0).max(1), z.number()]),
-]);
+const easing = z.union(
+  [
+    z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']),
+    z.tuple([z.number().min(0).max(1), z.number(), z.number().min(0).max(1), z.number()]),
+  ],
+  { error: 'must be linear, ease, ease-in, ease-out, ease-in-out or four cubic-bezier numbers' },
+);
 
 // How much of the message history a bubble may fill before its text wraps.
 const BUBBLE_SHARE = 0.75;
@@ -75,7 +95,7 @@ export const OPERATIONS = {
     .describe('Add a text layer. width and other CSS go in style.'),
   message: z
     .strictObject({
-      id: z.string().regex(/^text-message-\d{1,3}$/),
+      id: z.string().regex(/^text-message-\d{1,3}$/, 'must be text-message- and a number'),
       text: z.string().min(1).max(500),
       from: z.enum(['left', 'right']),
       left: pixels,
@@ -93,7 +113,12 @@ export const OPERATIONS = {
     .strictObject({
       id: newId('line'),
       ...box,
-      path: z.string().regex(/^[MLHVCSQTAZmlhvcsqtaz\d\s,.+-]{1,2000}$/),
+      path: z
+        .string()
+        .regex(
+          /^[MLHVCSQTAZmlhvcsqtaz\d\s,.+-]{1,2000}$/,
+          'must be SVG path commands and numbers, up to 2000 characters',
+        ),
       color: colour,
       thickness: z.number().min(1).max(400),
       fill: colour.optional(),
@@ -138,14 +163,15 @@ const BLANK = `<!doctype html>
 .scene { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #101010; color: #ffffff; font-family: 'Inter', sans-serif; }
 </style></head><body><main class="scene" data-duration="6"></main></body></html>`;
 
-const refuse = (message: string): never => {
-  throw new Error(message);
+const refuse = (problem: string, hint: string): never => {
+  throw refusal(problem, hint);
 };
+const START = 'Start with stage and clear: true, which makes an empty composition.';
 
 // Runs an edit on the parsed file and writes it back.
 function onSource(html: string, change: (root: Element, scene: Element) => void) {
   const root = sourceRoot(html);
-  change(root, root.querySelector('.scene') ?? refuse('The composition has no scene.'));
+  change(root, root.querySelector('.scene') ?? refuse('The composition has no scene.', START));
   return serialize(root);
 }
 
@@ -158,7 +184,10 @@ function find(html: string, id: string) {
   const el = sourceRoot(html).querySelector(`.scene #${CSS.escape(id)}[data-layer-id]`);
   if (el) return { el, uid: el.getAttribute('data-layer-id')! };
   const known = parseScene(html).layers.map((l) => l.id);
-  return refuse(`No layer "${id}". Layers: ${known.join(', ') || 'none'}.`);
+  return refuse(
+    `No layer "${id}". Layers: ${known.join(', ') || 'none'}.`,
+    'Name one of those layers, or add this one in an earlier operation.',
+  );
 }
 
 // One value only: nothing that could close the declaration and open another.
@@ -171,9 +200,17 @@ function supports(property: string, value: string) {
   );
 }
 
+function requireStyle(property: string, value: string) {
+  if (!supports(property, value))
+    refuse(
+      `"${value}" is not a supported ${property}.`,
+      `Give one valid CSS value for ${property}, without ; { } or !important. url() works only for a picture already in the composition, because Clipper loads nothing from the web.`,
+    );
+}
+
 function setStyles(html: string, id: string, values: Record<string, string>) {
   return Object.entries(values).reduce((source, [property, value]) => {
-    if (!supports(property, value)) refuse(`"${value}" is not a supported ${property}.`);
+    requireStyle(property, value);
     return setDecl(source, `#${id}`, property, value);
   }, html);
 }
@@ -187,11 +224,16 @@ function addLayer(
   build: (doc: Document) => Element,
 ) {
   const added = onSource(html, (root, scene) => {
-    if (scene.querySelector(`#${CSS.escape(id)}`)) refuse(`Layer "${id}" already exists.`);
+    if (scene.querySelector(`#${CSS.escape(id)}`))
+      refuse(
+        `Layer "${id}" already exists.`,
+        'Change it with write, style or animate, remove it first, or give the new layer another id.',
+      );
     const el = build(root.ownerDocument);
     el.id = id;
     scene.append(el);
-    const sheet = [...root.querySelectorAll('style')].at(-1) ?? refuse('The scene has no style.');
+    const sheet =
+      [...root.querySelectorAll('style')].at(-1) ?? refuse('The scene has no style.', START);
     sheet.append(`\n#${id} { position: absolute; margin: 0; }\n`);
   });
   const { layers, rate } = parseScene(html);
@@ -221,9 +263,15 @@ const listOf = (html: string, id: string, field: string) =>
 function wholeRun({ layer: id, keys }: Args<'animate'>, motion: keyof typeof CSS_MOTION) {
   const [first, last] = keys;
   if (!id.startsWith(CSS_MOTION[motion].kind))
-    refuse(`${motion} works on ${CSS_MOTION[motion].kind}… layers.`);
+    refuse(
+      `${motion} works only on ${CSS_MOTION[motion].kind} layers, and "${id}" is not one.`,
+      'Animate its reveal, scale or opacity instead.',
+    );
   if (keys.length !== 2 || first?.value !== 0 || last?.value !== 100 || last.frame <= first.frame)
-    return refuse(`${motion} takes two keys, from 0 to 100.`);
+    return refuse(
+      `${motion} takes two keys, from 0 to 100.`,
+      `Write keys: [{"frame": 0, "value": 0}, {"frame": 18, "value": 100}] with your own frames, the second later than the first. To take the layer off screen, animate its opacity or use clip.`,
+    );
   return { start: first.frame, end: last.frame };
 }
 
@@ -270,12 +318,24 @@ function animate(html: string, args: Args<'animate'>) {
   if (property === 'grow' || property === 'draw') return animateCss(html, args, property);
   const { uid } = find(html, args.layer);
   if (!propertiesFor(args.layer).includes(property))
-    refuse(`${args.layer} has no ${property} keys.`);
+    refuse(
+      `"${args.layer}" cannot animate ${property}.`,
+      `It can animate ${propertiesFor(args.layer).join(', ')}.`,
+    );
   const { fps, frames } = parseScene(html);
   const lane = args.keys.map(({ frame: at, value }) => {
     if (Array.isArray(value) !== (property === 'position'))
-      refuse(`${property} takes ${property === 'position' ? '[left, top]' : 'one number'}.`);
-    if (at >= frames) refuse(`Frame ${at} is past the last frame, ${frames - 1}.`);
+      refuse(
+        `Each ${property} key takes ${property === 'position' ? '[left, top]' : 'one number'}.`,
+        property === 'position'
+          ? 'Write both pixels, such as "value": [160, 90].'
+          : 'Write a percentage, such as "value": 100.',
+      );
+    if (at >= frames)
+      refuse(
+        `Frame ${at} is past the last frame, ${frames - 1}.`,
+        `Use frames 0 to ${frames - 1}, or make the composition longer first with stage and seconds.`,
+      );
     return { frame: at, values: Array.isArray(value) ? value : [value] };
   });
   // The layer must be on screen for all its keys; the clip only ever grows here.
@@ -317,7 +377,10 @@ function entranceKeys(id: string, { property, keys }: Lane) {
   if (held > 0) return keys.slice(0, held + 1);
   // Nothing holds, so a lane that ends hidden has no visible border between entering and leaving.
   if (property !== 'position' && keys.at(-1)!.values[0] === 0)
-    refuse(`${id} ${property} never holds, so its entrance cannot be told from its exit.`);
+    refuse(
+      `The ${property} of "${id}" never holds, so its entrance cannot be told from its exit.`,
+      'Set its keys with animate, repeating the value it rests at on two keys in a row.',
+    );
   return keys;
 }
 
@@ -359,7 +422,11 @@ function speedUp(html: string, { layer: id, percent }: Args<'speedUp'>) {
       ? frameTime(Math.max(1, Math.round((toNumber(value, 0) * fps) / speed)), fps)
       : value,
   );
-  if (!entering.length && shorter.length < 2) refuse(`${id} has no entrance.`);
+  if (!entering.length && shorter.length < 2)
+    refuse(
+      `"${id}" has no entrance to speed up.`,
+      'Leave this layer out, or give it an entrance with animate.',
+    );
   return shorter.length < 2
     ? keyed
     : setDecl(keyed, `#${id}`, 'animation-duration', shorter.join(', '));
@@ -391,7 +458,7 @@ function stage(html: string, { clear, seconds, background }: Args<'stage'>) {
     if (seconds !== undefined) scene.setAttribute('data-duration', String(seconds));
   });
   if (background === undefined) return base;
-  if (!supports('background', background)) refuse(`"${background}" is not a supported background.`);
+  requireStyle('background', background);
   return setDecl(base, '.scene', 'background', background);
 }
 
@@ -449,7 +516,10 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
   write: (html, { layer: id, text }) => {
     find(html, id);
     return getText(html, id) === undefined
-      ? refuse(`${id} holds no plain text.`)
+      ? refuse(
+          `"${id}" holds no plain text to replace.`,
+          'write works on a text- layer with only words in it. Remove this layer and add a text layer.',
+        )
       : setText(html, id, text);
   },
   style: (html, { layer: id, style }) => {
@@ -460,7 +530,11 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
   clip: (html, { layer: id, start, end }) => {
     const { uid } = find(html, id);
     const { fps, frames } = parseScene(html);
-    if (end <= start || end > frames) refuse(`A clip ends after it starts, by frame ${frames}.`);
+    if (end <= start || end > frames)
+      refuse(
+        `A clip from ${start} to ${end} does not fit: it must end after it starts, by frame ${frames}.`,
+        `end is the first frame the layer is gone. Use at most ${frames}, or make the composition longer first with stage and seconds.`,
+      );
     return setClip(html, id, uid, start, end, fps);
   },
   speedUp,
@@ -469,7 +543,11 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
 
 function run<K extends OperationName>(html: string, name: K, input: unknown) {
   const parsed = OPERATIONS[name].safeParse(input);
-  if (!parsed.success) return refuse(`${name}: ${z.prettifyError(parsed.error)}`);
+  if (!parsed.success)
+    return refuse(
+      `${name}: ${z.prettifyError(parsed.error)}`,
+      `${name} takes only ${Object.keys(OPERATIONS[name].shape).join(', ')}. ${OPERATIONS[name].description}`,
+    );
   // `parsed` came from this operation's own schema.
   return RUN[name](html, parsed.data as Args<K>);
 }
@@ -482,7 +560,10 @@ function run<K extends OperationName>(html: string, name: K, input: unknown) {
 export function applyOperation(html: string, name: string, input: unknown): string {
   return isOperation(name)
     ? run(html, name, input)
-    : refuse(`No operation "${name}". Operations: ${Object.keys(OPERATIONS).join(', ')}.`);
+    : refuse(
+        `No operation "${name}". Operations: ${Object.keys(OPERATIONS).join(', ')}.`,
+        'Build the result from those operations.',
+      );
 }
 
 /** The scene's layers as an author sees them, with every key in frames. */

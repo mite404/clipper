@@ -6,6 +6,7 @@ import {
   HOUSE_GUIDE,
   describeFindings,
   passes,
+  refusal,
   type Finding,
   type StyleGuide,
 } from './design-rules';
@@ -16,11 +17,20 @@ import {
   inVocabulary,
   localCss,
   sceneFromReply,
+  sceneProperties,
   withoutStills,
 } from './scene';
 import { OPERATIONS, applyOperation, listLayers } from './scene-operations';
 import { sourceRoot } from './scene-source';
-import { cleanScene, parseScene, requireEditableScene, type Layer } from './scene-stage';
+import {
+  cleanScene,
+  geometry,
+  parseScene,
+  requireEditableScene,
+  sceneHtml,
+  sceneSvg,
+  type Layer,
+} from './scene-stage';
 import VOCABULARY from './scene-vocabulary.json';
 import AuthoringWorker from './authoring.worker?worker';
 
@@ -52,14 +62,28 @@ const Reply = z.strictObject({
 // The body of a reply's one fenced block, or the whole reply when it has none.
 const fenced = (reply: string) => (/```\w*\s*\n([\s\S]*?)```/.exec(reply)?.[1] ?? reply).trim();
 
+// The operations in a JSON reply.
+function parseOperations(reply: string) {
+  const hint =
+    'Reply with one JSON object, {"operations": [{"op": "text", …}, …]}, and nothing before or after it.';
+  let json: unknown;
+  try {
+    json = JSON.parse(fenced(reply));
+  } catch (error) {
+    throw refusal(`The reply is not valid JSON: ${errorMessage(error)}.`, hint, error);
+  }
+  const parsed = Reply.safeParse(json);
+  if (parsed.success) return parsed.data.operations;
+  throw refusal(`The reply is not a list of operations: ${z.prettifyError(parsed.error)}`, hint);
+}
+
 /**
  * Apply a list of operations as one edit.
  * @throws when any operation is refused, naming which, so none of them is kept
  */
 // fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
 export function runOperations(html: string, reply: string): string {
-  const { operations } = Reply.parse(JSON.parse(fenced(reply)));
-  return operations.reduce((source, { op, ...args }, i) => {
+  return parseOperations(reply).reduce((source, { op, ...args }, i) => {
     try {
       return applyOperation(source, op, args);
     } catch (error) {
@@ -67,6 +91,12 @@ export function runOperations(html: string, reply: string): string {
     }
   }, html);
 }
+
+const scriptRefusal = (message: string) =>
+  refusal(
+    `The script failed: ${message || 'no reason was given'}`,
+    'Reply with one complete program. It has plain JavaScript, the listed operations, layers and measure, and nothing else: no DOM, network, storage or timers. Every loop must end.',
+  );
 
 /**
  * Run an authoring script against a draft of the scene. The script runs in its own worker, which
@@ -87,7 +117,8 @@ export function runScript(
     if (name === 'layers') return listLayers(draft);
     if (name === 'measure') return measure(draft);
     const next = applyOperation(draft, name, args);
-    if (next.length > html.length + limits.sceneBytes) throw new Error('The scene grew too large.');
+    if (next.length > html.length + limits.sceneBytes)
+      throw refusal('The scene grew too large.', 'Add fewer layers and keys, with shorter styles.');
     draft = next;
     return undefined;
   };
@@ -101,12 +132,20 @@ export function runScript(
     };
     const abort = () => end(() => fail(signal.reason));
     const timer = setTimeout(
-      () => end(() => fail(new Error('The script ran out of time.'))),
+      () =>
+        end(() =>
+          fail(
+            refusal(
+              'The script ran out of time.',
+              'Use loops that end, simpler patterns and fewer calls to measure.',
+            ),
+          ),
+        ),
       limits.wallMs,
     );
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) return abort();
-    worker.onerror = (event) => end(() => fail(new Error(event.message || 'The script failed.')));
+    worker.onerror = (event) => end(() => fail(scriptRefusal(event.message)));
     worker.onmessage = ({
       data,
     }: MessageEvent<
@@ -114,12 +153,19 @@ export function runScript(
     >) => {
       if ('end' in data) {
         const { error } = data.end;
-        return end(() => (error === undefined ? done(draft) : fail(new Error(error))));
+        return end(() => (error === undefined ? done(draft) : fail(scriptRefusal(error))));
       }
       const { id, name, args } = data.call;
       // Past the limit the script is stopped, not just told, so it cannot catch the error and go on.
       if (++calls > limits.calls)
-        return end(() => fail(new Error(`A script may make ${limits.calls} calls.`)));
+        return end(() =>
+          fail(
+            refusal(
+              `A script may make ${limits.calls} calls.`,
+              'Add fewer layers, and call layers and measure once rather than in a loop.',
+            ),
+          ),
+        );
       // A refused operation ends the script here. Psychoscript only warns about a failed call the
       // script did not await, which would keep the edits around it.
       run(name, args).then(
@@ -175,11 +221,18 @@ storage or timer. The program is one edit: if it throws, or any operation is ref
 ${RULES}`,
 };
 
-type NameProblem = Pick<Finding, 'severity' | 'expected' | 'measured'>;
+type NameProblem = Pick<Finding, 'severity' | 'expected' | 'measured' | 'hint'>;
+// What each kind of layer is, and how to fix one whose id names another kind.
 const KINDS = {
-  line: 'an SVG drawing',
-  text: 'a layer with words',
-  shape: 'a layer without words',
+  line: { is: 'an SVG drawing', fix: 'Rename it to say what it is, such as line-arrow-1.' },
+  text: {
+    is: 'a layer with words',
+    fix: 'Rename it to say what it is, such as text-label-1, or move its words to a text- layer of their own.',
+  },
+  shape: {
+    is: 'a layer without words',
+    fix: 'Rename it to say what it is, such as shape-box-1, or put words in it if it should be a text- layer.',
+  },
 };
 
 // Each run of words in a scene, with the layer it belongs to: the nearest element with an id.
@@ -200,11 +253,17 @@ function nameProblem({ id, localName }: Element, hasWords: boolean): NameProblem
     return {
       severity: 'error',
       expected: `an id that starts with ${kind}-`,
-      measured: `"${id}" on ${KINDS[kind]}`,
+      measured: `"${id}" on ${KINDS[kind].is}`,
+      hint: KINDS[kind].fix,
     };
-  return inVocabulary(id)
-    ? undefined
-    : { severity: 'warning', expected: 'an id from the vocabulary', measured: `"${id}"` };
+  if (inVocabulary(id)) return undefined;
+  const listed = VOCABULARY.layers.map((l) => l.id).filter((name) => name.startsWith(kind));
+  return {
+    severity: 'warning',
+    expected: 'an id from the vocabulary',
+    measured: `"${id}"`,
+    hint: `Use one of these if it fits: ${listed.join(', ')}.`,
+  };
 }
 
 // What is wrong with each layer's name, by layer id; words outside any layer are under ''.
@@ -219,6 +278,7 @@ function nameProblems(html: string) {
       severity: 'error',
       expected: 'all words inside a text- layer',
       measured: `"${loose.text.slice(0, 40)}" outside any layer`,
+      hint: 'Put those words in an element with a text- id, such as text-label-1.',
     });
   const wordy = new Set(words.map(({ layer }) => layer));
   for (const el of scene.querySelectorAll('[id]')) {
@@ -288,13 +348,49 @@ function refusedCss(html: string) {
   return [...new Set(refused.map(([part]) => part.trim().replace(/\s+/g, ' ').slice(0, 120)))];
 }
 
-function requireSupported(html: string) {
+const list = (names: Set<string>) => [...names].join(', ');
+// What to do about each refusal of an HTML reply, by the words of the editor's own message.
+const HTML_HINTS: [RegExp, string][] = [
+  [
+    /did not return a scene/,
+    'Reply with the whole file in one ```html block, with every layer inside <main class="scene">.',
+  ],
+  [
+    /scene CSS/,
+    `Remove or rewrite what is listed. These properties work: ${list(sceneProperties)}. Use the padding, margin and border shorthands for single sides, @keyframes as the only at-rule, no pseudo-elements, and no url() except a picture already in the scene.`,
+  ],
+  [
+    /attribute /,
+    `Remove it. An element takes class, id, style and data- attributes. SVG also takes fill, stroke, ${list(geometry)}; put stroke-width, stroke-dasharray and stroke-dashoffset in style.`,
+  ],
+  [
+    /outside the artwork|\.scene root|page (?:styles|text)/,
+    'Put every layer inside one <main class="scene">, and its colours, fonts and background on .scene. Outside it, keep only <head>, <title>, <style>, <body> and <meta charset>, with no attributes.',
+  ],
+  [/element </, `Build it from these. HTML: ${list(sceneHtml)}. Inside <svg>: ${list(sceneSvg)}.`],
+  [
+    /Conflicting layer identity/,
+    'Use each id once, keep data-layer-id only on the layer that had it, and leave it out on new layers.',
+  ],
+];
+
+function sceneRefusal(error: unknown, scene: string) {
+  const message = errorMessage(error);
+  const refused = message.includes('scene CSS') ? refusedCss(scene) : [];
+  const named = refused.length ? ` Not supported: ${refused.slice(0, 20).join('; ')}.` : '';
+  const hint = HTML_HINTS.find(([pattern]) => pattern.test(message))?.[1];
+  return refusal(message + named, hint ?? 'Remove what this names and reply again.', error);
+}
+
+// An HTML reply → the scene as the editor would store it.
+function acceptHtml(reply: string, html: string) {
   try {
-    requireEditableScene(html);
+    const next = sceneFromReply(reply);
+    requireEditableScene(next);
+    const { layers, rate } = parseScene(html);
+    return cleanScene(next, layers, rate);
   } catch (error) {
-    const refused = refusedCss(html);
-    const named = refused.length ? ` Not supported: ${refused.slice(0, 20).join('; ')}.` : '';
-    throw new Error(errorMessage(error) + named, { cause: error });
+    throw sceneRefusal(error, reply);
   }
 }
 
@@ -306,10 +402,7 @@ async function applyReply(
   signal: AbortSignal,
 ): Promise<Draft> {
   if (route === 'html') {
-    const next = sceneFromReply(reply);
-    requireSupported(next);
-    const { layers, rate } = parseScene(html);
-    const cleaned = cleanScene(next, layers, rate);
+    const cleaned = acceptHtml(reply, html);
     return { html: cleaned, layers: parseScene(cleaned).layers };
   }
   const next =
@@ -321,7 +414,11 @@ async function applyReply(
           (draft) => checkDraft(draft, html, HOUSE_GUIDE, signal),
           signal,
         );
-  requireEditableScene(next);
+  try {
+    requireEditableScene(next);
+  } catch (error) {
+    throw sceneRefusal(error, next);
+  }
   return { html: next, layers: parseScene(next).layers };
 }
 

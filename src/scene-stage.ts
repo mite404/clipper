@@ -36,15 +36,15 @@ export type Parsed = {
 };
 
 // Only inert text, geometry and grouping elements can enter the editor or the standalone slide.
-const sceneHtml = new Set(
+export const sceneHtml = new Set(
   'main section article header footer div p span b strong i em small br h1 h2 h3 h4 h5 h6 ul ol li'.split(
     ' ',
   ),
 );
-const sceneSvg = new Set(
+export const sceneSvg = new Set(
   'svg g path line polyline polygon circle ellipse rect text tspan'.split(' '),
 );
-const geometry = new Set(
+export const geometry = new Set(
   'viewBox preserveAspectRatio pathLength d points x y x1 x2 y1 y2 cx cy r rx ry width height'.split(
     ' ',
   ),

@@ -76,6 +76,8 @@ export type Finding = {
   expected: string;
   // The worst frame's measurement.
   measured: string;
+  // What to change so that it passes.
+  hint: string;
 };
 
 // Chromium serializes an animated scale to six significant digits. Sizes this close are equal.
@@ -130,10 +132,11 @@ function fontFailures(guide: StyleGuide, headlines: TextSample[]): Failure[] {
       if (!failure) return [];
       const expected = rule.fontFamily.join(' or ');
       const { severity } = rule;
+      const hint = `Set font-family on ${layer} to '${rule.fontFamily[0]}', sans-serif, and use only characters that font has.`;
       return [
         {
           worst: 0,
-          finding: { rule: 'headlineFont', severity, layers: [layer], expected, ...failure },
+          finding: { rule: 'headlineFont', severity, layers: [layer], expected, hint, ...failure },
         },
       ];
     }),
@@ -165,7 +168,13 @@ function sizeFailures(
       const { worst, ...rest } = failure;
       const layers = [head.layer, other.layer];
       const expected = `${head.layer} larger than ${other.layer}`;
-      return [{ worst, finding: { rule: 'headlineLargest', severity, layers, expected, ...rest } }];
+      const hint =
+        rest.kind === 'unverified'
+          ? 'Use HTML text and 2D transforms in both layers, so their sizes can be measured.'
+          : `On those frames, make ${head.layer} larger, make ${other.layer} smaller, or keep ${other.layer} hidden. Animated scale counts towards size.`;
+      return [
+        { worst, finding: { rule: 'headlineLargest', severity, layers, expected, hint, ...rest } },
+      ];
     }),
   );
 }
@@ -207,7 +216,13 @@ function bubbleFailures(guide: StyleGuide, samples: TextSample[]): Failure[] {
       const { worst, ...rest } = failure;
       const layers = [first.layer, other.layer];
       const expected = `the same bubble for the same text in ${layers.join(' and ')}`;
-      return [{ worst, finding: { rule: 'messageBubbles', severity, layers, expected, ...rest } }];
+      const hint =
+        rest.kind === 'unverified'
+          ? 'Give each message layer its own background, so it paints its bubble.'
+          : 'Give both messages the same font, line height, letter spacing, padding, border width, width, max-width and scale. Only colours and corners may differ.';
+      return [
+        { worst, finding: { rule: 'messageBubbles', severity, layers, expected, hint, ...rest } },
+      ];
     }),
   );
 }
@@ -233,6 +248,7 @@ export function checkDesign(guide: StyleGuide, frames: TextSample[][]): Finding[
         layers: [],
         expected: `a visible headline layer: ${guide.roles.headline.join(' or ')}`,
         measured: 'text, but no headline',
+        hint: `Give the main text the id ${guide.roles.headline[0]}, or add a layer with that id.`,
       });
     for (const { worst, finding } of [
       ...fontFailures(guide, headlines),
@@ -247,11 +263,20 @@ export function checkDesign(guide: StyleGuide, frames: TextSample[][]): Finding[
 /** Whether a composition may be kept: warnings are reported but do not block. */
 export const passes = (findings: Finding[]) => findings.every((f) => f.severity !== 'error');
 
-/** One line per finding, for a person or for the model that has to repair the draft. */
+const withHint = (problem: string, hint: string) => `${problem}\nHint: ${hint}`;
+
+/** An error a model can act on: what went wrong, then what to do instead. */
+export const refusal = (problem: string, hint: string, cause?: unknown) =>
+  new Error(withHint(problem, hint), { cause });
+
+/** Each finding and its hint, for a person or for the model that has to repair the draft. */
 export const describeFindings = (findings: Finding[]) =>
   findings
-    .map(({ kind, severity, rule, frames, expected, measured }) => {
+    .map(({ kind, severity, rule, frames, expected, measured, hint }) => {
       const at = frames.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
-      return `${severity} ${rule} (${kind}), frames ${at}: expected ${expected}; measured ${measured}.`;
+      return withHint(
+        `${severity} ${rule} (${kind}), frames ${at}: expected ${expected}; measured ${measured}.`,
+        hint,
+      );
     })
     .join('\n');

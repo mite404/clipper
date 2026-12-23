@@ -560,7 +560,10 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
       },
       'style.background',
     ],
-    [{ op: 'style', layer: 'text-caption', style: { 'animation-name': 'x' } }, 'style'],
+    [
+      { op: 'style', layer: 'text-caption', style: { 'animation-name': 'x' } },
+      'cannot set animation-name. Styles: left, top',
+    ],
     [
       {
         op: 'animate',
@@ -575,8 +578,11 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
     const { error, html } = await author(page, 'operations', list(good, bad));
     expect(error).toContain('Operation 2');
     expect(error).toContain(message);
+    expect(error).toMatch(/\nHint: \S/);
     expect(html).toBe('');
   }
+  const { error } = await author(page, 'operations', `${list(good)} Done!`);
+  expect(error).toMatch(/^The reply is not valid JSON: .*\nHint: Reply with one JSON object/);
 });
 
 test('a script has no way out but the operations, and cannot run on', async ({ page }) => {
@@ -614,6 +620,7 @@ test('a script has no way out but the operations, and cannot run on', async ({ p
     const { error, html } = await author(page, 'script', code);
     expect(error, code).not.toBe('');
     expect(error).toContain(message);
+    expect(error).toMatch(/\nHint: \S/);
     expect(html).toBe('');
     expect(Date.now() - started).toBeLessThan(15_000);
   }
@@ -638,5 +645,5 @@ test('a script that blocks its worker is ended from outside', async ({ page }) =
       (reason: Error) => reason.message,
     );
   });
-  expect(error).toBe('The script ran out of time.');
+  expect(error).toMatch(/^The script ran out of time\.\nHint: \S/);
 });

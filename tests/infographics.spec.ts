@@ -1788,9 +1788,10 @@ for (const route of ['html', 'operations', 'script'] as const)
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(status).toContainText('Scene updated.');
     expect(sent).toHaveLength(3);
-    // The repair names the layers, frames and sizes, and nothing about how to fix them.
+    // The repair names the layers, frames and sizes, then what would fix them.
     expect(sent[1]).toContain('frames 1-29: expected text-heading larger than text-caption');
     expect(sent[1]).toContain('measured 120px against 200px');
+    expect(sent[1]).toContain('Hint: On those frames, make text-heading larger');
     const after = await scene(page);
     expect(after).toContain('Proof first');
     expect(after).not.toMatch(/<script|onload/);
@@ -1872,4 +1873,5 @@ test('the html route names the CSS it refused, so a repair can remove it', async
     page.getByRole('region', { name: 'Scene prompt' }).getByRole('status'),
   ).toContainText('Scene updated.');
   expect(sent[1]).toContain('Not supported: mix-blend-mode: screen; #text-caption::before.');
+  expect(sent[1]).toContain('Hint: Remove or rewrite what is listed.');
 });

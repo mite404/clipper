@@ -100,7 +100,8 @@ const sceneFunctions = new Set(
     .split(' '),
 );
 
-const sceneProperties = new Set(
+/** The CSS properties a scene may use. */
+export const sceneProperties = new Set(
   (
     'position inset top left right bottom width height min-width max-width min-height max-height ' +
     'display box-sizing margin padding overflow visibility z-index gap place-items align-items justify-content ' +
