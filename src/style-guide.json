@@ -1,0 +1,22 @@
+{
+  "roles": {
+    "headline": ["text-heading"]
+  },
+  "typography": {
+    "headline": {
+      "fontFamily": ["Inter", "Helvetica Neue"],
+      "fontWeight": { "min": 600 }
+    }
+  },
+  "relationships": [
+    {
+      "source": "headline",
+      "target": "supportingText",
+      "property": "effectiveFontSize",
+      "operator": "greaterThan",
+      "when": "simultaneouslyVisible",
+      "quantifier": "every",
+      "severity": "error"
+    }
+  ]
+}

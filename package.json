@@ -54,11 +54,14 @@
     "onnxruntime-web": "1.31.1",
     "parse5": "8.1.1",
     "prores-wasm-encoder": "^1.0.3",
+    "psychoscript": "^0.21.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "remotion": "^4.0.543"
+    "remotion": "^4.0.543",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
     "@playwright/test": "^1.56.0",
     "@storybook/react-vite": "^10.6.7",
     "@types/node": "^24.0.0",

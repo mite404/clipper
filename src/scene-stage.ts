@@ -72,7 +72,8 @@ const fontUrl = (face: SceneFace) => `${import.meta.env.BASE_URL}fonts/scene/${f
 // Clipper's scene fonts, known to the page: each file loads the first time a scene uses its family.
 // A @font-face inside the stage's shadow root would not apply, so they are registered here.
 let fontsRegistered = false;
-function registerFonts() {
+/** Make Clipper's scene fonts known to the page. Safe to call again. */
+export function registerFonts() {
   if (fontsRegistered) return;
   fontsRegistered = true;
   for (const { family, faces } of SCENE_FONTS)
@@ -372,7 +373,8 @@ export const thumbnailHtml = ({ css, body }: Parsed) =>
 
 // Mounts the scene. Alpha drops only the scene's own background, so what is left is what was
 // drawn: inline and important, which no rule in the scene outranks.
-function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
+/** Draw a parsed scene into `host`'s shadow root. The design check mounts exactly what export does. */
+export function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
   if (scene.body.includes('data-glyph')) registerTypeProperty();
   const template = document.createElement('template');
   template.innerHTML = `<style>:host { all: initial; display: block; }\n${scene.css}</style>${scene.body}`;
@@ -383,12 +385,17 @@ function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
   shadowOf(host).replaceChildren(template.content);
 }
 
-// Holds every CSS animation paused on `frame` and asks for a paint of it.
-function seek({ canvas, host }: Stage, frame: number, fps: number) {
+/** Hold every CSS animation in a mounted scene paused on `frame`. */
+export function holdFrame(host: HTMLElement, frame: number, fps: number) {
   for (const animation of shadowOf(host).getAnimations()) {
     animation.pause();
     animation.currentTime = (frame * 1000) / fps;
   }
+}
+
+// Holds a frame and asks for a paint of it.
+function seek({ canvas, host }: Stage, frame: number, fps: number) {
+  holdFrame(host, frame, fps);
   canvas.requestPaint();
 }
 
