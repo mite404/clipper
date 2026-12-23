@@ -179,6 +179,12 @@ function boxesAbove(el: Element, root: Element) {
 // A computed colour with no alpha. `rgb(0, 0, 0)` ends in a zero too, and is black.
 const transparent = (colour: string) => /^rgba\(.*, 0\)$|\/ 0\)$/.test(colour);
 
+// Clear letters still show through a background clipped to them, or by their shadow.
+const painted = (style: CSSStyleDeclaration, chain: [Element, CSSStyleDeclaration][]) =>
+  !transparent(style.color) ||
+  style.textShadow !== 'none' ||
+  chain.some(([, s]) => s.backgroundClip.includes('text'));
+
 type Run = { node: Text; el: Element; range: Range; layer: string; headline: boolean };
 
 // One text node on the held frame, or undefined while none of it can be seen.
@@ -189,8 +195,8 @@ function sampleRun(
   fontOf: (style: CSSStyleDeclaration, text: string) => Font,
 ): Placed | undefined {
   const style = getComputedStyle(el);
-  if (style.visibility !== 'visible' || transparent(style.color)) return;
   const chain = boxesAbove(el, root);
+  if (style.visibility !== 'visible' || !painted(style, chain)) return;
   if (chain.some(([, s]) => Number(s.opacity) <= 0)) return;
   const box = at(range.getBoundingClientRect());
   // Transforms and masks do not apply to inline boxes.

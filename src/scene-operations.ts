@@ -29,8 +29,8 @@ const pixels = z.number().min(-4000).max(4000);
 const colour = z.string().regex(/^#[\da-f]{6}$/i, 'must be a 6-digit hex colour, such as #3f6247');
 // A picture already in the scene: the model writes its short name and `restore` fills in the data.
 const PICTURE = /^url\((["']?)data:image\/(?:jpeg|png|webp);base64,[a-z\d+/=]+\1\)$/i;
-const css = z.union([z.string().min(1).max(400), z.string().regex(PICTURE)], {
-  error: 'must be CSS text of 1 to 400 characters, or one picture already in the scene',
+const css = z.union([z.string().min(1).max(32_768), z.string().regex(PICTURE)], {
+  error: 'must be CSS text of 1 to 32768 characters, or one picture already in the scene',
 });
 const layer = z
   .string()
@@ -48,6 +48,9 @@ const STYLES = [
   ...['opacity', 'color', 'background', 'border', 'border-radius', 'box-shadow'],
   ...['filter', 'backdrop-filter', 'font-family', 'font-size', 'font-weight', 'font-style'],
   ...['line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space'],
+  ...['border-top', 'border-right', 'border-bottom', 'border-left', 'text-shadow'],
+  ...['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'mix-blend-mode'],
+  ...['background-size', 'background-position', 'background-repeat', 'mask-image'],
 ] as const;
 const styles = z.partialRecord(z.enum(STYLES), css, {
   // Zod's types leave out this code, which is what a record of listed keys reports.
@@ -203,7 +206,7 @@ function supports(property: string, value: string) {
 function requireStyle(property: string, value: string) {
   if (!supports(property, value))
     refuse(
-      `"${value}" is not a supported ${property}.`,
+      `"${value.slice(0, 120)}" is not a supported ${property}.`,
       `Give one valid CSS value for ${property}, without ; { } or !important. url() works only for a picture already in the composition, because Clipper loads nothing from the web.`,
     );
 }

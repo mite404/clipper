@@ -93,6 +93,16 @@ for (const [name, css, expected] of [
     smaller([0, 59]),
   ],
   [
+    'a large caption filled by a gradient',
+    '#text-caption { font-size: 200px; color: rgba(0, 0, 0, 0); background: linear-gradient(red, blue); background-clip: text; }',
+    smaller([0, 59]),
+  ],
+  [
+    'a large caption seen by its shadow',
+    '#text-caption { font-size: 200px; color: rgba(0, 0, 0, 0); text-shadow: 0 0 2px red; }',
+    smaller([0, 59]),
+  ],
+  [
     'a large transparent caption',
     '#text-caption { font-size: 200px; color: rgba(0, 0, 0, 0); }',
     [],
@@ -523,6 +533,11 @@ test('a new layer is refused for a name that is wrong, and reported for one that
     // A box around a text layer has no words of its own, however the tags nest.
     ['<div id="shape-box-1"><div></div><div id="text-step-1"><div></div>Hi</div></div>', []],
     ['<svg id="line-curve-1" viewBox="0 0 9 9"><path d="M0 0L9 9"/></svg>', []],
+    // A gradient's id names a paint, not a layer.
+    [
+      '<svg id="line-icon-1" viewBox="0 0 9 9"><defs><linearGradient id="fade"><stop offset="0"/></linearGradient></defs><path d="M0 0L9 9" stroke="url(#fade)"/></svg>',
+      [],
+    ],
   ] as [string, string[]][])
     expect(await names(head + body), body).toEqual(measured);
   // An older slide's names are left alone; a new one beside them is not.
@@ -557,7 +572,7 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
       },
       'not a supported background',
     ],
-    // Too long for a value, and not only a picture.
+    // Not only a picture.
     [
       {
         op: 'style',
@@ -566,7 +581,7 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
           background: `url(data:image/png;base64,${'A'.repeat(600)}); } body { color: red`,
         },
       },
-      'style.background',
+      'not a supported background',
     ],
     [
       { op: 'style', layer: 'text-caption', style: { 'animation-name': 'x' } },

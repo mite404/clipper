@@ -95,7 +95,15 @@ export function removeRule(scene: string, selector: string): string {
 // Scene styles describe geometry, paint and timing. They have no resource references, environment
 // lookups or user-defined functions. Token names are decoded by the CSS Syntax tokenizer.
 const sceneFunctions = new Set(
-  'calc min max clamp tan atan2 rgb rgba hsl hsla linear-gradient radial-gradient cubic-bezier steps linear translate translateX translateY scale scaleX scaleY rotate inset circle ellipse polygon is not where nth-child url color-mix blur brightness'
+  (
+    'calc min max clamp round mod rem sin cos tan asin acos atan atan2 pow sqrt hypot log exp abs sign ' +
+    'rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark ' +
+    'linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient ' +
+    'cubic-bezier steps linear translate translateX translateY translateZ translate3d scale scaleX scaleY scaleZ scale3d ' +
+    'rotate rotateX rotateY rotateZ rotate3d skew skewX skewY matrix matrix3d perspective ' +
+    'inset rect xywh circle ellipse polygon path shape minmax repeat fit-content ' +
+    'is not where nth-child url blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia'
+  )
     .toLowerCase()
     .split(' '),
 );
@@ -106,19 +114,46 @@ export const sceneProperties = new Set(
     'position inset top left right bottom width height min-width max-width min-height max-height ' +
     'display box-sizing margin padding overflow visibility z-index gap place-items align-items justify-content ' +
     'flex flex-direction flex-wrap grid-template-columns grid-template-rows ' +
-    'background background-color color border border-color border-width border-style border-radius box-shadow ' +
+    'background background-color background-image background-size background-repeat background-blend-mode ' +
+    'color border border-color border-width border-style border-radius box-shadow ' +
+    'content isolation mix-blend-mode pointer-events ' +
     'font font-family font-size font-weight font-style line-height letter-spacing white-space text-align text-transform ' +
-    'backdrop-filter filter opacity transform transform-origin translate rotate scale clip-path fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
+    'backdrop-filter filter opacity transform transform-origin translate rotate scale clip-path ' +
+    'fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset ' +
     'animation animation-name animation-delay animation-duration animation-fill-mode animation-timing-function ' +
-    'animation-direction animation-iteration-count --clipper-typed --return-head'
+    'animation-direction animation-iteration-count animation-play-state --clipper-typed --return-head ' +
+    'inset-inline inset-block aspect-ratio overflow-x overflow-y object-fit object-position box-decoration-break ' +
+    'align-content align-self justify-items justify-self place-content place-self order row-gap column-gap flex-grow flex-shrink flex-basis ' +
+    'grid grid-template grid-template-areas grid-area grid-row grid-column grid-row-start grid-row-end grid-column-start grid-column-end ' +
+    'grid-auto-flow grid-auto-columns grid-auto-rows background-position background-origin background-clip background-attachment ' +
+    'outline outline-color outline-style outline-width outline-offset border-image border-image-source border-image-slice ' +
+    'border-image-width border-image-outset border-image-repeat text-shadow text-decoration text-decoration-color ' +
+    'text-decoration-line text-decoration-style text-decoration-thickness text-underline-offset text-indent ' +
+    'text-overflow text-wrap overflow-wrap word-break word-spacing font-variant font-variation-settings font-feature-settings ' +
+    'perspective perspective-origin transform-box transform-style backface-visibility offset offset-path offset-distance offset-anchor offset-position offset-rotate ' +
+    'mask mask-image mask-mode mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-type ' +
+    'clip-rule fill-rule fill-opacity stroke-opacity stroke-miterlimit paint-order vector-effect shape-rendering ' +
+    'stop-color stop-opacity flood-color flood-opacity lighting-color color-interpolation color-interpolation-filters marker marker-start marker-mid marker-end ' +
+    'border-top border-right border-bottom border-left padding-top padding-right padding-bottom padding-left ' +
+    'margin-top margin-right margin-bottom margin-left border-top-left-radius border-top-right-radius ' +
+    'border-bottom-left-radius border-bottom-right-radius ' +
+    '-webkit-backdrop-filter -webkit-font-smoothing -moz-osx-font-smoothing'
   ).split(' '),
 );
+
+const fragmentProperties =
+  /^(?:fill|stroke|(?:backdrop-)?filter|clip-path|mask(?:-image)?|offset(?:-path)?|marker(?:-start|-mid|-end)?)$/;
 
 const refusedTokens = new Set([TokenType.BadURL, TokenType.BadString]);
 // A picture travels inside the scene text, never as an address to fetch.
 const still = 'data:image/(?:jpeg|png|webp);base64,[a-z\\d+/=]+';
 const embedded = (value: unknown) =>
   typeof value === 'string' && new RegExp(`^${still}$`, 'i').test(value);
+// A drawn texture, such as grain. Words in it would escape the text layers, so it holds none.
+const svgImage = (value: string) =>
+  value.length <= 32_768 &&
+  /^data:image\/svg\+xml,%3csvg\b[^<>\\\r\n]*$/i.test(value) &&
+  !/%3c(?:[\w-]+(?::|%3a))?(?:text|foreignobject)\b/i.test(value);
 
 /**
  * The text with every embedded payload, whatever its type, swapped for a short name, so a prompt
@@ -131,10 +166,13 @@ export function withoutStills(text: string) {
       'This slide holds media that cannot be left out of the prompt. Nothing was sent.',
     );
   };
-  // Plain-text media, such as inline SVG markup, has no payload that a short name can stand for.
+  const stills: string[] = [];
+  text = text.replace(/(["'])(data:image\/svg\+xml,[^\r\n]*?)\1/gi, (match, quote, url) =>
+    svgImage(url) ? `${quote}clipper-still-${stills.push(url)}${quote}` : match,
+  );
+  // Other plain-text media has no payload that a short name can stand for.
   const media = text.match(/data:[\w.+-]+\/[\w.+-]+[;,][^\s"')]*/gi) ?? [];
   if (media.some((url) => !/;base64,/i.test(url))) refuse();
-  const stills: string[] = [];
   // A data: URL, or any long encoded run, which also catches a payload behind an escaped prefix.
   const short = text.replace(/data:[^\s"'()\\<>]+|[a-z\d+/=%]{64,}/gi, (found, at: number) => {
     // A data: URL must end at its closing quote, bracket or tag; one wrapped over lines would
@@ -148,30 +186,51 @@ export function withoutStills(text: string) {
   return { short, restore };
 }
 
+function allowedImageUrl(value: string, property: string) {
+  return embedded(value) || (fragmentProperties.test(property) && /^#[\w-]+$/.test(value));
+}
+
+function allowedQuotedUrl(value: string, property: string) {
+  return (
+    allowedImageUrl(value, property) ||
+    (/^(?:background|mask)(?:-image)?$/.test(property) && svgImage(value))
+  );
+}
+
 // A value token: a scene function, or an embedded picture, which arrives as one URL token
 // unquoted or as url( then a string when quoted.
-function allowedValue(token: CSSToken, next: CSSToken | undefined) {
-  if (token[0] === TokenType.URL) return embedded(token[4].value);
+function allowedValue(token: CSSToken, next: CSSToken | undefined, property: string) {
+  if (token[0] === TokenType.URL) return allowedImageUrl(token[4].value, property);
+  // Words a pseudo-element writes are in no text layer, so it may only draw.
+  if (property === 'content' && token[0] === TokenType.String) return !token[4].value.trim();
   if (token[0] !== TokenType.Function) return !refusedTokens.has(token[0]);
   const name = token[4].value.toLowerCase();
   if (name !== 'url') return sceneFunctions.has(name);
-  return next?.[0] === TokenType.String && embedded(next[4].value);
+  // CSS backgrounds load SVG in image mode. It cannot run scripts or fetch external resources.
+  return next?.[0] === TokenType.String && allowedQuotedUrl(next[4].value, property);
 }
 
-function allowed(tokens: CSSToken[]) {
+const allowedPseudo = (token?: CSSToken) =>
+  token?.[0] === TokenType.Colon ||
+  (token?.[0] === TokenType.Ident &&
+    /^(before|after|first-child|last-child)$/i.test(token[4].value));
+
+function allowed(tokens: CSSToken[], selector = false) {
   const significant = tokens.filter(
     ([type]) => type !== TokenType.Comment && type !== TokenType.Whitespace,
   );
+  let declaration = '';
   return significant.every((token, index) => {
     if (token[1].includes('<')) return false;
+    if ([';', '{', '}'].includes(token[1])) declaration = '';
     if (token[0] === TokenType.Colon) {
+      if (selector) return allowedPseudo(significant[index + 1]);
       const property = significant[index - 1];
-      return (
-        property?.[0] === TokenType.Ident && sceneProperties.has(property[4].value.toLowerCase())
-      );
+      declaration = property?.[0] === TokenType.Ident ? property[4].value.toLowerCase() : '';
+      return sceneProperties.has(declaration);
     }
     if (token[0] === TokenType.AtKeyword) return token[4].value.toLowerCase() === 'keyframes';
-    return allowedValue(token, significant[index + 1]);
+    return allowedValue(token, significant[index + 1], declaration);
   });
 }
 
@@ -181,7 +240,13 @@ function localParts(nodes: ComponentValue[]): string {
   const kept: string[] = [];
   let part: ComponentValue[] = [];
   const flush = (suffix: string) => {
-    if (allowed(part.flatMap((node) => node.tokens()))) kept.push(part.join('') + suffix);
+    if (
+      allowed(
+        part.flatMap((node) => node.tokens()),
+        suffix.startsWith('{'),
+      )
+    )
+      kept.push(part.join('') + suffix);
     part = [];
   };
   for (const node of nodes) {
@@ -404,6 +469,8 @@ export function offVocabulary(scene: string): string[] {
 export const SCENE_PROMPT = `You write motion graphics for Clipper as one self-contained HTML file.
 Reply with the whole file in a single \`\`\`html block and nothing else.
 Rules: HTML and CSS only, no script, no SVG animation elements, no external URLs, no @font-face.
+For grain or another static texture, use a quoted, percent-encoded SVG data URL in background-image,
+under 32 KB, with no words, scripts or external references.
 Clipper supplies these font families, so name only them, each with a generic fallback:
 ${SCENE_FONTS.map((font) => font.family).join(', ')}.
 One <main class="scene" data-duration="SECONDS" data-fps="RATE"> of ${SCENE.width}x${SCENE.height}px holds every layer

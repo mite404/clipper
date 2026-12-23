@@ -29,6 +29,7 @@ import {
   requireEditableScene,
   sceneHtml,
   sceneSvg,
+  svgDefinitions,
   type Layer,
 } from './scene-stage';
 import VOCABULARY from './scene-vocabulary.json';
@@ -286,6 +287,7 @@ function nameProblems(html: string) {
     });
   const wordy = new Set(words.map(({ layer }) => layer));
   for (const el of scene.querySelectorAll('[id]')) {
+    if (el.closest(svgDefinitions)) continue;
     const problem = nameProblem(el, wordy.has(el));
     if (problem) problems.set(el.id, problem);
   }
@@ -387,11 +389,11 @@ const HTML_HINTS: [RegExp, string][] = [
   ],
   [
     /scene CSS/,
-    `Remove or rewrite what is listed. These properties work: ${list(sceneProperties)}. Use the padding, margin and border shorthands for single sides, @keyframes as the only at-rule, no pseudo-elements, and no url() except a picture already in the scene.`,
+    `Remove or rewrite what is listed. These properties work: ${list(sceneProperties)}. @keyframes is the only at-rule. Selectors may use ::before, ::after, :first-child and :last-child, with no words in content. url() takes only a picture already in the scene, an SVG texture as a data URL, or #id of a definition in the same drawing.`,
   ],
   [
     /attribute /,
-    `Remove it. An element takes class, id, style and data- attributes. SVG also takes fill, stroke, ${list(geometry)}; put stroke-width, stroke-dasharray and stroke-dashoffset in style.`,
+    `Remove it. An element takes class, id, style and data- attributes. SVG also takes paint attributes such as fill, stroke, stroke-width, opacity, filter and transform, and ${list(geometry)}.`,
   ],
   [
     /outside the artwork|\.scene root|page (?:styles|text)/,

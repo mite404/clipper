@@ -921,7 +921,7 @@ test('opening Video preserves stored slide source; preview and export omit only 
 }) => {
   const original = (await readFile('public/scenes/agent-flow.html', 'utf8')).replace(
     'font-size: 64px;',
-    '/* mobile width < 600px */ text-shadow: 0 0 1px black; font-size: 64px;',
+    '/* mobile width < 600px */ cursor: none; font-size: 64px;',
   );
   const saved = (html: string) =>
     JSON.stringify(
@@ -945,12 +945,12 @@ test('opening Video preserves stored slide source; preview and export omit only 
   const heading = page.locator('canvas #text-heading');
   await expect(heading).toHaveCSS('font-size', '64px');
   await expect(heading).toHaveCSS('position', 'absolute');
-  await expect(heading).toHaveCSS('text-shadow', 'none');
+  await expect(heading).toHaveCSS('cursor', 'auto');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download slide .html' }).click();
   const exported = await readFile((await (await download).path())!, 'utf8');
   expect(exported).toContain('font-size: 64px;');
-  expect(exported).not.toContain('text-shadow');
+  expect(exported).not.toContain('cursor');
   expect(exported).not.toContain('width < 600px');
   await expect(page.getByRole('status').filter({ hasText: 'Not shown in preview' })).toHaveText(
     'Not shown in preview or export: scene CSS',
@@ -1097,7 +1097,7 @@ test('a lossy prompt reply is refused without changing the scene or its history'
   await act(page, 'Toggle scene chat', 'press');
   for (const [proposal, reason] of [
     [
-      before.replace('font-size: 64px;', 'font-size: 64px; text-shadow: 1px 1px black;'),
+      before.replace('font-size: 64px;', 'font-size: 64px; cursor: none;'),
       /unsupported.*CSS.*not changed/i,
     ],
     [
@@ -1858,7 +1858,7 @@ test('the html route names the CSS it refused, so a repair can remove it', async
   await act(page, 'New slide', 'press');
   const bad = AUTHORED.html(60).replace(
     '@keyframes',
-    '#text-caption { mix-blend-mode: screen; color: #ffffff; } #text-caption::before { left: 0; }\n@keyframes',
+    '#text-caption { cursor: none; color: #ffffff; } #text-caption:hover { left: 0; }\n@keyframes',
   );
   const sent: string[] = [];
   await page.route('**/chat/completions', (request) => {
@@ -1872,6 +1872,6 @@ test('the html route names the CSS it refused, so a repair can remove it', async
   await expect(
     page.getByRole('region', { name: 'Scene prompt' }).getByRole('status'),
   ).toContainText('Scene updated.');
-  expect(sent[1]).toContain('Not supported: mix-blend-mode: screen; #text-caption::before.');
+  expect(sent[1]).toContain('Not supported: cursor: none; #text-caption:hover.');
   expect(sent[1]).toContain('Hint: Remove or rewrite what is listed.');
 });

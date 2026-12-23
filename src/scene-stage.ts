@@ -42,13 +42,32 @@ export const sceneHtml = new Set(
   ),
 );
 export const sceneSvg = new Set(
-  'svg g path line polyline polygon circle ellipse rect text tspan'.split(' '),
+  (
+    'svg g path line polyline polygon circle ellipse rect text tspan defs ' +
+    'linearGradient radialGradient stop pattern clipPath mask marker filter ' +
+    'feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting ' +
+    'feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR ' +
+    'feGaussianBlur feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting ' +
+    'feSpotLight feTile feTurbulence'
+  ).split(' '),
 );
 export const geometry = new Set(
-  'viewBox preserveAspectRatio pathLength d points x y x1 x2 y1 y2 cx cy r rx ry width height'.split(
-    ' ',
-  ),
+  (
+    'viewBox preserveAspectRatio pathLength d points x y x1 x2 y1 y2 cx cy r rx ry width height ' +
+    'fx fy fr dx dy rotate textLength lengthAdjust startOffset method spacing offset gradientUnits ' +
+    'spreadMethod patternUnits patternContentUnits clipPathUnits maskUnits maskContentUnits ' +
+    'markerUnits markerWidth markerHeight refX refY orient filterUnits primitiveUnits ' +
+    'in in2 result mode type operator values tableValues slope intercept amplitude exponent stdDeviation ' +
+    'order kernelMatrix divisor bias targetX targetY edgeMode kernelUnitLength preserveAlpha ' +
+    'k1 k2 k3 k4 scale xChannelSelector yChannelSelector radius baseFrequency numOctaves seed stitchTiles ' +
+    'surfaceScale diffuseConstant specularConstant specularExponent azimuth elevation z pointsAtX pointsAtY pointsAtZ limitingConeAngle'
+  ).split(' '),
 );
+const svgPaint =
+  /^(?:fill|stroke|opacity|(?:fill|clip)-rule|(?:fill|stroke|stop|flood)-opacity|stroke-(?:width|linecap|linejoin|miterlimit|dasharray|dashoffset)|(?:stop|flood|lighting)-color|color-interpolation(?:-filters)?|filter|clip-path|mask|mask-type|marker(?:-start|-mid|-end)?|vector-effect|paint-order|shape-rendering|transform)$/;
+// Parts a drawing refers to. They are not layers, and words in them would be in none.
+export const svgDefinitions =
+  'defs, linearGradient, radialGradient, pattern, clipPath, mask, marker, filter';
 const PRORES = {
   alpha: {
     fullCodecString: 'ap4h',
@@ -158,9 +177,24 @@ export function supportsHtmlInCanvas() {
   return (canvas as unknown as { content?: string }).content === 'drawable';
 }
 
-function svgAttribute({ name, value }: Attr) {
+const SVG = 'http://www.w3.org/2000/svg';
+
+function svgReference(value: string, owner: Element | null) {
+  return (
+    /^#[\w-]+$/.test(value) &&
+    !!owner?.matches('linearGradient, radialGradient, pattern') &&
+    !!owner.closest('svg')?.querySelector(`#${CSS.escape(value.slice(1))}`)
+  );
+}
+
+function svgAttribute({ name, value, ownerElement }: Attr) {
+  if (name === 'xmlns') return value === SVG;
   if (geometry.has(name)) return /^[\w.,+\s%-]+$/.test(value);
-  return ['fill', 'stroke'].includes(name) && /^(?:#[\da-f]+|[a-z]+)$/i.test(value);
+  if (name === 'href' || name === 'xlink:href') return svgReference(value, ownerElement);
+  const property = name === 'gradientTransform' || name === 'patternTransform' ? 'transform' : name;
+  if (!svgPaint.test(property) || /[;{}]/.test(value)) return false;
+  const declaration = `${property}:${value}`;
+  return localCss(declaration) === declaration;
 }
 
 function refuse(feature: string): never {
@@ -177,8 +211,9 @@ function checkedCss(css: string, drop: Drop) {
 }
 
 function cleanElement(el: Element, drop: Drop) {
-  const svg = el.namespaceURI === 'http://www.w3.org/2000/svg';
-  if (el.hasAttribute('is') || !(svg ? sceneSvg : sceneHtml).has(el.localName)) {
+  const svg = el.namespaceURI === SVG;
+  const hidden = el.matches('text, tspan') && el.closest(svgDefinitions);
+  if (el.hasAttribute('is') || hidden || !(svg ? sceneSvg : sceneHtml).has(el.localName)) {
     drop(`element <${el.localName}>`);
     el.remove();
     return;
@@ -190,7 +225,11 @@ function cleanAttributes(el: Element, svg: boolean, drop: Drop) {
   for (const attr of [...el.attributes]) {
     const { name, value } = attr;
     if (name === 'style') attr.value = checkedCss(value, drop);
-    else if (!/^(?:class|id|data-[\w-]+)$/.test(name) && !(svg && svgAttribute(attr))) {
+    else if (
+      !/^(?:class|id|data-[\w-]+)$/.test(name) &&
+      !(name === 'aria-hidden' && /^(?:true|false)$/.test(value)) &&
+      !(svg && svgAttribute(attr))
+    ) {
       drop(`attribute ${name}`);
       el.removeAttributeNode(attr);
     }
@@ -292,6 +331,7 @@ export function cleanScene(html: string, previous: Layer[], rate: SceneRate) {
     if (seen.has(el.id))
       throw new Error(`Conflicting layer identity for ${el.id}. The slide was not changed.`);
     seen.add(el.id);
+    if (el.closest(svgDefinitions)) continue;
     // An explicitly empty identity starts a new layer even if it reuses a CSS selector.
     identifyLayer(el, el.getAttribute('data-layer-id') === '' ? undefined : prior.get(el.id));
     const uid = el.getAttribute('data-layer-id')!;
@@ -361,7 +401,9 @@ export function parseScene(html: string): Parsed {
     rate,
     fps,
     frames: Math.max(1, toFrames(Math.min(86400, Number(root.dataset.duration) || 10), fps)),
-    layers: [...root.querySelectorAll('[id]')].map(layerOf),
+    layers: [...root.querySelectorAll('[id]')]
+      .filter((el) => !el.closest(svgDefinitions))
+      .map(layerOf),
   };
 }
 

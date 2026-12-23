@@ -57,6 +57,31 @@ describe('scene text edits', () => {
 });
 
 describe('scene css stays local', () => {
+  it('keeps the layout, paint and texture CSS that models write', () => {
+    const grain = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E")`;
+    for (const css of [
+      '.a{border-top:6px solid #006838;padding-left:4px;stroke-linecap:round;pointer-events:none}',
+      '.a{background-image:repeating-linear-gradient(red,blue);mix-blend-mode:overlay}',
+      '.a{filter:url(#soft);backdrop-filter:blur(2px) saturate(135%)}',
+      `.scene::after{content:"";background-image:${grain}}`,
+    ])
+      expect(localCss(css)).toBe(css);
+  });
+
+  it('refuses addresses, scripts and words outside a text layer', () => {
+    const svg = (inner: string) => `url("data:image/svg+xml,%3Csvg%3E${inner}%3C/svg%3E")`;
+    for (const css of [
+      '.a::before{content:"Words"}',
+      '.a{filter:url("https://example.com/a.svg#x")}',
+      '.a{background-image:url(#x)}',
+      '.a:hover{color:red}',
+      `.a{background-image:${svg('%3Ctext%3EWords%3C/text%3E')}}`,
+      `.a{background-image:${svg('%3Csvg:text%3EWords%3C/svg:text%3E')}}`,
+      `.a{filter:${svg('')}}`,
+    ])
+      expect(localCss(css)).toBe('');
+  });
+
   it('accepts the drawing vocabulary but rejects resource tokens in any declaration', () => {
     const drawing = '@keyframes fade { from { opacity: 0 } } .box { color: rgb(1 2 3) }';
     expect(localCss(drawing)).toBe(drawing);
@@ -69,7 +94,7 @@ describe('scene css stays local', () => {
   it('keeps neighboring declarations and keyframes when filtering a mixed sheet', () => {
     const motion = '@keyframes fade{from{opacity:0}to{opacity:1}}';
     const valid = 'color:red;font-family:"A;B";opacity:1';
-    const mixed = 'color:red;text-shadow:none;font-family:"A;B";color:unknown(1);opacity:1';
+    const mixed = 'color:red;cursor:none;font-family:"A;B";color:unknown(1);opacity:1';
     expect(localCss(mixed)).toBe(valid);
     expect(localCss(`@media print{.other{width:1px}}${motion}.a{${mixed}}`)).toBe(
       `${motion}.a{${valid}}`,
@@ -106,7 +131,6 @@ describe('scene css stays local', () => {
     ])
       expect(localCss(`.p { background: url(${source}); }`)).toBe('');
     expect(localCss(`@import url("${jpeg}");`)).toBe('');
-    expect(localCss('.p { filter: url(#x); }')).toBe('');
   });
 
   it('sends a short name for each still and puts the picture back in the reply', () => {
