@@ -81,6 +81,22 @@ for (const [name, css, expected] of [
     '#text-caption { font-size: 200px; opacity: 0.01; }',
     smaller([0, 59]),
   ],
+  // Their colours end in a zero, as a transparent one does.
+  [
+    'a large black caption',
+    '#text-caption { font-size: 200px; color: #000000; }',
+    smaller([0, 59]),
+  ],
+  [
+    'a large yellow caption',
+    '#text-caption { font-size: 200px; color: #ffff00; }',
+    smaller([0, 59]),
+  ],
+  [
+    'a large transparent caption',
+    '#text-caption { font-size: 200px; color: rgba(0, 0, 0, 0); }',
+    [],
+  ],
   ['a caption stretched along one axis', '#text-caption { scale: 2 1; }', smaller([0, 59])],
   ['a serif headline', "#text-heading { font-family: 'Lora', serif; }", font('violation', [0, 59])],
   ['a light headline', '#text-heading { font-weight: 300; }', []],

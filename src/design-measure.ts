@@ -176,7 +176,8 @@ function boxesAbove(el: Element, root: Element) {
   return chain;
 }
 
-const transparent = (colour: string) => /[,/]\s*0(?:\.0*)?\)$/.test(colour);
+// A computed colour with no alpha. `rgb(0, 0, 0)` ends in a zero too, and is black.
+const transparent = (colour: string) => /^rgba\(.*, 0\)$|\/ 0\)$/.test(colour);
 
 type Run = { node: Text; el: Element; range: Range; layer: string; headline: boolean };
 
