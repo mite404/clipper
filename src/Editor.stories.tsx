@@ -13,7 +13,7 @@ import { CursorControls } from './CursorControls';
 import { ZoomMotionControls } from './ZoomMotionControls';
 import { cursorFixture, motionCursorFixture, behaviorCursorFixture } from './cursor.fixture';
 import type { CursorTrack } from './cursor';
-import { FPS, type Clip, type Zoom } from './timeline-model';
+import { DEFAULT_TRACKS, FPS, type Clip, type Zoom } from './timeline-model';
 
 const CURSOR_STRESS_SETTINGS: Record<string, CursorTrack['settings']> = {
   'Worst case': {
@@ -94,6 +94,7 @@ function CursorRecord({ preview = false }: { preview?: boolean }) {
               clips,
               layout: INITIAL_EDIT.layout,
               zooms: [zoom],
+              tracks: DEFAULT_TRACKS,
               muted: [],
             }}
             compositionWidth={1280}
