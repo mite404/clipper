@@ -180,12 +180,23 @@ export function runScript(
   });
 }
 
+const GRAIN = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.02' numOctaves='5' seed='7'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")`;
+
 const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
 visible frame through its exit, including while layers move and scale. The headline is the layer
 whose id the guide names; all other text is supporting. A chat message is one text layer that
 paints its own bubble, not a shape with text over it, and a slide with messages needs no headline.
 A box has the same border on every side or none at all: no accent stripe on one side unless the
-request asks for it. How you meet the guide is your choice.
+request asks for it. No layer may cover another layer's words, or run a line through them.
+Cards side by side share one look: never a dark card beside a light one. Put a label directly above
+what it names, not in a column beside it, and make one thing clearly first to read. Start the first
+entrance about 6 frames in and give it time to be seen. Never hide motion behind a patch painted
+like the background: it shows.
+For grain, mottling or paper texture use noise, never many small gradients, which read as dots or as
+nothing. Add a full-size shape- layer with mix-blend-mode soft-light, an opacity from 0.3 to 0.6 for its
+strength, and this background. baseFrequency is 0.02 for broad mottling and up to 0.8 for fine grain:
+${GRAIN}
+How you meet the guide is your choice.
 ${JSON.stringify(HOUSE_GUIDE)}
 Clipper also refuses a new layer whose id does not start with what the layer is: text- holds words,
 line- is an inline SVG, shape- is anything else and holds no words of its own. All words belong to a
