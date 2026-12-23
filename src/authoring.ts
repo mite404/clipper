@@ -1,0 +1,290 @@
+// Three ways for a model to author a composition, behind one gate. Whatever the route, the result
+// is an ordinary scene file, measured on every export frame before it may replace the slide.
+import { z } from 'zod';
+import { complete, errorMessage } from './agent';
+import {
+  HOUSE_GUIDE,
+  describeFindings,
+  passes,
+  type Finding,
+  type StyleGuide,
+} from './design-rules';
+import { measureScene } from './design-measure';
+import { SCENE, SCENE_PROMPT, localCss, sceneFromReply, withoutStills } from './scene';
+import { OPERATIONS, applyOperation, listLayers } from './scene-operations';
+import { sourceRoot } from './scene-source';
+import { cleanScene, parseScene, requireEditableScene, type Layer } from './scene-stage';
+import VOCABULARY from './scene-vocabulary.json';
+import AuthoringWorker from './authoring.worker?worker';
+
+const ROUTES = ['html', 'operations', 'script'] as const;
+export type Route = (typeof ROUTES)[number];
+type Provider = Parameters<typeof complete>[0];
+type Message = Parameters<typeof complete>[1][number];
+type Draft = { html: string; layers: Layer[] };
+
+/** The first draft and this many repairs. A draft that still fails leaves the slide as it was. */
+const MAX_REPAIRS = 2;
+/** Bounds on one script: its own running time, its wall time, its calls and the scene it builds. */
+// fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
+export const SCRIPT_LIMITS = { activeMs: 2000, wallMs: 15_000, calls: 600, sceneBytes: 2_000_000 };
+
+/** The route this page's `?authoring=` asks for; undefined leaves the prompt box as it ships. */
+export const experimentRoute = (search: string) => {
+  const asked = new URLSearchParams(search).get('authoring');
+  return ROUTES.find((route) => route === asked);
+};
+
+const Reply = z.strictObject({
+  operations: z
+    .array(z.looseObject({ op: z.string() }))
+    .min(1)
+    .max(SCRIPT_LIMITS.calls),
+});
+
+// The body of a reply's one fenced block, or the whole reply when it has none.
+const fenced = (reply: string) => (/```\w*\s*\n([\s\S]*?)```/.exec(reply)?.[1] ?? reply).trim();
+
+/**
+ * Apply a list of operations as one edit.
+ * @throws when any operation is refused, naming which, so none of them is kept
+ */
+// fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
+export function runOperations(html: string, reply: string): string {
+  const { operations } = Reply.parse(JSON.parse(fenced(reply)));
+  return operations.reduce((source, { op, ...args }, i) => {
+    try {
+      return applyOperation(source, op, args);
+    } catch (error) {
+      throw new Error(`Operation ${i + 1}: ${errorMessage(error)}`, { cause: error });
+    }
+  }, html);
+}
+
+/**
+ * Run an authoring script against a draft of the scene. The script runs in its own worker, which
+ * is ended when it finishes, fails, breaks a limit or `signal` aborts.
+ * @throws when the script does not finish cleanly, so its partial draft is dropped
+ */
+// fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
+export function runScript(
+  html: string,
+  code: string,
+  measure: (draft: string) => Promise<unknown>,
+  signal: AbortSignal,
+  limits = SCRIPT_LIMITS,
+): Promise<string> {
+  let draft = html;
+  let calls = 0;
+  const run = async (name: string, args: unknown) => {
+    if (name === 'layers') return listLayers(draft);
+    if (name === 'measure') return measure(draft);
+    const next = applyOperation(draft, name, args);
+    if (next.length > html.length + limits.sceneBytes) throw new Error('The scene grew too large.');
+    draft = next;
+    return undefined;
+  };
+  return new Promise<string>((done, fail) => {
+    const worker = new AuthoringWorker();
+    const end = (finish: () => void) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      finish();
+    };
+    const abort = () => end(() => fail(signal.reason));
+    const timer = setTimeout(
+      () => end(() => fail(new Error('The script ran out of time.'))),
+      limits.wallMs,
+    );
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) return abort();
+    worker.onerror = (event) => end(() => fail(new Error(event.message || 'The script failed.')));
+    worker.onmessage = ({
+      data,
+    }: MessageEvent<
+      { call: { id: number; name: string; args: unknown } } | { end: { error?: string } }
+    >) => {
+      if ('end' in data) {
+        const { error } = data.end;
+        return end(() => (error === undefined ? done(draft) : fail(new Error(error))));
+      }
+      const { id, name, args } = data.call;
+      // Past the limit the script is stopped, not just told, so it cannot catch the error and go on.
+      if (++calls > limits.calls)
+        return end(() => fail(new Error(`A script may make ${limits.calls} calls.`)));
+      // A refused operation ends the script here. Psychoscript only warns about a failed call the
+      // script did not await, which would keep the edits around it.
+      run(name, args).then(
+        (value) => worker.postMessage({ reply: { id, value } }),
+        (error: unknown) =>
+          end(() => fail(new Error(`Call ${calls}, ${name}: ${errorMessage(error)}`))),
+      );
+    };
+    const names = [...Object.keys(OPERATIONS), 'layers', 'measure'];
+    worker.postMessage({ start: { code: fenced(code), names, timeoutMs: limits.activeMs } });
+  });
+}
+
+const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
+visible frame through its exit, including while layers move and scale. The headline is the layer
+whose id the guide names; all other text is supporting. How you meet the guide is your choice.
+${JSON.stringify(HOUSE_GUIDE)}`;
+
+const operationPrompt = `You make motion graphics for Clipper by calling its operations on a composition of
+${SCENE.width}x${SCENE.height}px. Clipper writes the CSS, layer identities and keyframes.
+Unless the request says otherwise, an edit leaves every other layer, word, colour and key as it is.
+A request for a new composition starts with stage and clear: true. Layers draw in the order added.
+A layer is on screen for the whole composition unless animate or clip says otherwise; to hide text
+before it enters, key its opacity, scale or reveal from 0, or start its clip later.
+Clipper supplies Inter among its fonts; name others only as "'Family', sans-serif".
+Layer ids and motion words come from this vocabulary: ${JSON.stringify({ layers: VOCABULARY.layers, timing: VOCABULARY.timing })}
+Operations and their arguments, as JSON Schema:
+${JSON.stringify(Object.fromEntries(Object.entries(OPERATIONS).map(([name, schema]) => [name, z.toJSONSchema(schema)])))}`;
+
+/** What each route's model is told. The guide is the same text in all three. */
+const PROMPTS: Record<Route, string> = {
+  html: `${SCENE_PROMPT}\n\n${RULES}`,
+  operations: `${operationPrompt}
+
+Reply with one JSON object and nothing else: {"operations": [{"op": "text", "id": "text-heading", …}, …]}.
+Each entry is an operation's arguments plus "op". They run in order as one edit.
+
+${RULES}`,
+  script: `${operationPrompt}
+
+Reply with one JavaScript program in a single \`\`\`js block and nothing else. Each operation is a global
+function that takes its arguments as one object: text({id: "text-heading", …}). Two more read back
+and must be awaited: await layers() returns the layers with their text, clip and keys, and
+await measure() returns style-guide findings with each text layer's size, bounds, overlaps and time
+on screen. Operations run in the order called. Use loops, functions and arithmetic for patterns and data. There is no DOM, network,
+storage or timer. The program is one edit: if it throws, or any operation is refused, nothing is kept.
+
+${RULES}`,
+};
+
+/** Check a draft against the guide, keeping the original's headline as the headline. */
+export const checkDraft = (
+  draft: string,
+  original: string,
+  guide: StyleGuide = HOUSE_GUIDE,
+  signal?: AbortSignal,
+) =>
+  measureScene(
+    draft,
+    guide,
+    parseScene(original)
+      .layers.filter((layer) => guide.roles.headline.includes(layer.id))
+      .map((layer) => layer.uid),
+    signal,
+  );
+
+// The declarations and selectors the scene format refuses. The editor's own message says only that
+// some CSS is unsupported; the other routes' refusals name the value, so this one must too.
+function refusedCss(html: string) {
+  const root = sourceRoot(html);
+  const css = [
+    ...[...root.querySelectorAll('style')].map((style) => style.textContent),
+    ...[...root.querySelectorAll('.scene, .scene *')].map(
+      (el) => `a{${el.getAttribute('style') ?? ''}}`,
+    ),
+  ]
+    .join('\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const parts = [
+    ...[...css.matchAll(/[\w-]+\s*:[^;{}]+(?=[;}])/g)].map(
+      ([part]) => [part, `a{${part}}`] as const,
+    ),
+    ...[...css.matchAll(/[^{};]+(?=\{)/g)].map(([part]) => [part, `${part}{color:red}`] as const),
+  ];
+  const refused = parts.filter(
+    ([part, rule]) => !part.includes('data:') && localCss(rule) !== rule,
+  );
+  return [...new Set(refused.map(([part]) => part.trim().replace(/\s+/g, ' ').slice(0, 120)))];
+}
+
+function requireSupported(html: string) {
+  try {
+    requireEditableScene(html);
+  } catch (error) {
+    const refused = refusedCss(html);
+    const named = refused.length ? ` Not supported: ${refused.slice(0, 20).join('; ')}.` : '';
+    throw new Error(errorMessage(error) + named, { cause: error });
+  }
+}
+
+// A route's reply → the scene it makes, as the editor would store it.
+async function applyReply(
+  route: Route,
+  reply: string,
+  html: string,
+  signal: AbortSignal,
+): Promise<Draft> {
+  if (route === 'html') {
+    const next = sceneFromReply(reply);
+    requireSupported(next);
+    const { layers, rate } = parseScene(html);
+    const cleaned = cleanScene(next, layers, rate);
+    return { html: cleaned, layers: parseScene(cleaned).layers };
+  }
+  const next =
+    route === 'operations'
+      ? runOperations(html, reply)
+      : await runScript(
+          html,
+          reply,
+          (draft) => checkDraft(draft, html, HOUSE_GUIDE, signal),
+          signal,
+        );
+  requireEditableScene(next);
+  return { html: next, layers: parseScene(next).layers };
+}
+
+/**
+ * Ask a model for a composition by one route and return the first draft that passes the guide.
+ * `html` is never changed: a refused reply or a failed check goes back to the model, at most
+ * MAX_REPAIRS times.
+ * @param onAttempt told each attempt's outcome, an empty string when it passed
+ * @throws when no attempt passes, with the last reason
+ */
+export async function draftComposition(
+  route: Route,
+  provider: Provider,
+  request: string,
+  html: string,
+  signal: AbortSignal,
+  onAttempt: (problem: string) => void = () => {},
+): Promise<Draft & { warnings: Finding[] }> {
+  const { short, restore } = withoutStills(html); // pictures stay on this device
+  const { frames, fps } = parseScene(html);
+  const current =
+    route === 'html'
+      ? `Current scene file:\n\`\`\`html\n${short}\n\`\`\``
+      : `Current composition, ${frames} frames at ${fps} fps:\n${JSON.stringify(listLayers(short))}`;
+  const messages: Message[] = [
+    { role: 'system', content: PROMPTS[route] },
+    { role: 'user', content: `${request}\n\n${current}` },
+  ];
+  let problem = '';
+  for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
+    const reply = await complete(provider, messages, [], signal);
+    signal.throwIfAborted();
+    try {
+      const draft = await applyReply(route, restore(reply.content ?? ''), html, signal);
+      const { findings } = await checkDraft(draft.html, html, HOUSE_GUIDE, signal);
+      problem = passes(findings)
+        ? ''
+        : describeFindings(findings.filter((f) => f.severity === 'error'));
+      onAttempt(problem);
+      if (!problem) return { ...draft, warnings: findings };
+    } catch (error) {
+      signal.throwIfAborted();
+      onAttempt((problem = errorMessage(error)));
+    }
+    messages.push(reply, {
+      role: 'user',
+      content: `Nothing was changed. Clipper refused that reply:\n${problem}\nReply again in the same format, starting from the original composition.`,
+    });
+  }
+  throw new Error(`The slide was not changed. ${problem}`);
+}

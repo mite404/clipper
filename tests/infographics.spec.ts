@@ -1726,3 +1726,150 @@ test('brightness reads any syntax, keeps other filters, shows under a gradient a
   await act(page, 'Layer brightness', 'setValue', 150);
   await expect(boxed).toHaveCSS('filter', 'blur(2px) brightness(1.5)');
 });
+
+// The authoring experiment: three routes to a slide behind one style-guide check.
+const authoredText = (id: string, text: string, size: number, top: number) => ({
+  id,
+  text,
+  left: 100,
+  top,
+  style: { 'font-size': `${size}px`, 'font-weight': '700', color: '#ffffff' },
+});
+const authored = (caption: number) => [
+  { op: 'stage', clear: true, seconds: 1, background: '#101820' },
+  { op: 'text', ...authoredText('text-heading', 'Proof first', 120, 200) },
+  { op: 'text', ...authoredText('text-caption', 'Then the answer', caption, 500) },
+  {
+    op: 'animate',
+    layer: 'text-heading',
+    property: 'reveal',
+    keys: [
+      { frame: 0, value: 0 },
+      { frame: 15, value: 100 },
+    ],
+  },
+];
+// The same slide as each route's model would write it.
+const AUTHORED = {
+  html: (caption: number) => `<!doctype html><html><head><style>
+.scene { position: relative; width: 1920px; height: 1080px; background: #101820; color: #ffffff; font-family: 'Inter', sans-serif; font-weight: 700; }
+#text-heading { position: absolute; margin: 0; left: 100px; top: 200px; font-size: 120px; clip-path: inset(0 0% 0 0); animation: wipe 0.5s both; }
+#text-caption { position: absolute; left: 100px; top: 500px; font-size: ${caption}px; }
+@keyframes wipe { from { clip-path: inset(0 100% 0 0); } }
+</style></head><body><main class="scene" data-duration="1" data-fps="30"><p id="text-heading">Proof first</p><p id="text-caption">Then the answer</p></main></body></html>`,
+  operations: (caption: number) => JSON.stringify({ operations: authored(caption) }),
+  script: (caption: number) =>
+    `for (const { op, ...args } of ${JSON.stringify(authored(caption))}) ({ stage, text, animate })[op](args);`,
+};
+
+for (const route of ['html', 'operations', 'script'] as const)
+  test(`the ${route} route repairs a refused draft, undoes in one step, survives a reload and exports what the preview shows`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }),
+    );
+    await page.goto(`/?agent-test&authoring=${route}`);
+    await page.getByRole('radio', { name: 'Infographics' }).click();
+    await act(page, 'New slide', 'press');
+    await expect(page.locator('canvas #text-heading')).toBeVisible();
+    const before = await scene(page);
+    const sent: string[] = [];
+    let captions = [200, 120, 119.5]; // larger, equal, then smaller
+    await page.route('**/chat/completions', (request) => {
+      sent.push(request.request().postData() ?? '');
+      const content = AUTHORED[route](captions[Math.min(sent.length, captions.length) - 1]!);
+      return request.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } });
+    });
+    await act(page, 'Toggle scene chat', 'press');
+    const prompt = page.getByRole('textbox', { name: 'Describe the scene or a change' });
+    const status = page.getByRole('region', { name: 'Scene prompt' }).getByRole('status');
+    await prompt.fill('Make a slide');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(status).toContainText('Scene updated.');
+    expect(sent).toHaveLength(3);
+    // The repair names the layers, frames and sizes, and nothing about how to fix them.
+    expect(sent[1]).toContain('frames 1-29: expected text-heading larger than text-caption');
+    expect(sent[1]).toContain('measured 120px against 200px');
+    const after = await scene(page);
+    expect(after).toContain('Proof first');
+    expect(after).not.toMatch(/<script|onload/);
+
+    const undo = page.getByRole('button', { name: 'Undo', exact: false }).first();
+    await undo.click();
+    await expect.poll(() => scene(page)).toBe(before);
+
+    // Every attempt fails: the slide keeps its exact text.
+    captions = [200];
+    sent.length = 0;
+    await prompt.fill('Again');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(status).toContainText('The slide was not changed.');
+    expect(sent).toHaveLength(3);
+    expect(await scene(page)).toBe(before);
+
+    captions = [60];
+    sent.length = 0;
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(status).toContainText('Scene updated.');
+    const kept = await scene(page);
+    await page.reload();
+    await page.getByRole('radio', { name: 'Infographics' }).click();
+    await expect(page.locator('canvas #text-heading')).toHaveText('Proof first');
+    expect(await scene(page)).toBe(kept);
+
+    // Halfway through the reveal, the exported frame is the frame the preview holds there.
+    await act(page, 'Scene frame', 'setValue', 5);
+    const inset = await page
+      .locator('canvas #text-heading')
+      .evaluate((el) => Number(/([\d.]+)%/.exec(getComputedStyle(el).clipPath)?.[1]));
+    expect(inset).toBeGreaterThan(5);
+    const edge = await page.locator('canvas #text-heading').evaluate((el) => {
+      const { offsetLeft, offsetWidth } = el as HTMLElement;
+      return offsetLeft + offsetWidth;
+    });
+    await page.getByRole('button', { name: 'Export slide', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Export slide' });
+    await dialog.getByRole('radio', { name: '4444 alpha', exact: true }).click();
+    const downloaded = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download file' }).click();
+    const path = (await (await downloaded).path())!;
+    const alpha = execFileSync(
+      'ffmpeg',
+      [
+        ...['-v', 'error', '-i', path, '-vf', 'select=eq(n\\,5),format=rgba,crop=1920:140:0:200'],
+        ...['-frames:v', '1', '-f', 'rawvideo', '-'],
+      ],
+      { maxBuffer: 4 * 1920 * 1080 },
+    );
+    const lit = Array.from({ length: 1920 }, (_, x) =>
+      Array.from({ length: 140 }, (_, y) => alpha[(y * 1920 + x) * 4 + 3]! > 128).some(Boolean),
+    );
+    const right = lit.lastIndexOf(true);
+    const mask = 100 + (edge - 100) * (1 - inset / 100);
+    expect(right).toBeLessThanOrEqual(mask + 1);
+    expect(right).toBeGreaterThan(mask - 60); // at most one letter gap before the mask's edge
+  });
+
+test('the html route names the CSS it refused, so a repair can remove it', async ({ page }) => {
+  await page.goto('/?agent-test&authoring=html');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const bad = AUTHORED.html(60).replace(
+    '@keyframes',
+    '#text-caption { mix-blend-mode: screen; color: #ffffff; } #text-caption::before { left: 0; }\n@keyframes',
+  );
+  const sent: string[] = [];
+  await page.route('**/chat/completions', (request) => {
+    sent.push(request.request().postData() ?? '');
+    const content = sent.length === 1 ? bad : AUTHORED.html(60);
+    return request.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } });
+  });
+  await act(page, 'Toggle scene chat', 'press');
+  await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill('Make a slide');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(
+    page.getByRole('region', { name: 'Scene prompt' }).getByRole('status'),
+  ).toContainText('Scene updated.');
+  expect(sent[1]).toContain('Not supported: mix-blend-mode: screen; #text-caption::before.');
+});

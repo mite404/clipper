@@ -20,6 +20,7 @@ const fixtures = [
   '**/cursor-speeds.spec.ts',
   '**/frame-image.spec.ts',
   '**/masks.spec.ts',
+  '**/motion-authoring.spec.ts',
 ];
 const separate = ['**/performance.spec.ts', '**/storybook.spec.ts'];
 

@@ -8,6 +8,8 @@ import { SendHorizontal, Undo2, X } from 'lucide-react';
 import { Button } from '@ui-sdk/react/button';
 import { ModelFields, composeKey, type Preset } from './AgentPanel';
 import { OPENROUTER_MODELS, PRESETS, SCENE_CONTROLS, complete, errorMessage } from './agent';
+import { checkDraft, draftComposition, experimentRoute, type Route } from './authoring';
+import { describeFindings, passes } from './design-rules';
 import { IconButton } from './components';
 import { FullscreenControl, useFullscreen } from './fullscreen';
 import { MobilePreview } from './MobilePreview';
@@ -47,11 +49,14 @@ import {
   unpackScene,
   usePlayback,
   useStage,
+  type Layer,
 } from './scene-stage';
 import type { Slide, Slides } from './slides';
 import './infographics-mode.css';
 
 type Model = { baseUrl: string; model: string; key: string };
+// Takes a draft; `layers` are its own identities when the draft already has them.
+type OnScene = (next: string, layers?: Layer[]) => boolean;
 type Reference = { uid: string; id: string; name: string; frame: number; fps: number };
 // The model the prompt box talks to. The key is held only in memory.
 type Choice = { preset: Preset; model: string; key: string };
@@ -148,6 +153,33 @@ async function draftScene(model: Model, request: string, html: string, signal: A
   return sceneFromReply(restore(reply.content ?? '')); // → validated scene text
 }
 
+// The authoring experiment, on only with `?authoring=html|operations|script` in the address.
+const ROUTE = experimentRoute(window.location.search);
+
+// A layer edit under the experiment meets the style guide too, or never reaches the preview.
+async function requireGuide(scene: string, original: string) {
+  const { findings } = await checkDraft(scene, original);
+  if (!passes(findings)) throw new Error(describeFindings(findings));
+}
+
+// One whole-slide edit by the experiment's route, written only once it passes the style guide.
+async function draftByRoute(
+  route: Route,
+  model: Model,
+  request: string,
+  html: string,
+  signal: AbortSignal,
+  onScene: OnScene,
+) {
+  const {
+    html: next,
+    layers,
+    warnings,
+  } = await draftComposition(route, model, request, html, signal);
+  if (!onScene(next, layers)) throw new Error('The slide was not changed.');
+  return `Scene updated. Undo restores the one before. ${describeFindings(warnings)}`.trim();
+}
+
 // The prompt box: a request and the scene file go out, a whole scene file comes back.
 function ScenePrompt({
   html,
@@ -165,7 +197,7 @@ function ScenePrompt({
   onRemove: () => void;
   choice: Choice;
   onChoice: (next: Choice) => void;
-  onScene: (next: string) => boolean;
+  onScene: OnScene;
   onPreview: (next: string) => void;
 }) {
   const { preset, model, key } = choice;
@@ -180,19 +212,30 @@ function ScenePrompt({
     setRunning(controller);
     setNote('Drafting…');
     const provider = { baseUrl: PRESETS[preset].baseUrl, model, key };
+    const targeted = selectedUid
+      ? `${request}\n\nSelected layer (data-layer-id): ${selectedUid}`
+      : request;
+    if (ROUTE && !reference) {
+      await draftByRoute(ROUTE, provider, targeted, html, controller.signal, onScene)
+        .then((done) => {
+          setDraft('');
+          setNote(done);
+        })
+        .catch((error: unknown) =>
+          setNote(controller.signal.aborted ? 'Stopped.' : errorMessage(error)),
+        );
+      setRunning(null);
+      return;
+    }
     await (
       reference
         ? draftLayer(provider, request, html, reference, controller.signal)
-        : draftScene(
-            provider,
-            selectedUid ? `${request}\n\nSelected layer (data-layer-id): ${selectedUid}` : request,
-            html,
-            controller.signal,
-          )
+        : draftScene(provider, targeted, html, controller.signal)
     )
-      .then((scene) => {
+      .then(async (scene) => {
         requireEditableScene(scene);
         if (reference) {
+          if (ROUTE) await requireGuide(scene, html);
           onPreview(scene);
           setNote('Review this layer edit on the stage.');
           return;
@@ -417,9 +460,13 @@ function useSceneHistory(
     requireCurrent,
     undoLabel: before?.label ?? SCENE_CONTROLS.undo,
     canUndo: before?.updated === html,
-    replace: (next: string, label: string = SCENE_CONTROLS.undo) => {
+    replace: (
+      next: string,
+      label: string = SCENE_CONTROLS.undo,
+      layers: Layer[] = scene.layers,
+    ) => {
       requireCurrent();
-      const updated = cleanScene(next, scene.layers, scene.rate);
+      const updated = cleanScene(next, layers, scene.rate);
       if (!edit(() => updated, html)) return false;
       setPast((p) => [...p, { html, updated, label }]);
       return true;
@@ -560,7 +607,7 @@ function Editor({
             onRemove={() => setReference(null)}
             choice={choice}
             onChoice={onChoice}
-            onScene={replace}
+            onScene={(next, layers) => replace(next, SCENE_CONTROLS.undo, layers)}
             onPreview={(next) => {
               requireCurrent();
               preview(next);

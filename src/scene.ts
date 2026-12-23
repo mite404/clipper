@@ -84,6 +84,14 @@ export function getRule(scene: string, selector: string): string | undefined {
   return `${selector} {${body}}`.replaceAll(`\n${pad}`, '\n');
 }
 
+/** The scene text without any flat rule of `selector`'s own. */
+export function removeRule(scene: string, selector: string): string {
+  const at = ruleBody(scene, selector);
+  if (!at) return scene;
+  const from = scene.lastIndexOf(selector, at.start);
+  return removeRule(scene.slice(0, from) + scene.slice(at.end + 1), selector);
+}
+
 // Scene styles describe geometry, paint and timing. They have no resource references, environment
 // lookups or user-defined functions. Token names are decoded by the CSS Syntax tokenizer.
 const sceneFunctions = new Set(
