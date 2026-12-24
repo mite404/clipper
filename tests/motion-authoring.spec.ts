@@ -966,7 +966,11 @@ test('a refused operation names itself and keeps nothing', async ({ page }) => {
     expect(html).toBe('');
   }
   const { error } = await author(page, 'operations', `${list(good)} Done!`);
-  expect(error).toMatch(/^The reply is not valid JSON: .*\nHint: Reply with one JSON object/);
+  expect(error).toMatch(/^The reply is not valid JSON: .*\nHint: .*Reply with one JSON object/);
+  // Shows the surplus bracket and what stands before it.
+  const { error: extra } = await author(page, 'operations', `${list(good)}]`);
+  expect(extra).toContain('"text":"New"}]}[HERE]]\n');
+  expect(extra).toContain('Delete everything after it.');
 });
 
 test('a script has no way out but the operations, and cannot run on', async ({ page }) => {

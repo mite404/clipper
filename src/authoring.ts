@@ -65,15 +65,29 @@ const Reply = z.strictObject({
 // The body of a reply's one fenced block, or the whole reply when it has none.
 const fenced = (reply: string) => (/```\w*\s*\n([\s\S]*?)```/.exec(reply)?.[1] ?? reply).trim();
 
+// The text around the place a JSON error names. Told only a position, a model repeats its mistake.
+function whereJsonStops(text: string, message: string) {
+  const at = Number(/position (\d+)/.exec(message)?.[1] ?? NaN);
+  if (Number.isNaN(at)) return ''; // the browser quotes the text itself
+  return ` It goes wrong at [HERE]: ${text.slice(Math.max(0, at - 80), at)}[HERE]${text.slice(at, at + 40)}`;
+}
+
 // The operations in a JSON reply.
 function parseOperations(reply: string) {
   const hint =
     'Reply with one JSON object, {"operations": [{"op": "text", …}, …]}, and nothing before or after it.';
+  const text = fenced(reply);
   let json: unknown;
   try {
-    json = JSON.parse(fenced(reply));
+    json = JSON.parse(text);
   } catch (error) {
-    throw refusal(`The reply is not valid JSON: ${errorMessage(error)}.`, hint, error);
+    const message = errorMessage(error);
+    const surplus = message.includes('after JSON');
+    throw refusal(
+      `The reply is not valid JSON: ${message}.${whereJsonStops(text, message)}`,
+      surplus ? `The object is complete before [HERE]. Delete everything after it. ${hint}` : hint,
+      error,
+    );
   }
   const parsed = Reply.safeParse(json);
   if (parsed.success) return parsed.data.operations;
