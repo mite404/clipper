@@ -11,9 +11,11 @@ import {
   type StyleGuide,
 } from './design-rules';
 import { measureScene } from './design-measure';
+import { edgeShifts } from './optical-edge';
 import {
   SCENE,
   SCENE_PROMPT,
+  setDecl,
   inVocabulary,
   localCss,
   sceneFromReply,
@@ -207,6 +209,8 @@ as nothing. Add a full-size shape- layer behind the text with mix-blend-mode sof
 from 0.4 to 0.6 and exactly this background. Do not lower its baseFrequencies or scale it up: larger
 noise reads as a pattern of blobs.
 ${GRAIN}
+Give left-aligned lines that share an edge exactly the same left. Clipper then moves the larger line out
+a few pixels so that their first letters look aligned; do not correct for that yourself.
 How you meet the guide is your choice.
 ${JSON.stringify(HOUSE_GUIDE)}
 Clipper also refuses a new layer whose id does not start with what the layer is: text- holds words,
@@ -450,6 +454,29 @@ function acceptHtml(reply: string, html: string) {
   }
 }
 
+/**
+ * Line up the left edges of a draft's text as the eye sees them. Only new or reworded layers move,
+ * by a margin, so their left stays the number that was asked for.
+ * ponytail: read on each layer's last visible frame, so text that slides away is judged there.
+ */
+// fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
+export async function alignEdges(draft: string, original: string, signal?: AbortSignal) {
+  const { layers } = await measureScene(draft, HOUSE_GUIDE, [], signal);
+  const [root, before] = [sourceRoot(draft), sourceRoot(original)];
+  const wordsOf = (el: Element | null) => el?.textContent.trim();
+  const edges = layers.flatMap(({ layer, size, box, flush }) => {
+    const el = root.querySelector(`.scene #${CSS.escape(layer)}[data-layer-id]`);
+    if (!el || !flush) return [];
+    const uid = CSS.escape(el.getAttribute('data-layer-id')!);
+    const fixed = wordsOf(before.querySelector(`[data-layer-id="${uid}"]`)) === wordsOf(el);
+    return [{ layer, size: size[1], left: box.left, optical: flush.optical, fixed }];
+  });
+  return [...edgeShifts(edges)].reduce((html, [id, shift]) => {
+    const { margin } = layers.find(({ layer }) => layer === id)!.flush!;
+    return setDecl(html, `#${id}`, 'margin-left', `${(margin + shift).toFixed(1)}px`);
+  }, draft);
+}
+
 // A route's reply → the scene it makes, as the editor would store it.
 async function applyReply(
   route: Route,
@@ -458,8 +485,8 @@ async function applyReply(
   signal: AbortSignal,
 ): Promise<Draft> {
   if (route === 'html') {
-    const cleaned = acceptHtml(reply, html);
-    return { html: cleaned, layers: parseScene(cleaned).layers };
+    const aligned = await alignEdges(acceptHtml(reply, html), html, signal);
+    return { html: aligned, layers: parseScene(aligned).layers };
   }
   const next =
     route === 'operations'
@@ -475,7 +502,8 @@ async function applyReply(
   } catch (error) {
     throw sceneRefusal(error, next);
   }
-  return { html: next, layers: parseScene(next).layers };
+  const aligned = await alignEdges(next, html, signal);
+  return { html: aligned, layers: parseScene(aligned).layers };
 }
 
 /**

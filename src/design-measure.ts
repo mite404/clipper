@@ -9,6 +9,7 @@ import { SCENE, firstFamily, fontsIn } from './scene';
 import { SCENE_FONTS, type SceneFont } from './scene-fonts';
 import { holdFrame, mount, parseScene, registerFonts } from './scene-stage';
 import { obstructions } from './design-cover';
+import { opticalInset } from './optical-edge';
 import {
   borderFindings,
   checkDesign,
@@ -20,7 +21,9 @@ import {
 } from './design-rules';
 
 type Box = { left: number; top: number; right: number; bottom: number };
-type Placed = TextSample & { box: Box };
+// Where the first letter of left-aligned text looks to start, and its layer's left margin.
+type Flush = { optical: number; margin: number };
+type Placed = TextSample & { box: Box; flush?: Flush };
 type Font = TextSample['fonts'][number];
 /** What an author can read back about one text layer. */
 type LayerReading = {
@@ -30,6 +33,8 @@ type LayerReading = {
   size: [number, number];
   // Where the text sits on the last visible frame, in stage pixels.
   box: Box;
+  // Only for left-aligned text.
+  flush?: Flush;
   leavesStage: boolean;
   wordsPerSecond: number;
   overlaps: string[];
@@ -188,15 +193,44 @@ const painted = (style: CSSStyleDeclaration, chain: [Element, CSSStyleDeclaratio
   style.textShadow !== 'none' ||
   chain.some(([, s]) => s.backgroundClip.includes('text'));
 
+// Text whose lines all start at its left, and which is neither turned nor mirrored.
+const startsLeft = (style: CSSStyleDeclaration, m: DOMMatrix | undefined): m is DOMMatrix =>
+  m !== undefined &&
+  /^(start|left|justify)$/.test(style.textAlign) &&
+  style.direction === 'ltr' &&
+  !m.b &&
+  !m.c &&
+  m.a > 0;
+
+// Where left-aligned text looks to start. A bubble's own side is its edge, not its words'.
+function flushOf(
+  { node, el }: Run,
+  style: CSSStyleDeclaration,
+  left: number,
+  m: DOMMatrix | undefined,
+): Flush | undefined {
+  const own = el.closest('[id]') ?? el;
+  // SVG text is placed by its drawing, which a margin would move whole.
+  if (el instanceof SVGElement || !startsLeft(style, m) || bubbleOf(el, own)) return;
+  const letter = segmenter.segment(node.data.trim()).containing(0)!.segment;
+  const shown = style.textTransform === 'uppercase' ? letter.toUpperCase() : letter;
+  const face = { family: style.fontFamily, weight: style.fontWeight, style: style.fontStyle };
+  return {
+    optical: left + opticalInset(face, shown) * parseFloat(style.fontSize) * m.a,
+    margin: parseFloat(getComputedStyle(own).marginLeft),
+  };
+}
+
 type Run = { node: Text; el: Element; range: Range; layer: string; headline: boolean };
 
 // One text node on the held frame, or undefined while none of it can be seen.
 function sampleRun(
-  { node, el, range, layer, headline }: Run,
+  run: Run,
   root: Element,
   at: (r: DOMRect) => Box,
   fontOf: (style: CSSStyleDeclaration, text: string) => Font,
 ): Placed | undefined {
+  const { node, el, range, layer, headline } = run;
   const style = getComputedStyle(el);
   const chain = boxesAbove(el, root);
   if (style.visibility !== 'visible' || !painted(style, chain)) return;
@@ -218,6 +252,7 @@ function sampleRun(
     min: size * min,
     max: size * max,
     box,
+    flush: flushOf(run, style, box.left, total),
     // Only the headline's face is regulated.
     fonts: headline ? [fontOf(style, node.data)] : [],
     unverified: [
@@ -401,7 +436,7 @@ function readings(frames: Placed[][], fps: number, words: Map<string, number>): 
       seen.set(sample.layer, shown);
     }
   return [...seen].map(([layer, shown]) => {
-    const { box } = shown.at(-1)!.sample;
+    const { box, flush } = shown.at(-1)!.sample;
     return {
       layer,
       visibleFrames: [shown[0]!.frame, shown.at(-1)!.frame],
@@ -410,6 +445,7 @@ function readings(frames: Placed[][], fps: number, words: Map<string, number>): 
         Math.max(...shown.map(({ sample }) => sample.max)),
       ],
       box,
+      flush,
       leavesStage: leaves(box),
       wordsPerSecond: (words.get(layer)! * fps) / shown.length,
       overlaps: [...new Set(shown.flatMap(({ sample, samples }) => overlapping(sample, samples)))],

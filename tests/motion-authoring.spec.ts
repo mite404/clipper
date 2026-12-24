@@ -651,6 +651,53 @@ test('wrapped text leaves no stray word, and nowrap still holds one line', async
   expect(await lines('text-label-1')).toHaveLength(1);
 });
 
+test('lines that share a left edge look aligned, and other text stays put', async ({ page }) => {
+  // The headline's margin once its slide is accepted, as an edit of `from` or as a new slide.
+  const margins = (css: string, body: string, from?: string) =>
+    page.evaluate(
+      async ({ html, from }) => {
+        const [{ alignEdges }, { cleanScene, parseScene }, { getDecl }] = await Promise.all([
+          import('/src/authoring.ts' as string),
+          import('/src/scene-stage.ts' as string),
+          import('/src/scene.ts' as string),
+        ]);
+        const original = cleanScene(from, [], '30') as string;
+        const draft = cleanScene(html, parseScene(original).layers, '30') as string;
+        const once = (await alignEdges(draft, original)) as string;
+        const twice = (await alignEdges(once, original)) as string;
+        const read = (id: string) => parseFloat(getDecl(once, `#${id}`, 'margin-left') ?? '0');
+        return {
+          heading: read('text-heading'),
+          caption: read('text-caption'),
+          settled: twice === once,
+        };
+      },
+      { html: scene(css, body), from: from ?? scene('', '<i id="shape-box-1"></i>') },
+    );
+  const words = (heading: string, caption = 'Compare') =>
+    `<p id="text-heading">${heading}</p><p id="text-caption">${caption}</p>`;
+  const big = '#text-heading { font-size: 160px; }';
+  const still = { heading: 0, caption: 0, settled: true };
+
+  // A round letter hangs out a little, and a T, whose stem is far from its edge, further.
+  const round = await margins(big, words('Check'));
+  expect(round).toMatchObject({ caption: 0, settled: true });
+  // Its ink starts about 5px further in than the caption's; past that it hangs by under 5% of 160px.
+  expect(round.heading).toBeLessThan(-6);
+  expect(round.heading).toBeGreaterThan(-13);
+  expect((await margins(big, words('Take', 'Hold'))).heading).toBeLessThan(
+    (await margins(big, words('Hold', 'Hold'))).heading - 5,
+  );
+  // A margin the slide already has is moved, not replaced. The caption is on the same edge.
+  const inset = `${big} #text-heading { left: 80px; margin: 0 0 0 20px; }`;
+  expect((await margins(inset, words('Check'))).heading).toBeCloseTo(20 + round.heading, 1);
+
+  expect(await margins(`${big} p { text-align: center; }`, words('Check'))).toEqual(still);
+  expect(await margins(`${big} #text-heading { left: 60px; }`, words('Check'))).toEqual(still);
+  // An edit leaves a headline where its user put it.
+  expect(await margins(big, words('Check'), scene('', words('Check')))).toEqual(still);
+});
+
 test('ring slices meet on one circle, whatever share they take', async ({ page }) => {
   const slice = (n: number, from: number, to: number) => ({
     op: 'arc',
