@@ -786,11 +786,11 @@ for (const [seconds, duration, tick] of [
   });
 }
 
-async function openExportFixture(page: Page, seconds = 0.1) {
+async function openExportFixture(page: Page, seconds = 0.1, background = '#24af50') {
   await page.route('**/scenes/agent-flow.html', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><html><head><style>main.scene{width:1920px;height:1080px;background:#24af50!important;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
+      body: `<!doctype html><html><head><style>main.scene{width:1920px;height:1080px;background:${background}!important;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
     }),
   );
   await page.goto('/');
@@ -842,6 +842,39 @@ for (const [format, tag] of [
     else expect(pixel(500)[1]).toBeGreaterThan(150);
   });
 }
+
+test('a filtered backdrop is drawn once, exports its colours and stays SVG in the slide', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }),
+  );
+  const drawing = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Cfilter id='f' color-interpolation-filters='sRGB'%3E%3CfeFlood flood-color='%2324af50'/%3E%3C/filter%3E%3Crect width='1920' height='1080' fill='red' filter='url(%23f)'/%3E%3C/svg%3E")`;
+  const dialog = await openExportFixture(page, 0.1, drawing);
+  // Left as SVG, the filter would run again on every frame drawn.
+  await expect(page.locator('canvas .scene')).toHaveCSS('background-image', /^url\("blob:/);
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download file' }).click();
+  const path = (await (await downloaded).path())!;
+  const pixel = execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    path,
+    '-vf',
+    'format=rgb24,crop=1:1:1000:600',
+    '-frames:v',
+    '1',
+    '-f',
+    'rawvideo',
+    '-',
+  ]);
+  for (const [index, expected] of [0x24, 0xaf, 0x50].entries())
+    expect(Math.abs(pixel[index] - expected)).toBeLessThan(12);
+  const saved = await scene(page);
+  expect(saved).toContain('feFlood');
+  expect(saved).not.toContain('blob:');
+});
 
 test('a prompt accepted mid-export cannot splice new artwork into the MOV', async ({ page }) => {
   const dialog = await openExportFixture(page, 1);

@@ -413,13 +413,58 @@ const shadowOf = (host: HTMLElement) => host.shadowRoot ?? host.attachShadow({ m
 export const thumbnailHtml = ({ css, body }: Parsed) =>
   `<!doctype html><meta http-equiv="Content-Security-Policy" content="${scenePolicy}"><style>${css}</style>${body}`;
 
+// Filtered SVG pictures already drawn to pixels, by data URL. A canvas paint runs an SVG's filters
+// again every frame, which takes seconds for a marbled backdrop. Holding the decoded image keeps it
+// ready for the first exported frame.
+// ponytail: kept until the page closes; revoke old ones if slides ever carry many backdrops.
+const drawings = new Map<string, { image: HTMLImageElement; scale: number }>();
+const FILTERED = /data:image\/svg\+xml,[^"\r\n]*?%3Cfilter[^"\r\n]*/gi;
+
+// Draws one SVG picture at the largest size the mounted scene covers with it, because shrinking pixels
+// would soften its grain. → whether it is new. One without a size of its own stays SVG.
+async function drawPicture(host: HTMLElement, url: string): Promise<boolean> {
+  if (!/^[^,]*,%3Csvg(?=(?:(?!%3E).)*\swidth=)(?=(?:(?!%3E).)*\sheight=)/i.test(url)) return false;
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const covers = [...shadowOf(host).querySelectorAll<HTMLElement>('*')].flatMap((el) => {
+    const { backgroundImage, backgroundSize } = getComputedStyle(el);
+    return backgroundSize === 'cover' &&
+      backgroundImage.includes(drawings.get(url)?.image.src ?? url)
+      ? [Math.max(el.offsetWidth / width, el.offsetHeight / height)]
+      : [];
+  });
+  const scale = Math.max(...covers) > 0 ? Math.max(...covers) : 1;
+  if (drawings.get(url)?.scale === scale) return false;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
+  if (!blob) return false;
+  const flat = new Image();
+  flat.src = URL.createObjectURL(blob);
+  await flat.decode();
+  drawings.set(url, { image: flat, scale });
+  return true;
+}
+
+// Draws the filtered pictures of a mounted scene, for its next mount. → whether any is new. One that
+// cannot be drawn stays SVG: slower, and the same picture.
+async function drawPictures(host: HTMLElement, { css }: Parsed): Promise<boolean> {
+  const urls = [...new Set(css.match(FILTERED))];
+  const drawn = await Promise.all(urls.map((url) => drawPicture(host, url).catch(() => false)));
+  return drawn.includes(true);
+}
+
 // Mounts the scene. Alpha drops only the scene's own background, so what is left is what was
 // drawn: inline and important, which no rule in the scene outranks.
 /** Draw a parsed scene into `host`'s shadow root. The design check mounts exactly what export does. */
 export function mount(host: HTMLElement, scene: Parsed, alpha: boolean) {
   if (scene.body.includes('data-glyph')) registerTypeProperty();
   const template = document.createElement('template');
-  template.innerHTML = `<style>:host { all: initial; display: block; }\n${scene.css}</style>${scene.body}`;
+  template.innerHTML = `<style>:host { all: initial; display: block; }\n${scene.css.replace(FILTERED, (url) => drawings.get(url)?.image.src ?? url)}</style>${scene.body}`;
   if (alpha)
     template.content
       .querySelector<HTMLElement>('.scene')
@@ -591,10 +636,24 @@ export function useStage(
     };
   }, []);
 
+  const remount = useEffectEvent(() => {
+    const mounted = stage();
+    if (!mounted || exporting.current) return;
+    mount(mounted.host, scene, alpha);
+    seek(mounted, now, scene.fps);
+  });
+
   useEffect(() => {
     const mounted = stage();
     if (!mounted || exporting.current) return;
     mount(mounted.host, scene, alpha);
+    let shown = true;
+    void drawPictures(mounted.host, scene).then((drawn) => {
+      if (drawn && shown) remount();
+    });
+    return () => {
+      shown = false;
+    };
   }, [scene, alpha, idle]);
 
   useEffect(() => {
@@ -612,6 +671,7 @@ export function useStage(
     setProgress(0);
     try {
       mount(mounted.host, scene, withAlpha);
+      if (await drawPictures(mounted.host, scene)) mount(mounted.host, scene, withAlpha);
       await document.fonts.ready;
       signal.throwIfAborted();
       return await renderMov(mounted, scene, withAlpha, setProgress, signal);
