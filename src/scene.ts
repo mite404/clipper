@@ -129,7 +129,7 @@ export const sceneProperties = new Set(
     'outline outline-color outline-style outline-width outline-offset border-image border-image-source border-image-slice ' +
     'border-image-width border-image-outset border-image-repeat text-shadow text-decoration text-decoration-color ' +
     'text-decoration-line text-decoration-style text-decoration-thickness text-underline-offset text-indent ' +
-    'text-overflow text-wrap overflow-wrap word-break word-spacing font-variant font-variation-settings font-feature-settings ' +
+    'text-overflow text-wrap text-wrap-style overflow-wrap word-break word-spacing font-variant font-variation-settings font-feature-settings ' +
     'perspective perspective-origin transform-box transform-style backface-visibility offset offset-path offset-distance offset-anchor offset-position offset-rotate ' +
     'mask mask-image mask-mode mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-type ' +
     'clip-rule fill-rule fill-opacity stroke-opacity stroke-miterlimit paint-order vector-effect shape-rendering ' +

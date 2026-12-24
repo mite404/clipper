@@ -622,6 +622,35 @@ test('a rising headline stays behind one fixed edge and lands whole', async ({ p
   expect(landed!.at(-1)).toBeLessThan(409);
 });
 
+test('wrapped text leaves no stray word, and nowrap still holds one line', async ({ page }) => {
+  const text = (id: string, style = {}) => ({
+    op: 'text',
+    id,
+    text: 'What the agent says it did',
+    left: 100,
+    top: id === 'text-heading' ? 100 : 400,
+    style: { 'font-size': '60px', 'line-height': '60px', width: '720px', ...style },
+  });
+  const operations = [
+    { op: 'stage', clear: true, seconds: 1 },
+    text('text-heading'),
+    text('text-label-1', { 'font-size': '50px', width: '300px', 'white-space': 'nowrap' }),
+  ];
+  const { error, html } = await author(page, 'operations', JSON.stringify({ operations }));
+  expect(error).toBe('');
+  await page.setContent(html);
+  const lines = (id: string) =>
+    page.locator(`#${id}`).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return Array.from(range.getClientRects(), ({ width }) => width);
+    });
+  const [first, last, ...more] = await lines('text-heading');
+  expect(more).toEqual([]);
+  expect(last! / first!).toBeGreaterThan(0.6);
+  expect(await lines('text-label-1')).toHaveLength(1);
+});
+
 test('ring slices meet on one circle, whatever share they take', async ({ page }) => {
   const slice = (n: number, from: number, to: number) => ({
     op: 'arc',

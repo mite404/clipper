@@ -516,8 +516,9 @@ function arc(html: string, { size, from, to, ends = 'flat', ...rest }: Args<'arc
 
 const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
   stage,
+  // Balanced lines, so no line holds one stray word.
   text: (html, { id, text, style = {}, ...at }) =>
-    addLayer(html, id, { ...style, ...placed(at) }, (doc) => {
+    addLayer(html, id, { 'text-wrap-style': 'balance', ...style, ...placed(at) }, (doc) => {
       const el = doc.createElement('p');
       el.textContent = text;
       return el;
