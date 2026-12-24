@@ -196,11 +196,9 @@ export function runScript(
   });
 }
 
-// Marbled colour and grain in one opaque drawing. Its grey shapes are heights: noise streaks and folds
-// them, a table turns each height into a colour, so edges become veins, and black stays calm for text.
-// It works in sRGB on opaque pixels because linearRGB or translucent layers band in dark colours, and
-// smooths the heights before colouring because the 8-bit folds would leave saw teeth.
-const BACKDROP = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Cfilter id='f' filterUnits='userSpaceOnUse' x='-500' y='-700' width='2920' height='2480' color-interpolation-filters='sRGB'%3E%3CfeGaussianBlur stdDeviation='46' result='h'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0011 .007' numOctaves='3' seed='12' result='t'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3CfeComposite in='h' operator='arithmetic' k1='1.9' k2='-0.2' k3='.1' k4='-.03' result='h'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0013 .002' numOctaves='2' seed='13' result='w'/%3E%3CfeDisplacementMap in='h' in2='w' scale='520' xChannelSelector='R' yChannelSelector='G' result='d'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.006 .009' numOctaves='2' seed='14' result='w'/%3E%3CfeDisplacementMap in='d' in2='w' scale='90' xChannelSelector='R' yChannelSelector='G' result='d'/%3E%3CfeGaussianBlur stdDeviation='6'/%3E%3CfeComponentTransfer result='k'%3E%3CfeFuncR type='table' tableValues='0.06 0.06 0.08 0.15 0.10 0.20 0.76 0.05 0.33 0.58 0.42 0.90 0.86 0.16 0.75 0.94'/%3E%3CfeFuncG type='table' tableValues='0.09 0.09 0.12 0.21 0.14 0.27 0.75 0.07 0.44 0.65 0.18 0.85 0.63 0.08 0.54 0.90'/%3E%3CfeFuncB type='table' tableValues='0.05 0.05 0.07 0.11 0.07 0.16 0.63 0.04 0.12 0.08 0.10 0.66 0.16 0.07 0.23 0.77'/%3E%3C/feComponentTransfer%3E%3CfeGaussianBlur in='k' stdDeviation='1.6' result='a'/%3E%3CfeGaussianBlur in='k' stdDeviation='9' result='b'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0014 .002' numOctaves='1' seed='12'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 -3.3' result='m'/%3E%3CfeComposite in='a' in2='m' operator='in' result='a'/%3E%3CfeMerge result='c'%3E%3CfeMergeNode in='b'/%3E%3CfeMergeNode in='a'/%3E%3C/feMerge%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.63 .71' numOctaves='2' seed='17' result='n'/%3E%3CfeDisplacementMap in='n' in2='n' scale='9' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeColorMatrix values='0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 1' result='n'/%3E%3CfeComposite in='c' in2='n' operator='arithmetic' k2='1' k3='.2' k4='-.1'/%3E%3C/filter%3E%3Cg filter='url(%23f)' transform='rotate(35 960 540)'%3E%3Cpath d='M-900-1100h3720v3280h-3720z'/%3E%3Cpath fill='rgb(250,250,250)' d='M-300 1300C60 1080 260 700 180-300L620-300C660 500 520 1000 400 1300z'/%3E%3Cpath fill='rgb(130,130,130)' d='M1420 300C1560 180 1740 200 1800 330C1700 430 1520 420 1420 300z'/%3E%3C/g%3E%3C/svg%3E")`;
+// Shapes and grain in one opaque drawing. Translucent layers, or a blur in SVG's default linearRGB,
+// round dark colours to visible bands. The grain bends itself, which hides its lattice.
+const BACKDROP = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3ClinearGradient id='g' x2='1' y2='1'%3E%3Cstop stop-color='%237f8a1c'/%3E%3Cstop offset='1' stop-color='%2355500f'/%3E%3C/linearGradient%3E%3Cfilter id='f' filterUnits='userSpaceOnUse' x='-200' y='-200' width='2320' height='1480' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0012 .003' numOctaves='2' seed='4' result='w'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='w' scale='260' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='38' result='c'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.63 .71' numOctaves='2' seed='17' result='n'/%3E%3CfeDisplacementMap in='n' in2='n' scale='9' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeColorMatrix values='0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 1' result='n'/%3E%3CfeComposite in='c' in2='n' operator='arithmetic' k2='1' k3='.2' k4='-.1'/%3E%3C/filter%3E%3Cg filter='url(%23f)'%3E%3Cpath fill='url(%23g)' d='M-500-500h2920v2080h-2920z'/%3E%3Cpath fill='%23dba02a' d='M-300 1300C60 1080 260 700 180-300L520-300C560 500 420 1000 300 1300z'/%3E%3Cpath fill='%23414a10' d='M1420 300C1560 180 1740 200 1800 330C1700 430 1520 420 1420 300z'/%3E%3C/g%3E%3C/svg%3E")`;
 
 const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
 visible frame through its exit, including while layers move and scale. The headline is the layer
@@ -223,25 +221,16 @@ Cards side by side share one look: never a dark card beside a light one. Put a l
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
 For an abstract backdrop, soft fields of colour, grain, mottling or paper texture, set one drawing as the
-background of the composition itself, or of a card with background-size: cover: marbled colour, like oil on
-water, with fine grain over it. Never build it from radial-gradients, translucent layers or a separate grain
-layer, which show bands of colour. The drawing below shows how. Its grey paths are heights, not colours: black
-is calm ground, and a lighter grey climbs through more colours, which run round the shape as veins. The three
-tableValues lists turn height into colour: the nth numbers of R, G and B, each from 0 to 1, make the nth
-colour, from lowest to highest. Change only these and keep the rest as it is, with < > and # still written
-as %3C %3E and %23:
-- The 16 colours. The first three are nearly one ground colour that contrasts with the text. The next three
-  are quiet tones just off it. The last ten are the show: every hue the request names plus its neighbours, at
-  least four hues in all, jumping between near-black, deep, vivid and pale so that veins show. End on pale.
-- The paths: 5 to 8 of your own, long and tapered, unequal, running off the frame. Loud ones, in greys from
-  140 to 255, together fill about half the frame. Keep them 200px or more clear of all text, because the
-  folds move edges. Quiet ones, in greys from 60 to 85, reach only the quiet tones: let them cross the
-  ground that is left, behind the text too, so that no large area is empty. A card crops the drawing's left
-  and right to its own shape: keep its loud paths in the half away from its title.
-- The angle in rotate, from -40 to 40, which turns the whole flow, paths included.
-- The first three seeds, any whole numbers.
-Its two paths and its colours only show the syntax: never reuse them. For a plain ground with grain, leave
-the grey paths out.
+background of the composition itself, or of a card with background-size: cover: blurred shapes with fine
+grain over them. Never build it from radial-gradients, translucent layers or a separate grain layer, which
+show bands of colour. The drawing below shows how. Keep its filter as it is, except for the first seed,
+which you pick from 1 to 99, and write every colour's # as %23. Its two shapes and its colours only show the
+syntax: never reuse them. Draw 5 to 8 of your own over two ground colours of the request. First choose one
+sweep for this slide, such as steep, level, falling, fanning from a corner or curling round the text, then
+make most shapes long and tapered along it, unequal in width, overlapping and running off the frame, with
+dark ones beside light ones and one or two small ones apart. Put the text over the calmest fields, and keep
+every field behind it clearly darker or lighter than the text. For a plain ground with grain, leave the
+shapes out.
 ${BACKDROP}
 Give left-aligned lines that share an edge exactly the same left. Clipper then moves the larger line out
 a few pixels so that their first letters look aligned; do not correct for that yourself.
