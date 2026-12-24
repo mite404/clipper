@@ -196,7 +196,9 @@ export function runScript(
   });
 }
 
-const GRAIN = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.37 0.41' numOctaves='2' seed='17' result='a'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.61 0.53' numOctaves='2' seed='43' result='b'/%3E%3CfeComposite in='a' in2='b' operator='arithmetic' k2='.5' k3='.5'/%3E%3CfeColorMatrix values='3.6 0 0 0 -1.3 3.6 0 0 0 -1.3 3.6 0 0 0 -1.3 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")`;
+// Shapes and grain in one opaque drawing. Translucent layers, or a blur in SVG's default linearRGB,
+// round dark colours to visible bands. The grain bends itself, which hides its lattice.
+const BACKDROP = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3ClinearGradient id='g' x2='1' y2='1'%3E%3Cstop stop-color='%237f8a1c'/%3E%3Cstop offset='1' stop-color='%2355500f'/%3E%3C/linearGradient%3E%3Cfilter id='f' filterUnits='userSpaceOnUse' x='-200' y='-200' width='2320' height='1480' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0012 .003' numOctaves='2' seed='4' result='w'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='w' scale='260' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='38' result='c'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.63 .71' numOctaves='2' seed='17' result='n'/%3E%3CfeDisplacementMap in='n' in2='n' scale='9' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeColorMatrix values='0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 1' result='n'/%3E%3CfeComposite in='c' in2='n' operator='arithmetic' k2='1' k3='.2' k4='-.1'/%3E%3C/filter%3E%3Cg filter='url(%23f)'%3E%3Cpath fill='url(%23g)' d='M-500-500h2920v2080h-2920z'/%3E%3Cpath fill='%23dba02a' d='M-300 1300C60 1080 260 700 180-300L520-300C560 500 420 1000 300 1300z'/%3E%3Cpath fill='%23414a10' d='M1420 300C1560 180 1740 200 1800 330C1700 430 1520 420 1420 300z'/%3E%3C/g%3E%3C/svg%3E")`;
 
 const RULES = `House style guide, as JSON. Clipper checks it on every exported frame, from a layer's first
 visible frame through its exit, including while layers move and scale. The headline is the layer
@@ -218,11 +220,18 @@ holds a single short word.
 Cards side by side share one look: never a dark card beside a light one. Put a label directly above
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
-For grain, mottling or paper texture use fine noise, never many small gradients, which read as dots or
-as nothing. Add a full-size shape- layer behind the text with mix-blend-mode soft-light, an opacity
-from 0.4 to 0.6 and exactly this background. Do not lower its baseFrequencies or scale it up: larger
-noise reads as a pattern of blobs.
-${GRAIN}
+For an abstract backdrop, soft fields of colour, grain, mottling or paper texture, set one drawing as the
+background of the composition itself, or of a card with background-size: cover: blurred shapes with fine
+grain over them. Never build it from radial-gradients, translucent layers or a separate grain layer, which
+show bands of colour. The drawing below shows how. Keep its filter as it is, except for the first seed,
+which you pick from 1 to 99, and write every colour's # as %23. Its two shapes and its colours only show the
+syntax: never reuse them. Draw 5 to 8 of your own over two ground colours of the request. First choose one
+sweep for this slide, such as steep, level, falling, fanning from a corner or curling round the text, then
+make most shapes long and tapered along it, unequal in width, overlapping and running off the frame, with
+dark ones beside light ones and one or two small ones apart. Put the text over the calmest fields, and keep
+every field behind it clearly darker or lighter than the text. For a plain ground with grain, leave the
+shapes out.
+${BACKDROP}
 Give left-aligned lines that share an edge exactly the same left. Clipper then moves the larger line out
 a few pixels so that their first letters look aligned; do not correct for that yourself.
 How you meet the guide is your choice.
