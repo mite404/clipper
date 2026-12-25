@@ -44,7 +44,6 @@
   },
   "trustedDependencies": [
     "esbuild",
-    "onnxruntime-node",
     "lefthook",
     "protobufjs",
   ],

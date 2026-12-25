@@ -10,10 +10,6 @@ permissions:
 
 env:
   STORYBOOK_DISABLE_TELEMETRY: '1'
-  # @huggingface/transformers pulls in onnxruntime-node, whose install downloads NVIDIA GPU
-  # libraries from api.nuget.org and failed a browser shard when that server was unreachable.
-  # Transcription runs in the browser on onnxruntime-web, and runners have no GPU, so skip it.
-  ONNXRUNTIME_NODE_INSTALL: skip
 
 jobs:
   quality:
