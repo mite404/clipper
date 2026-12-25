@@ -1036,7 +1036,6 @@ test('a script has no way out but the operations, and cannot run on', async ({ p
   for (const [code, message] of [
     ['fetch("https://example.com/leak")', 'fetch'],
     ['(() => {}).constructor("return self")()', ''],
-    ['while (true) {}', 'timed out'],
     ['for (;;) { try { layers(); } catch {} }', 'may make 600 calls'],
     [
       'write({ layer: "text-gone", text: "x" }); write({ layer: "text-caption", text: "x" });',
@@ -1055,23 +1054,42 @@ test('a script has no way out but the operations, and cannot run on', async ({ p
   expect(requests.filter((url) => url.includes('example.com'))).toEqual([]);
 });
 
-test('a script that blocks its worker is ended from outside', async ({ page }) => {
-  const error = await page.evaluate(async () => {
-    const { runScript, SCRIPT_LIMITS } = await import('/src/authoring.ts' as string);
-    // One regular expression runs on the host engine, past the interpreter's own deadline.
-    return runScript(
-      '',
-      '/^(a+)+$/.test("a".repeat(40) + "!")',
-      null,
-      new AbortController().signal,
-      {
-        ...SCRIPT_LIMITS,
-        wallMs: 3000,
-      },
-    ).then(
-      () => 'finished',
-      (reason: Error) => reason.message,
-    );
-  });
-  expect(error).toMatch(/^The script ran out of time\.\nHint: \S/);
+test('a script that runs on is ended from outside', async ({ page }) => {
+  // One regular expression runs on the host engine, where the interpreter cannot stop it.
+  for (const code of ['while (true) {}', '/^(a+)+$/.test("a".repeat(40) + "!")']) {
+    const error = await page.evaluate(async (code) => {
+      const { runScript, SCRIPT_LIMITS } = await import('/src/authoring.ts' as string);
+      const limits = { ...SCRIPT_LIMITS, wallMs: 3000 };
+      return runScript('', code, null, new AbortController().signal, limits).then(
+        () => 'finished',
+        (reason: Error) => reason.message,
+      );
+    }, code);
+    expect(error, code).toMatch(/^The script ran out of time\.\nHint: \S/);
+  }
+});
+
+test('a script can wait for a slow measurement and act on it', async ({ page }) => {
+  const { html, right } = await page.evaluate(async (from) => {
+    const [{ runScript, checkDraft }, { cleanScene }] = await Promise.all([
+      import('/src/authoring.ts' as string),
+      import('/src/scene-stage.ts' as string),
+    ]);
+    const start = cleanScene(from, [], '30');
+    let right = 0;
+    const measure = async (draft: string) => {
+      await new Promise((done) => setTimeout(done, 2500));
+      const read = await checkDraft(draft, start);
+      right = read.layers.find(({ layer }: { layer: string }) => layer === 'text-caption').box
+        .right;
+      return read;
+    };
+    const code = `const { layers } = await measure();
+      const { box } = layers.find(({ layer }) => layer === "text-caption");
+      text({ id: "text-note-1", text: "YoY", left: Math.round(box.right) + 30, top: 300 });`;
+    const { signal } = new AbortController();
+    return { html: (await runScript(start, code, measure, signal)) as string, right };
+  }, scene(''));
+  expect(right).toBeGreaterThan(100);
+  expect(html).toMatch(new RegExp(`#text-note-1 {[^}]*left: ${Math.round(right) + 30}px`));
 });

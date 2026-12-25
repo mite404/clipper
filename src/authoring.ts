@@ -45,9 +45,9 @@ type Draft = { html: string; layers: Layer[] };
 
 /** The first draft and this many repairs. A draft that still fails leaves the slide as it was. */
 const MAX_REPAIRS = 2;
-/** Bounds on one script: its own running time, its wall time, its calls and the scene it builds. */
+/** Bounds on one script: its time, waits for `measure` included, its calls and the scene it builds. */
 // fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
-export const SCRIPT_LIMITS = { activeMs: 2000, wallMs: 15_000, calls: 600, sceneBytes: 2_000_000 };
+export const SCRIPT_LIMITS = { wallMs: 15_000, calls: 600, sceneBytes: 2_000_000 };
 
 /** The route this page's `?authoring=` asks for, or JSON operations. */
 export const authoringRoute = (search: string): Route => {
@@ -192,7 +192,7 @@ export function runScript(
       );
     };
     const names = [...Object.keys(OPERATIONS), 'layers', 'measure'];
-    worker.postMessage({ start: { code: fenced(code), names, timeoutMs: limits.activeMs } });
+    worker.postMessage({ start: { code: fenced(code), names } });
   });
 }
 
@@ -275,9 +275,11 @@ ${RULES}`,
 Reply with one JavaScript program in a single \`\`\`js block and nothing else. Each operation is a global
 function that takes its arguments as one object: text({id: "text-heading", …}). Two more read back
 and must be awaited: await layers() returns the layers with their text, clip and keys, and
-await measure() returns style-guide findings with each text layer's size, bounds, overlaps and time
-on screen. Operations run in the order called. Use loops, functions and arithmetic for patterns and data. There is no DOM, network,
-storage or timer. The program is one edit: if it throws, or any operation is refused, nothing is kept.
+await measure() returns {findings, layers}, where each text layer reads {layer: "text-heading",
+box: {left, top, right, bottom}, size: [smallest, largest], visibleFrames, overlaps, leavesStage,
+wordsPerSecond}. Operations run in the order called. Use loops, functions and arithmetic for patterns
+and data. There is no DOM, network, storage or timer. The program is one edit: if it throws, or any
+operation is refused, nothing is kept.
 
 ${RULES}`,
 };
