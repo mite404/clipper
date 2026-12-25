@@ -17,13 +17,14 @@ import {
   type BubbleProbe,
   type Finding,
   type StyleGuide,
+  type Resting,
   type TextSample,
 } from './design-rules';
 
 type Box = { left: number; top: number; right: number; bottom: number };
 // Where the first letter of left-aligned text looks to start, and its layer's left margin.
 type Flush = { optical: number; margin: number };
-type Placed = TextSample & { box: Box; flush?: Flush };
+type Placed = TextSample & { box: Box; flush?: Flush; baseline?: number };
 type Font = TextSample['fonts'][number];
 /** What an author can read back about one text layer. */
 type LayerReading = {
@@ -33,6 +34,8 @@ type LayerReading = {
   size: [number, number];
   // Where the text sits on the last visible frame, in stage pixels.
   box: Box;
+  // Only for one upright line: where it stays longest, so an entrance is not its place.
+  rest?: Resting;
   // Only for left-aligned text.
   flush?: Flush;
   leavesStage: boolean;
@@ -221,6 +224,19 @@ function flushOf(
   };
 }
 
+// The font's baseline under one upright line. The text's box runs from the font's ascent to its
+// descent whichever letters it holds, so a y or g does not move this.
+function baselineOf({ el, range }: Run, style: CSSStyleDeclaration, box: Box, m?: DOMMatrix) {
+  const upright = m && !m.b && !m.c && m.a > 0 && m.d > 0;
+  if (!upright || el instanceof SVGElement || range.getClientRects().length !== 1) return;
+  pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const metrics = pen.measureText('x');
+  // Layout rounds both to whole pixels.
+  const ascent = Math.round(metrics.fontBoundingBoxAscent);
+  const descent = Math.round(metrics.fontBoundingBoxDescent);
+  return box.top + ((box.bottom - box.top) * ascent) / (ascent + descent);
+}
+
 type Run = { node: Text; el: Element; range: Range; layer: string; headline: boolean };
 
 // One text node on the held frame, or undefined while none of it can be seen.
@@ -253,6 +269,7 @@ function sampleRun(
     max: size * max,
     box,
     flush: flushOf(run, style, box.left, total),
+    baseline: baselineOf(run, style, box, total),
     // Only the headline's face is regulated.
     fonts: headline ? [fontOf(style, node.data)] : [],
     unverified: [
@@ -267,6 +284,8 @@ const merge = (a: Placed, b: Placed): Placed => ({
   min: Math.min(a.min, b.min),
   max: Math.max(a.max, b.max),
   box: union(a.box, b.box),
+  // Pieces of one line share a baseline; pieces that do not are more than one line.
+  baseline: Math.abs(a.baseline! - b.baseline!) < 1 ? a.baseline : undefined,
   fonts: [...new Set([...a.fonts, ...b.fonts])],
   unverified: [...new Set([...a.unverified, ...b.unverified])],
 });
@@ -426,6 +445,18 @@ const overlapping = ({ layer, box }: Placed, samples: Placed[]) =>
     .filter((other) => other.layer !== layer && hasArea(intersect(box, other.box)))
     .map((other) => other.layer);
 
+// Where a layer stays longest.
+function restOf(samples: Placed[]): Resting | undefined {
+  const places = new Map<number, Placed[]>(); // baseline → the samples there
+  for (const sample of samples)
+    if (sample.baseline !== undefined) {
+      const at = Math.round(sample.baseline);
+      places.set(at, [...(places.get(at) ?? []), sample]);
+    }
+  const still = [...places.values()].sort((a, b) => b.length - a.length)[0]?.at(-1);
+  return still && { baseline: still.baseline!, size: still.max, box: still.box };
+}
+
 // What an author can read back, from each layer's visible frames.
 function readings(frames: Placed[][], fps: number, words: Map<string, number>): LayerReading[] {
   const seen = new Map<string, { frame: number; sample: Placed; samples: Placed[] }[]>();
@@ -445,6 +476,7 @@ function readings(frames: Placed[][], fps: number, words: Map<string, number>): 
         Math.max(...shown.map(({ sample }) => sample.max)),
       ],
       box,
+      rest: restOf(shown.map(({ sample }) => sample)),
       flush,
       leavesStage: leaves(box),
       wordsPerSecond: (words.get(layer)! * fps) / shown.length,

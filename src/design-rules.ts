@@ -41,7 +41,10 @@ export const StyleGuide = z.strictObject({
     message: z.array(z.string().min(1)),
   }),
   typography: z.strictObject({ headline: typography }),
-  text: z.strictObject({ unobstructed: z.strictObject({ severity }) }),
+  text: z.strictObject({
+    unobstructed: z.strictObject({ severity }),
+    sharedBaseline: z.strictObject({ severity }),
+  }),
   shapes: z.strictObject({ oneSidedBorder: z.strictObject({ severity }) }),
   relationships: z.array(z.union([headlineSize, bubbleSize])),
 });
@@ -75,6 +78,11 @@ export type Obstruction = {
   share: number;
 };
 
+type Box = { left: number; top: number; right: number; bottom: number };
+/** Where one line of upright text rests, in stage pixels. `baseline` is the font's, not the ink's. */
+export type Resting = { baseline: number; size: number; box: Box };
+type RestingLayer = { layer: string; visibleFrames: [number, number]; rest?: Resting };
+
 /** A rule that failed or could not be checked, over the frames it applies to. */
 export type Finding = {
   rule:
@@ -83,6 +91,7 @@ export type Finding = {
     | 'headlinePresent'
     | 'messageBubbles'
     | 'oneSidedBorder'
+    | 'sharedBaseline'
     | 'textUnobstructed'
     | 'layerName';
   kind: 'violation' | 'unverified';
@@ -318,6 +327,76 @@ export const obstructionFindings = (
         ? `Move ${layer} or ${by} so they do not overlap, or draw ${layer} after ${by}.`
         : `Move ${by} above or below the words, or end it before them. For words meant to be struck out, set text-decoration: line-through on ${layer}.`,
   }));
+
+// Lines set to whole pixels at two sizes can miss each other by this much and still look level.
+const LEVEL_PX = 2;
+
+// One layer's line before and after an edit.
+type EditedLine = {
+  layer: string;
+  was: Resting;
+  is: Resting;
+  shownBefore: [number, number];
+  shown: [number, number];
+};
+
+const shared = (a: [number, number], b: [number, number]): [number, number] => [
+  Math.max(a[0], b[0]),
+  Math.min(a[1], b[1]),
+];
+const meet = (frames: [number, number]) => frames[0] <= frames[1];
+
+// Two lines read as one: beside each other, no further apart than the larger one's type size.
+const beside = (a: Resting, b: Resting) =>
+  Math.max(a.box.left, b.box.left) - Math.min(a.box.right, b.box.right) <=
+    Math.max(a.size, b.size) &&
+  Math.min(a.box.bottom, b.box.bottom) > Math.max(a.box.top, b.box.top);
+const level = (a: Resting, b: Resting) => Math.abs(a.baseline - b.baseline) <= LEVEL_PX;
+const resized = ({ was, is }: EditedLine) => Math.abs(was.size - is.size) > EQUAL_PX;
+
+const paired = (a: EditedLine, b: EditedLine) =>
+  meet(shared(a.shownBefore, b.shownBefore)) && beside(a.was, b.was) && level(a.was, b.was);
+const parted = (a: EditedLine, b: EditedLine) =>
+  meet(shared(a.shown, b.shown)) && beside(a.is, b.is) && !level(a.is, b.is);
+
+function editedLines(before: RestingLayer[], after: RestingLayer[]): EditedLine[] {
+  const now = new Map(after.map((reading) => [reading.layer, reading]));
+  return before.flatMap(({ layer, visibleFrames: shownBefore, rest: was }) => {
+    const next = now.get(layer);
+    return was && next?.rest
+      ? [{ layer, was, is: next.rest, shownBefore, shown: next.visibleFrames }]
+      : [];
+  });
+}
+
+/**
+ * Reports text that stood on one baseline with the text beside it until this edit resized it. Moving
+ * a line without resizing it is a choice, so that passes, and the two are not held together again.
+ */
+export function baselineFindings(
+  guide: StyleGuide,
+  before: RestingLayer[],
+  after: RestingLayer[],
+): Finding[] {
+  const lines = editedLines(before, after);
+  const pairs = lines.flatMap((a, i) => lines.slice(i + 1).map((b) => [a, b] as const));
+  return pairs
+    .filter(([a, b]) => paired(a, b) && parted(a, b) && (resized(a) || resized(b)))
+    .map(([a, b]) => {
+      const [line, other] = resized(a) ? [a, b] : [b, a];
+      const shift = Math.round(other.is.baseline - line.is.baseline);
+      return {
+        rule: 'sharedBaseline',
+        kind: 'violation',
+        severity: guide.text.sharedBaseline.severity,
+        layers: [line.layer, other.layer],
+        frames: [shared(a.shown, b.shown)],
+        expected: `${line.layer} on the same baseline as ${other.layer}, as before the edit`,
+        measured: `baselines at ${px(line.is.baseline)} and ${px(other.is.baseline)}`,
+        hint: `Add ${shift} to the top of ${line.layer}, and to the top in each of its position keys. Compare baselines, not the bottoms of boxes or of letters such as y, g and p.`,
+      };
+    });
+}
 
 /** Whether a composition may be kept: warnings are reported but do not block. */
 export const passes = (findings: Finding[]) => findings.every((f) => f.severity !== 'error');

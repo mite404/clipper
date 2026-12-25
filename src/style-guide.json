@@ -10,7 +10,8 @@
     }
   },
   "text": {
-    "unobstructed": { "severity": "error" }
+    "unobstructed": { "severity": "error" },
+    "sharedBaseline": { "severity": "error" }
   },
   "shapes": {
     "oneSidedBorder": { "severity": "warning" }

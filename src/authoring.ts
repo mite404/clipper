@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { complete, errorMessage } from './agent';
 import {
   HOUSE_GUIDE,
+  baselineFindings,
   describeFindings,
   passes,
   refusal,
@@ -223,6 +224,7 @@ move a neighbour only if there is no room. Do this even when asked to leave ever
 A number and the unit or short label beside it stand on one baseline, whatever their sizes. In Inter
 the first baseline is top + font-size x (line-height / 2 + 0.364). When you resize or move the number,
 set its top so that its baseline meets the label's again, even if an earlier edit had parted them.
+Line text up by the font's baseline, never by the bottom of a box or of letters such as y, g and p.
 Cards side by side share one look: never a dark card beside a light one. Put a label directly above
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
@@ -412,7 +414,8 @@ function excuseOld(findings: Finding[], draft: string, original: string, old: Fi
 
 /**
  * Check a draft's layer names and timeline labels, then its look against the guide, keeping the
- * original's headline as the headline. A fault the original already had is only a warning.
+ * original's headline as the headline and its lines of text on the baselines they shared. A fault
+ * the original already had is only a warning.
  */
 export const checkDraft = async (
   draft: string,
@@ -428,17 +431,14 @@ export const checkDraft = async (
       .map((layer) => layer.uid),
     signal,
   );
+  const before = await measureScene(original, guide, [], signal);
   const names = nameFindings(draft, original, measured.frames);
   const labels = labelFindings(draft, original, measured.frames);
   const look = passes(measured.findings)
     ? measured.findings
-    : excuseOld(
-        measured.findings,
-        draft,
-        original,
-        (await measureScene(original, guide, [], signal)).findings,
-      );
-  return { ...measured, findings: [...names, ...labels, ...look] };
+    : excuseOld(measured.findings, draft, original, before.findings);
+  const level = baselineFindings(guide, before.layers, measured.layers);
+  return { ...measured, findings: [...names, ...labels, ...level, ...look] };
 };
 
 // The declarations and selectors the scene format refuses. The editor's own message says only that

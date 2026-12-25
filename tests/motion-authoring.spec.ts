@@ -2,7 +2,12 @@ import { expect, test, type Page } from '@playwright/test';
 
 // The style-guide check and the authoring operations, run in the browser that draws the scenes.
 // Whole journeys through the prompt box are in infographics.spec.ts.
-test.use({ channel: 'chromium', launchOptions: { executablePath: process.env.CHROME_PATH } });
+// Some checks count pixels in a screenshot, so one is one stage pixel whatever the runner captures at.
+test.use({
+  channel: 'chromium',
+  launchOptions: { executablePath: process.env.CHROME_PATH },
+  deviceScaleFactor: 1,
+});
 
 type Box = { left: number; right: number; width: number; height: number };
 type Finding = {
@@ -12,6 +17,7 @@ type Finding = {
   layers: string[];
   frames: [number, number][];
   measured: string;
+  hint: string;
 };
 
 test.beforeEach(({ page }) => page.goto('/'));
@@ -280,6 +286,76 @@ test('style guide: an edit is excused only for what its layers already got wrong
   expect(severities.recoloured).toEqual(['warning text-caption']);
   expect(severities.added).toContain('error text-label-1');
   expect(severities.rebuilt).toEqual(['error text-caption']);
+});
+
+// A big line with a smaller one beside it, each at a size with its font baseline at a height.
+const BASELINE = 0.8636; // Inter's at line-height 1, as a share of the type size
+const pair = (
+  words: [string, string],
+  sizes: [number, number],
+  baselines: [number, number],
+  more = '',
+) => {
+  const at = (id: string, i: 0 | 1, x: string) =>
+    `#${id} { position: absolute; margin: 0; ${x}; white-space: nowrap; line-height: 1;
+       font-size: ${sizes[i]}px; top: ${(baselines[i] - BASELINE * sizes[i]).toFixed(1)}px; }`;
+  return scene(
+    `${at('text-stat-1', 0, 'right: 920px')} ${at('text-note-1', 1, 'left: 1030px')} ${more}`,
+    `<p id="text-stat-1">${words[0]}</p><p id="text-note-1">${words[1]}</p>`,
+  );
+};
+
+test('shared baseline: resizing text keeps it level with the text beside it', async ({ page }) => {
+  const parted = async (from: string, to: string) =>
+    page.evaluate(
+      async ([from, to]) => {
+        const [{ checkDraft }, { cleanScene }] = await Promise.all([
+          import('/src/authoring.ts' as string),
+          import('/src/scene-stage.ts' as string),
+        ]);
+        const [original, draft] = [from, to].map((html) => cleanScene(html, [], '30'));
+        return ((await checkDraft(draft, original)).findings as Finding[])
+          .filter((f) => f.rule === 'sharedBaseline')
+          .map((f) => ({
+            layer: `${f.severity} ${f.layers[0]}`,
+            shift: Number(/^Add (-?\d+)/.exec(f.hint)?.[1]),
+          }));
+      },
+      [from, to] as const,
+    );
+  // Descenders in either line, both or neither: only the fonts' baselines count.
+  for (const words of [
+    ['500%', 'YoY'],
+    ['500%', 'gypsy'],
+    ['gypsy', '500'],
+    ['Typing', 'per day'],
+  ] as [string, string][]) {
+    const start = pair(words, [200, 60], [400, 400]);
+    expect(await parted(start, pair(words, [240, 60], [400, 400])), words.join()).toEqual([]);
+    // Each fault says how far to move the resized line, and moving it that far makes it level.
+    const [number, ...more] = await parted(start, pair(words, [240, 60], [434, 400]));
+    expect(number?.layer, words.join()).toBe('error text-stat-1');
+    expect(more).toEqual([]);
+    expect(await parted(start, pair(words, [240, 60], [434 + number!.shift, 400]))).toEqual([]);
+    const [unit] = await parted(start, pair(words, [200, 90], [400, 394]));
+    expect(unit?.layer, words.join()).toBe('error text-note-1');
+    expect(await parted(start, pair(words, [200, 90], [400, 394 + unit!.shift]))).toEqual([]);
+  }
+  const words: [string, string] = ['500%', 'gypsy'];
+  const start = pair(words, [200, 60], [400, 400]);
+  // Level by the bottoms of the drawn letters, so not by the baseline.
+  expect(await parted(start, pair(words, [240, 60], [414, 400]))).toHaveLength(1);
+  // A whole-pixel miss passes.
+  expect(await parted(start, pair(words, [240, 60], [401, 400]))).toEqual([]);
+  // Moving a line on purpose is not a fault, and lines parted that way are left alone.
+  const moved = pair(words, [200, 60], [400, 440]);
+  expect(await parted(start, moved)).toEqual([]);
+  expect(await parted(moved, pair(words, [240, 60], [400, 440]))).toEqual([]);
+  // An entrance is not where a line rests.
+  const rising =
+    '#text-stat-1 { animation: rise 1s both; } @keyframes rise { from { translate: 0 90px; } }';
+  expect(await parted(start, pair(words, [240, 60], [400, 400], rising))).toEqual([]);
+  expect(await parted(start, pair(words, [240, 60], [434, 400], rising))).toHaveLength(1);
 });
 
 const COLOURS = ['#f6f5f3', '#8bbff5', '#4faf62', '#e8ad73', '#ffffff'];
