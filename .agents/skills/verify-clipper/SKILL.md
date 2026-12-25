@@ -2,8 +2,8 @@
 name: verify-clipper
 description: >-
   Drives Clipper's browser editor and Storybook. Use after timeline, media, playback, crop, zoom,
-  cursor, frame copy, tooltip, project save/reopen, video export, Infographics keyframes, animation
-  curves, floating preview, or editor UI changes.
+  cursor, frame copy, tooltip, project save/reopen, video export, Infographics keyframes, slide
+  prompts, style-guide rules, animation curves, floating preview, or editor UI changes.
 ---
 
 # Verify Clipper
@@ -111,13 +111,16 @@ playback, and Mediabunny decoding. No media APIs are mocked.
 .agents/skills/verify-clipper/scripts/verify.mjs delivery
 .agents/skills/verify-clipper/scripts/verify.mjs export
 .agents/skills/verify-clipper/scripts/verify.mjs slides
+.agents/skills/verify-clipper/scripts/verify.mjs authoring
 .agents/skills/verify-clipper/scripts/verify.mjs storybook
 .agents/skills/verify-clipper/scripts/verify.mjs performance
 .agents/skills/verify-clipper/scripts/verify.mjs all
 ```
 
 For Infographics or the mobile player, run `slides` with an HTML-in-Canvas capable Chromium. See
-[Slide authoring](features/slides.md) for the keyframe, export and gesture checks.
+[Slide authoring](features/slides.md) for the keyframe, export and gesture checks. After changing a
+slide prompt, operation or style-guide rule, run `authoring`, then see the rule refuse a reply in
+the running app with `scripts/slide-prompt.sh`, as [Slide prompts](features/slide-prompts.md) shows.
 
 `editor` runs editor, transport-end, transport-lifecycle and refinement specs. The other names
 select feature specs or titles in `scripts/verify.mjs`. `all` discovers every spec, preserving the
@@ -178,6 +181,11 @@ Browser subdirectories contain traces and final screenshots. No project records 
 encoder that never exits would hold a test's browser context open past its timeout. Performance also
 omits traces to avoid measurement overhead. Editor captures use 2x; the performance project uses 1x.
 Open a trace with `node node_modules/@playwright/test/cli.js show-trace <path-to-trace.zip>`.
+
+Judge motion only from a clip played at real-time 1x. For a slide, record it with
+`scripts/record-slide.sh <clip.mp4>`, which times the play and refuses a clip that is off by more
+than about 5%, leaving it named `.not-1x`. Never speed up, slow down or loop a clip to report on it.
+The 2x in these captures is pixel density, not speed.
 
 Inspect screenshots and clips before reporting visual quality. A capture without inspection is not
 visual verification. Report every mapped feature as verified, failed, or skipped. Exit 0 means the

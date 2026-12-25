@@ -22,6 +22,8 @@ after shared editor, timeline, composition, or media changes.
 - [Shared library](shared-library.md) covers Storybook and worst-case layouts.
 - [Slide authoring](slides.md) covers the Infographics workspace and mobile preview in this
   checkout. A local pass does not establish delivery on `main`.
+- [Slide prompts and the style guide](slide-prompts.md) covers prompts to slides, the checks every
+  draft meets, and driving the prompt box by hand. Pending: on `experiment/motion-authoring` only.
 
 ## Delivered and pending
 
@@ -86,7 +88,10 @@ journeys cannot accidentally target a stale shared preview.
   page its preview link opens, built fresh into the run's own directory.
 - `performance` builds production code and repeats the responsiveness assertions five times.
 - `slides` runs `scene-keyframes`, `scene-entrance`, `scene-timeline-zoom`, `infographics`,
-  `reference-editor` and `mobile-preview`. Only the host-revision fixture needs the dev server.
+  `reference-editor`, `mobile-preview` and `motion-authoring`. The host-revision fixture and
+  `motion-authoring` need the dev server.
+- `authoring` runs `motion-authoring` alone, the narrow check while changing a slide rule or
+  operation.
 - `all` builds every preview, including the post page, and discovers the entire existing suite,
   including new spec files. It is the only command that runs these specs: `controls.spec.ts`,
   `cursor.spec.ts`, `cursor-render.spec.ts`, `cursor-shapes.spec.ts`, `cursor-rotation.spec.ts`,

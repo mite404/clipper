@@ -63,6 +63,7 @@ test('CI and isolated projects send UI journeys to production and source fixture
       'cursor-speeds',
       'frame-image',
       'masks',
+      'motion-authoring',
     ];
     const visit = (suite) => {
       for (const spec of suite.specs || []) {
