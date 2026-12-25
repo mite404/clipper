@@ -797,15 +797,20 @@ test('a drawn line ends round past its box unless it asks for flat ends', async 
     { op: 'stage', clear: true, seconds: 1, background: '#000000' },
     line(1),
     line(2, { ends: 'flat' }),
-    line(3),
-    { op: 'style', layer: 'line-arrow-3', style: { 'stroke-linecap': 'butt' } },
+    line(3, { thickness: 20 }),
+    {
+      op: 'style',
+      layer: 'line-arrow-3',
+      style: { 'stroke-linecap': 'butt', 'stroke-width': '40px' },
+    },
     draw('line-arrow-1'),
     draw('line-arrow-2'),
   ];
   const { error, html } = await author(page, 'operations', JSON.stringify({ operations }));
   expect(error).toBe('');
 
-  // Where each line starts and stops across its middle row, at one moment.
+  // Where each line starts and stops across one row, at one moment. The third row is one only the
+  // thicker line reaches.
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.setContent(html);
   await page.addStyleTag({ content: 'body { margin: 0; }' });
@@ -823,7 +828,7 @@ test('a drawn line ends round past its box unless it asks for flat ends', async 
       await image.decode();
       const canvas = new OffscreenCanvas(1920, 1080).getContext('2d')!;
       canvas.drawImage(image, 0, 0);
-      return [220, 420, 620].map((y) => {
+      return [220, 420, 605].map((y) => {
         const { data } = canvas.getImageData(0, y, 1920, 1);
         const lit = [...Array(1920).keys()].filter((x) => data[x * 4]! > 127);
         return lit.length ? [lit[0], lit.at(-1)! + 1] : [];

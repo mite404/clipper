@@ -51,7 +51,7 @@ const STYLES = [
   ...['border-top', 'border-right', 'border-bottom', 'border-left', 'text-shadow'],
   ...['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'mix-blend-mode'],
   ...['background-size', 'background-position', 'background-repeat', 'mask-image'],
-  ...['stroke-linecap', 'stroke-linejoin', 'text-decoration'],
+  ...['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'text-decoration'],
 ] as const;
 const styles = z.partialRecord(z.enum(STYLES), css, {
   // Zod's types leave out this code, which is what a record of listed keys reports.
@@ -149,7 +149,11 @@ export const OPERATIONS = {
   write: z
     .strictObject({ layer, text: z.string().min(1).max(500) })
     .describe("Replace a text layer's words."),
-  style: z.strictObject({ layer, style: styles }).describe("Change a layer's resting CSS."),
+  style: z
+    .strictObject({ layer, style: styles })
+    .describe(
+      "Change a layer's resting CSS. A line keeps its shape and takes color and stroke-width.",
+    ),
   animate: z
     .strictObject({
       layer,
@@ -552,21 +556,26 @@ const RUN: { [K in OperationName]: (html: string, args: Args<K>) => string } = {
     addLayer(html, id, { ...style, ...sized(at) }, (doc) => doc.createElement('div')),
   line: (html, { id, path, color, thickness, ends = 'round', fill = 'none', ...at }) =>
     // Visible overflow keeps the box from cutting an end that reaches past it.
-    addLayer(html, id, { ...sized(at), color, overflow: 'visible', ...ENDS[ends] }, (doc) => {
-      const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
-      const drawn = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-      for (const [name, value] of Object.entries({
-        d: path,
-        pathLength: '1',
-        fill,
-        stroke: 'currentColor',
-      }))
-        drawn.setAttribute(name, value);
-      drawn.setAttribute('style', `stroke-width: ${thickness}px`);
-      svg.append(drawn);
-      return svg;
-    }),
+    // The thickness is the layer's own, so style can change it later.
+    addLayer(
+      html,
+      id,
+      { ...sized(at), color, 'stroke-width': `${thickness}px`, overflow: 'visible', ...ENDS[ends] },
+      (doc) => {
+        const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
+        const drawn = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+        for (const [name, value] of Object.entries({
+          d: path,
+          pathLength: '1',
+          fill,
+          stroke: 'currentColor',
+        }))
+          drawn.setAttribute(name, value);
+        svg.append(drawn);
+        return svg;
+      },
+    ),
   arc,
   write: (html, { layer: id, text }) => {
     find(html, id);
