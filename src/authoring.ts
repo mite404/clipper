@@ -220,6 +220,9 @@ holds a single short word.
 When an edit makes a layer bigger or its words longer, work out how wide and tall it becomes, and keep
 its gap to every neighbour and to the frame's edges. Move the layer that grew, with its position keys;
 move a neighbour only if there is no room. Do this even when asked to leave everything else as it is.
+A number and the unit or short label beside it stand on one baseline, whatever their sizes. In Inter
+the first baseline is top + font-size x (line-height / 2 + 0.364). When you resize or move the number,
+set its top so that its baseline meets the label's again, even if an earlier edit had parted them.
 Cards side by side share one look: never a dark card beside a light one. Put a label directly above
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
