@@ -1,5 +1,6 @@
 // Pinned downloads for the fetch scripts: bytes are used only when their SHA-256 is the expected one.
 import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -10,9 +11,17 @@ export function pinned(bytes, expected, file) {
   return bytes;
 }
 
+// Waits between tries when a host is briefly unavailable, as GitHub is when many runners ask at once.
+const WAITS = [2, 5, 10, 20]; // seconds
+
 // The bytes at `url`, downloaded and checked against their pinned hash.
 export async function download(url, expected, file) {
-  const response = await fetch(url);
+  let response = await fetch(url);
+  for (const seconds of WAITS) {
+    if (response.status < 500 && response.status !== 429) break;
+    await sleep(seconds * 1000);
+    response = await fetch(url);
+  }
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return pinned(Buffer.from(await response.arrayBuffer()), expected, file);
 }
