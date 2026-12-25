@@ -18,6 +18,18 @@ const layerOf = (el: Element) => el.closest('[id]')?.id ?? el.localName;
 // A line fainter than this against what it crosses is a gridline the words read over.
 const VISIBLE_CONTRAST = 1.5;
 
+// An element's paint stays the same while a frame is held, and a style that embeds a photo is slow to
+// read, so each is read once a frame. `obstructions` empties these when it is done.
+const reads: Map<Element, unknown>[] = [];
+function oncePerFrame<T>(read: (el: Element) => T) {
+  const seen = new Map<Element, T>();
+  reads.push(seen);
+  return (el: Element): T => {
+    if (!seen.has(el)) seen.set(el, read(el));
+    return seen.get(el)!;
+  };
+}
+
 type Rgba = [number, number, number, number];
 const rgba = (colour: string): Rgba | undefined => {
   const parts = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(colour);
@@ -33,11 +45,11 @@ const luminance = (rgb: number[]) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-function flatColour(el: Element) {
+const flatColour = oncePerFrame((el) => {
   const style = getComputedStyle(el);
   if (el instanceof SVGElement) return rgba(style.stroke === 'none' ? style.fill : style.stroke);
   return style.backgroundImage === 'none' ? rgba(style.backgroundColor) : undefined;
-}
+});
 
 // Whether a line stands out from what is behind it. Over a picture or gradient it is taken to.
 function standsOut(line: Element, behind: Element | undefined) {
@@ -58,7 +70,7 @@ const opacityOf = (el: Element | null): number =>
   el ? Number(getComputedStyle(el).opacity) * opacityOf(el.parentElement) : 1;
 
 // How solidly an element paints the point it was found at, from 0 to 1.
-function solidity(el: Element) {
+const solidity = oncePerFrame((el) => {
   const style = getComputedStyle(el);
   // The browser reports a drawing's shape only where its stroke or fill is.
   if (el instanceof SVGElement) return el.localName === 'svg' ? 0 : opacityOf(el);
@@ -69,7 +81,7 @@ function solidity(el: Element) {
   const gradient = alphasIn(style.backgroundImage);
   const layers = [...alphasIn(style.backgroundColor), gradient.length ? Math.min(...gradient) : 0];
   return Math.max(image, ...layers) * opacityOf(el);
-}
+});
 
 type Box = { x: number; y: number; width: number; height: number };
 type Painter = { el: Element; box: Box };
@@ -205,6 +217,7 @@ export function obstructions(host: HTMLElement, runs: Words[]): Obstruction[] {
       if (obstruction) found.set(line.layer, obstruction);
     }
   } finally {
+    for (const seen of reads) seen.clear();
     host.inert = true;
     Object.assign(host.style, { left, top, pointerEvents });
   }
