@@ -423,44 +423,9 @@ export function fontsIn(scene: string): SceneFont[] {
 
 // The vocabulary's layer ids as patterns: "shape-box-N" → shape-box-1, shape-box-2, …
 const LAYER_IDS = VOCABULARY.layers.map(({ id }) => new RegExp(`^${id.replace('-N', '-\\d+')}$`));
-const MOTIONS = new Set(VOCABULARY.motions.map(({ name }) => name));
-
-// Every layer in a scene file and the kind it is: an <svg> is a line, an element that holds words
-// is text, anything else is a shape.
-// ponytail: read as text up to the element's first close tag, so a layer nested inside a layer of
-// the same tag is cut short. Read the DOM instead if scenes start nesting layers.
-function layersIn(scene: string) {
-  const open = /<([\w-]+)\b[^>]*?\sid\s*=\s*["']([^"']+)["'][^>]*>/g;
-  return [...scene.matchAll(open)].map((found) => {
-    const [tag, id] = [found[1] ?? '', found[2] ?? ''];
-    const inner = scene.slice(found.index + found[0].length).split(`</${tag}>`)[0] ?? '';
-    const words = inner.replace(/<[^>]*>/g, '').trim(); // → what a viewer reads in the layer
-    return { id, kind: tag === 'svg' ? 'line' : words ? 'text' : 'shape' };
-  });
-}
 
 /** Whether the shared vocabulary lists this layer id. */
 export const inVocabulary = (id: string) => LAYER_IDS.some((pattern) => pattern.test(id));
-
-/**
- * The layers in a scene file whose id starts with another kind than the layer is, such as a text
- * layer named `shape-…`. A layer's id starts with its kind: `text-`, `shape-` or `line-`.
- */
-export const misnamed = (scene: string): string[] =>
-  layersIn(scene)
-    .filter(({ id, kind }) => !id.startsWith(`${kind}-`))
-    .map(({ id }) => id);
-
-/** The layer ids and keyframe names in a scene file that the shared vocabulary does not list. */
-export function offVocabulary(scene: string): string[] {
-  const motions = [...masked(scene).matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1] ?? '');
-  return [
-    ...layersIn(scene)
-      .map(({ id }) => id)
-      .filter((id) => !inVocabulary(id)),
-    ...motions.filter((name) => !MOTIONS.has(name)),
-  ];
-}
 
 /**
  * What the model is told when a prompt session opens: the file's conventions, which the inspector

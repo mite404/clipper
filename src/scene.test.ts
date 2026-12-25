@@ -7,9 +7,8 @@ import {
   getRule,
   getText,
   getTiming,
+  inVocabulary,
   localCss,
-  misnamed,
-  offVocabulary,
   SCENE_PROMPT,
   sceneFromReply,
   setDecl,
@@ -230,22 +229,14 @@ describe('scene text a model might write', () => {
     expect(setText(scene, 'line-arrow-1', 'x')).toBe(scene);
   });
 
-  it('names every layer by its kind, and finds the names the vocabulary does not list', () => {
-    expect(misnamed(scene)).toEqual([]);
-    expect(offVocabulary(scene)).toEqual([]);
-    // A layer that holds words is text, whatever it is called; an empty one is a shape.
-    const boxed = scene
-      .replaceAll('text-step-2', 'shape-box-9')
-      .replaceAll('shape-box-3', 'text-box-3')
-      .replaceAll('line-arrow-1', 'shape-arrow-1');
-    expect(misnamed(boxed)).toEqual(['shape-arrow-1', 'shape-box-9', 'text-box-3']);
-    const odd = scene
-      .replaceAll('text-label-2', 'text-label-two') // a numbered entry needs a number
-      .replaceAll('text-kicker', 'text-kicker-1') // a single entry takes none
-      .replaceAll('text-badge-3', 'text-price-3') // a new word is right by kind, and not listed
-      .replace('@keyframes pop', '@keyframes zoom');
-    expect(misnamed(odd)).toEqual([]);
-    expect(offVocabulary(odd)).toEqual(['text-kicker-1', 'text-label-two', 'text-price-3', 'zoom']);
+  it('lists a layer id as the vocabulary writes it', () => {
+    expect(['text-kicker', 'text-label-2', 'shape-box-12'].map(inVocabulary)).toEqual(
+      Array(3).fill(true),
+    );
+    // A numbered entry needs a number, and a single entry takes none.
+    expect(['text-kicker-1', 'text-label-two', 'text-price-3'].map(inVocabulary)).toEqual(
+      Array(3).fill(false),
+    );
     expect(SCENE_PROMPT).toContain('"id":"text-badge-N"'); // the session opener carries the file
   });
 

@@ -49,10 +49,10 @@ const MAX_REPAIRS = 2;
 // fallow-ignore-next-line unused-export -- tests/motion-authoring.spec.ts loads it in the page
 export const SCRIPT_LIMITS = { activeMs: 2000, wallMs: 15_000, calls: 600, sceneBytes: 2_000_000 };
 
-/** The route this page's `?authoring=` asks for; undefined leaves the prompt box as it ships. */
-export const experimentRoute = (search: string) => {
+/** The route this page's `?authoring=` asks for, or JSON operations. */
+export const authoringRoute = (search: string): Route => {
   const asked = new URLSearchParams(search).get('authoring');
-  return ROUTES.find((route) => route === asked);
+  return ROUTES.find((route) => route === asked) ?? 'operations';
 };
 
 const Reply = z.strictObject({
@@ -220,6 +220,8 @@ holds a single short word.
 Cards side by side share one look: never a dark card beside a light one. Put a label directly above
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
+Give light translucent text over colour or a picture mix-blend-mode: plus-lighter, which keeps it bright.
+Never give text overlay or soft-light, which sink it into what is behind. Leave dark text unblended.
 For an abstract backdrop, soft fields of colour, grain, mottling or paper texture, set one drawing as the
 background of the composition itself, or of a card with background-size: cover: blurred shapes with fine
 grain over them. Never build it from radial-gradients, translucent layers or a separate grain layer, which
@@ -384,9 +386,25 @@ function nameFindings(draft: string, original: string, frames: number): Finding[
     }));
 }
 
+// The findings, with those the original already had as warnings: an edit must not have to redesign a
+// slide that never met the guide. New layers get no such pass, so neither does a new composition.
+// ponytail: an old fault on the same layers may get worse; compare the measurements if that shows up.
+function excuseOld(findings: Finding[], draft: string, original: string, old: Finding[]) {
+  const uids = new Map(parseScene(original).layers.map(({ id, uid }) => [id, uid]));
+  const kept = new Set(
+    parseScene(draft).layers.flatMap(({ id, uid }) => (uids.get(id) === uid ? [id] : [])),
+  );
+  const fault = ({ rule, kind, layers }: Finding) => JSON.stringify([rule, kind, layers]);
+  const had = new Set(old.map(fault));
+  return findings.map((finding): Finding => {
+    const same = kept.size > 0 && finding.layers.every((id) => kept.has(id));
+    return same && had.has(fault(finding)) ? { ...finding, severity: 'warning' } : finding;
+  });
+}
+
 /**
  * Check a draft's layer names and timeline labels, then its look against the guide, keeping the
- * original's headline as the headline.
+ * original's headline as the headline. A fault the original already had is only a warning.
  */
 export const checkDraft = async (
   draft: string,
@@ -404,7 +422,15 @@ export const checkDraft = async (
   );
   const names = nameFindings(draft, original, measured.frames);
   const labels = labelFindings(draft, original, measured.frames);
-  return { ...measured, findings: [...names, ...labels, ...measured.findings] };
+  const look = passes(measured.findings)
+    ? measured.findings
+    : excuseOld(
+        measured.findings,
+        draft,
+        original,
+        (await measureScene(original, guide, [], signal)).findings,
+      );
+  return { ...measured, findings: [...names, ...labels, ...look] };
 };
 
 // The declarations and selectors the scene format refuses. The editor's own message says only that
@@ -546,10 +572,11 @@ export async function draftComposition(
 ): Promise<Draft & { warnings: Finding[] }> {
   const { short, restore } = withoutStills(html); // pictures stay on this device
   const { frames, fps } = parseScene(html);
+  // The operations' list has words and timing; the CSS has the sizes, places and colours.
   const current =
     route === 'html'
       ? `Current scene file:\n\`\`\`html\n${short}\n\`\`\``
-      : `Current composition, ${frames} frames at ${fps} fps:\n${JSON.stringify(listLayers(short))}`;
+      : `Current composition, ${frames} frames at ${fps} fps:\n${JSON.stringify(listLayers(short))}\nIts CSS, to read only:\n${parseScene(short).css}`;
   const messages: Message[] = [
     { role: 'system', content: PROMPTS[route] },
     { role: 'user', content: `${request}\n\n${current}` },

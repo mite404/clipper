@@ -110,14 +110,14 @@ const entranceScene = `<!doctype html><html><head><style>
   opacity: 1; animation: fade 1s 2s linear both; }
 #line-arrow-1 { left: 700px; top: 100px; color: #ffffff; opacity: 1;
   animation: fade 1s 3s linear both; }
-#image-picture-1 { left: 900px; top: 100px; }
+#shape-panel-1 { left: 900px; top: 100px; }
 </style></head><body><main class="scene" data-duration="10" data-fps="30">
 <p id="text-heading">Generated scene</p><div id="shape-box-1"></div>
 <svg id="line-arrow-1" width="100" height="25"><path d="M0 0 L100 25" stroke="currentColor"/></svg>
-<div id="image-picture-1"></div></main></body></html>`;
+<div id="shape-panel-1"></div></main></body></html>`;
 
 test('a generated scene has clips whose opacity keys move with each bar', async ({ page }) => {
-  await page.goto('/?agent-test');
+  await page.goto('/?agent-test&authoring=html');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
   await page.route('**/chat/completions', (route) =>
@@ -129,7 +129,7 @@ test('a generated scene has clips whose opacity keys move with each bar', async 
   await page.getByRole('textbox', { name: 'Describe the scene or a change' }).fill('New scene');
   await page.getByRole('button', { name: 'Send prompt' }).click();
   await expect(page.locator('canvas #text-heading')).toHaveText('Generated scene');
-  await expect(page.getByRole('slider', { name: 'image-picture-1 end' })).toHaveValue('300');
+  await expect(page.getByRole('slider', { name: 'shape-panel-1 end' })).toHaveValue('300');
   for (const [id, from] of [
     ['text-heading', 30],
     ['shape-box-1', 60],
@@ -793,7 +793,7 @@ async function openExportFixture(page: Page, seconds = 0.1, background = '#24af5
       body: `<!doctype html><html><head><style>main.scene{width:1920px;height:1080px;background:${background}!important;font-family:Inter} #panel{width:128px;height:128px;background:#fff}</style></head><body><main class="scene" data-duration="${seconds}"><div id="panel">A</div></main></body></html>`,
     }),
   );
-  await page.goto('/');
+  await page.goto('/?authoring=html');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await page.getByRole('button', { name: 'New slide' }).click();
   await page.getByRole('button', { name: 'Export slide', exact: true }).click();
@@ -1013,7 +1013,7 @@ test('an opened slide keeps its layers and cadence, and no media reaches the mod
       'font-size: 64px; backdrop-filter: blur(40px); background: color-mix(in srgb, white 30%, transparent);',
     );
   expect(source).toContain('gif-art');
-  await page.goto('/?agent-test');
+  await page.goto('/?agent-test&authoring=html');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
   const openFile = async (name: string, text: string) => {
@@ -1117,7 +1117,7 @@ test('a layer edit on a pictured layer reaches the model with a short name for t
 test('a lossy prompt reply is refused without changing the scene or its history', async ({
   page,
 }) => {
-  await page.goto('/?agent-test');
+  await page.goto('/?agent-test&authoring=html');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   await act(page, 'New slide', 'press');
   const heading = page.locator('canvas #text-heading');
@@ -1264,7 +1264,7 @@ test('a slide is one clip in the media pool: a double-click opens it, and a remo
 test('a prompt can target one of two identically named layers without changing its identity', async ({
   page,
 }) => {
-  await page.goto('/?agent-test');
+  await page.goto('/?agent-test&authoring=html');
   await page.getByRole('radio', { name: 'Infographics' }).click();
   test.skip(
     await page.getByText('needs a browser with HTML-in-Canvas').isVisible(),
@@ -1330,7 +1330,7 @@ test('a prompt can target one of two identically named layers without changing i
 test('a whole-slide prompt cannot overwrite edits made after remounting the editor', async ({
   page,
 }) => {
-  await page.goto('/?agent-test');
+  await page.goto('/?agent-test&authoring=html');
   const infographics = page.getByRole('radio', { name: 'Infographics' });
   await infographics.click();
   await act(page, 'New slide', 'press');
@@ -1760,7 +1760,7 @@ test('brightness reads any syntax, keeps other filters, shows under a gradient a
   await expect(boxed).toHaveCSS('filter', 'blur(2px) brightness(1.5)');
 });
 
-// The authoring experiment: three routes to a slide behind one style-guide check.
+// Three routes to a slide behind one style-guide check.
 const authoredText = (id: string, text: string, size: number, top: number) => ({
   id,
   text,
@@ -1802,7 +1802,8 @@ for (const route of ['html', 'operations', 'script'] as const)
     await page.addInitScript(() =>
       Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }),
     );
-    await page.goto(`/?agent-test&authoring=${route}`);
+    // JSON operations are what the plain address gives.
+    await page.goto(route === 'operations' ? '/?agent-test' : `/?agent-test&authoring=${route}`);
     await page.getByRole('radio', { name: 'Infographics' }).click();
     await act(page, 'New slide', 'press');
     await expect(page.locator('canvas #text-heading')).toBeVisible();

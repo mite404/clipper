@@ -8,7 +8,7 @@ import { SendHorizontal, Undo2, X } from 'lucide-react';
 import { Button } from '@ui-sdk/react/button';
 import { ModelFields, composeKey, type Preset } from './AgentPanel';
 import { OPENROUTER_MODELS, PRESETS, SCENE_CONTROLS, complete, errorMessage } from './agent';
-import { checkDraft, draftComposition, experimentRoute, type Route } from './authoring';
+import { checkDraft, draftComposition, authoringRoute, type Route } from './authoring';
 import { describeFindings, passes } from './design-rules';
 import { IconButton } from './components';
 import { FullscreenControl, useFullscreen } from './fullscreen';
@@ -23,16 +23,12 @@ import { SceneTimeline } from './SceneTimeline';
 import { renderedLayer, resolvedLanes } from './scene-keyframes';
 import {
   SCENE,
-  SCENE_PROMPT,
   frameTime,
   getDecl,
   getRule,
   getText,
   setText,
   setDecl,
-  misnamed,
-  offVocabulary,
-  sceneFromReply,
   withoutStills,
   type SceneRate,
 } from './scene';
@@ -138,31 +134,16 @@ async function draftLayer(
   );
 }
 
-// One plain completion that returns the whole scene file.
-async function draftScene(model: Model, request: string, html: string, signal: AbortSignal) {
-  const { short, restore } = withoutStills(html); // pictures stay on this device
-  const reply = await complete(
-    model,
-    [
-      { role: 'system', content: SCENE_PROMPT },
-      { role: 'user', content: `${request}\n\nCurrent scene file:\n\`\`\`html\n${short}\n\`\`\`` },
-    ],
-    [],
-    signal,
-  );
-  return sceneFromReply(restore(reply.content ?? '')); // → validated scene text
-}
+// JSON operations, unless `?authoring=html|script` in the address asks for another route.
+const ROUTE = authoringRoute(window.location.search);
 
-// The authoring experiment, on only with `?authoring=html|operations|script` in the address.
-const ROUTE = experimentRoute(window.location.search);
-
-// A layer edit under the experiment meets the style guide too, or never reaches the preview.
+// A layer edit meets the style guide too, or never reaches the preview.
 async function requireGuide(scene: string, original: string) {
   const { findings } = await checkDraft(scene, original);
   if (!passes(findings)) throw new Error(describeFindings(findings));
 }
 
-// One whole-slide edit by the experiment's route, written only once it passes the style guide.
+// One whole-slide edit by one route, written only once it passes the style guide.
 async function draftByRoute(
   route: Route,
   model: Model,
@@ -215,7 +196,7 @@ function ScenePrompt({
     const targeted = selectedUid
       ? `${request}\n\nSelected layer (data-layer-id): ${selectedUid}`
       : request;
-    if (ROUTE && !reference) {
+    if (!reference) {
       await draftByRoute(ROUTE, provider, targeted, html, controller.signal, onScene)
         .then((done) => {
           setDraft('');
@@ -227,27 +208,12 @@ function ScenePrompt({
       setRunning(null);
       return;
     }
-    await (
-      reference
-        ? draftLayer(provider, request, html, reference, controller.signal)
-        : draftScene(provider, targeted, html, controller.signal)
-    )
+    await draftLayer(provider, request, html, reference, controller.signal)
       .then(async (scene) => {
         requireEditableScene(scene);
-        if (reference) {
-          if (ROUTE) await requireGuide(scene, html);
-          onPreview(scene);
-          setNote('Review this layer edit on the stage.');
-          return;
-        }
-        if (!onScene(scene)) throw new Error('The slide was not changed.');
-        setDraft('');
-        // The reply's names, checked against the shared vocabulary.
-        const flags = [
-          ['Named as the wrong kind', misnamed(scene)] as const,
-          ['Not in the vocabulary', offVocabulary(scene)] as const,
-        ].flatMap(([label, names]) => (names.length ? [` ${label}: ${names.join(', ')}.`] : []));
-        setNote(`Scene updated. Undo restores the one before.${flags.join('')}`);
+        await requireGuide(scene, html);
+        onPreview(scene);
+        setNote('Review this layer edit on the stage.');
       })
       .catch((error: unknown) =>
         setNote(controller.signal.aborted ? 'Stopped.' : errorMessage(error)),

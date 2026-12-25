@@ -247,6 +247,41 @@ test('style guide: renaming the headline in an edit does not change its role', a
   expect(findings.map((f) => f.layers)).toEqual([['text-quote', 'text-caption']]);
 });
 
+test('style guide: an edit is excused only for what its layers already got wrong', async ({
+  page,
+}) => {
+  const severities = await page.evaluate(async (html) => {
+    const [{ checkDraft }, { cleanScene, parseScene }] = await Promise.all([
+      import('/src/authoring.ts' as string),
+      import('/src/scene-stage.ts' as string),
+    ]);
+    const original = cleanScene(html, [], '30') as string;
+    const check = async (draft: string) =>
+      ((await checkDraft(draft, original)).findings as Finding[]).map(
+        (f) => `${f.severity} ${f.layers.at(-1)}`,
+      );
+    const { layers } = parseScene(original);
+    return {
+      recoloured: await check(original.replace('</style>', '#text-caption{color:#ff0000}</style>')),
+      added: await check(
+        cleanScene(
+          original.replace(
+            '</main>',
+            '<p id="text-label-1" style="font-size:300px;top:600px">New</p></main>',
+          ),
+          layers,
+          '30',
+        ),
+      ),
+      // The same words and ids on new layers are a new composition.
+      rebuilt: await check(cleanScene(html, [], '30')),
+    };
+  }, scene('#text-caption { font-size: 200px; }'));
+  expect(severities.recoloured).toEqual(['warning text-caption']);
+  expect(severities.added).toContain('error text-label-1');
+  expect(severities.rebuilt).toEqual(['error text-caption']);
+});
+
 const COLOURS = ['#f6f5f3', '#8bbff5', '#4faf62', '#e8ad73', '#ffffff'];
 const LINES = ['Every', 'agent', 'answer', 'should', 'be proven'];
 const KINETIC = `
