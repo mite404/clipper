@@ -13,12 +13,13 @@ export function pinned(bytes, expected, file) {
 
 // Waits between tries when a host is briefly unavailable, as GitHub is when many runners ask at once.
 const WAITS = [2, 5, 10, 20]; // seconds
+const busy = ({ status }) => status >= 500 || status === 429;
 
 // The bytes at `url`, downloaded and checked against their pinned hash.
 export async function download(url, expected, file) {
   let response = await fetch(url);
   for (const seconds of WAITS) {
-    if (response.status < 500 && response.status !== 429) break;
+    if (!busy(response)) break;
     await sleep(seconds * 1000);
     response = await fetch(url);
   }
