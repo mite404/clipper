@@ -225,6 +225,8 @@ A number and the unit or short label beside it stand on one baseline, whatever t
 the first baseline is top + font-size x (line-height / 2 + 0.364). When you resize or move the number,
 set its top so that its baseline meets the label's again, even if an earlier edit had parted them.
 Line text up by the font's baseline, never by the bottom of a box or of letters such as y, g and p.
+On a slide with a headline, a large stat and a line graph, give the headline and the graph line the
+stat's colour, unless the request names another. An edit to the colour of one changes only that one.
 Cards side by side share one look: never a dark card beside a light one. Put a label directly above
 what it names, not in a column beside it. Start the first entrance about 6 frames in and give it time
 to be seen. Never hide motion behind a patch painted like the background: it shows.
@@ -438,7 +440,12 @@ export const checkDraft = async (
     ? measured.findings
     : excuseOld(measured.findings, draft, original, before.findings);
   const level = baselineFindings(guide, before.layers, measured.layers);
-  return { ...measured, findings: [...names, ...labels, ...level, ...look] };
+  // Colours that already differed were somebody's choice.
+  const chosen = new Set(before.findings.map(({ rule, measured }) => `${rule} ${measured}`));
+  const kept = look.filter(
+    ({ rule, measured }) => rule !== 'statColor' || !chosen.has(`${rule} ${measured}`),
+  );
+  return { ...measured, findings: [...names, ...labels, ...level, ...kept] };
 };
 
 // The declarations and selectors the scene format refuses. The editor's own message says only that

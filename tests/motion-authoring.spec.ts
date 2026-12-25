@@ -358,6 +358,48 @@ test('shared baseline: resizing text keeps it level with the text beside it', as
   expect(await parted(start, pair(words, [240, 60], [434, 400], rising))).toHaveLength(1);
 });
 
+test('stat colour: the headline and graph line match the large stat', async ({ page }) => {
+  const chart = (headline: string, line: string, stats: string[], graph = 'line-graph') =>
+    scene(
+      `#text-heading { color: ${headline}; } #${graph} { position: absolute; top: 600px; color: ${line}; }
+       ${stats.map((c, i) => `#text-stat-${i + 1} { position: absolute; top: ${400 + i * 80}px; font-size: 60px; color: ${c}; }`).join('')}`,
+      `<p id="text-heading">Growth</p>${stats.map((_, i) => `<p id="text-stat-${i + 1}">500%</p>`).join('')}
+       <svg id="${graph}" viewBox="0 0 400 100" width="400" height="100"><path d="M0 100L400 0" fill="none" stroke="currentColor" stroke-width="6"/></svg>`,
+    );
+  const found = async (html: string) =>
+    (await check(page, html))
+      .filter((f) => f.rule === 'statColor')
+      .map((f) => `${f.severity} ${f.layers[0]}`);
+  expect(await found(chart('#ffffff', '#ffffff', ['#ffffff']))).toEqual([]);
+  expect(await found(chart('#ffe27a', '#ffffff', ['#ffffff']))).toEqual(['warning text-heading']);
+  expect(await found(chart('#ffffff', '#ffe27a', ['#ffffff'], 'line-curve-1'))).toEqual([
+    'warning line-curve-1',
+  ]);
+  // The same colour, fainter.
+  expect(await found(chart('#ffffff', 'rgba(255, 255, 255, 0.6)', ['#ffffff']))).toEqual([]);
+  // Stats of two colours give the others nothing to match, and neither does a slide without a graph.
+  expect(await found(chart('#ffe27a', '#ffffff', ['#ffffff', '#ff0000']))).toEqual([]);
+  expect(await found(scene('#text-heading { color: #ffe27a; }'))).toEqual([]);
+
+  // A colour chosen in one edit is reported then, and not again by the next.
+  const edits = await page.evaluate(
+    async (scenes) => {
+      const [{ checkDraft }, { cleanScene }] = await Promise.all([
+        import('/src/authoring.ts' as string),
+        import('/src/scene-stage.ts' as string),
+      ]);
+      const [white, yellow] = scenes.map((html) => cleanScene(html, [], '30'));
+      const count = async (draft: string, original: string) =>
+        ((await checkDraft(draft, original)).findings as Finding[]).filter(
+          (f) => f.rule === 'statColor',
+        ).length;
+      return [await count(yellow, white), await count(yellow, yellow)];
+    },
+    [chart('#ffffff', '#ffffff', ['#ffffff']), chart('#ffe27a', '#ffffff', ['#ffffff'])],
+  );
+  expect(edits).toEqual([1, 0]);
+});
+
 const COLOURS = ['#f6f5f3', '#8bbff5', '#4faf62', '#e8ad73', '#ffffff'];
 const LINES = ['Every', 'agent', 'answer', 'should', 'be proven'];
 const KINETIC = `

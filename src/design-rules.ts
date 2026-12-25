@@ -32,13 +32,15 @@ const bubbleSize = z.strictObject({
 });
 
 /**
- * A style guide: which layers are the headline and the chat messages, and the rules. All text but
- * the headline is supporting. A trailing N in an id stands for any number.
+ * A style guide: which layers are the headline, chat messages, stats and graph lines, and the
+ * rules. All text but the headline is supporting. A trailing N in an id stands for any number.
  */
 export const StyleGuide = z.strictObject({
   roles: z.strictObject({
     headline: z.array(z.string().min(1)).min(1),
     message: z.array(z.string().min(1)),
+    stat: z.array(z.string().min(1)),
+    graph: z.array(z.string().min(1)),
   }),
   typography: z.strictObject({ headline: typography }),
   text: z.strictObject({
@@ -46,6 +48,7 @@ export const StyleGuide = z.strictObject({
     sharedBaseline: z.strictObject({ severity }),
   }),
   shapes: z.strictObject({ oneSidedBorder: z.strictObject({ severity }) }),
+  color: z.strictObject({ matchesStat: z.strictObject({ severity }) }),
   relationships: z.array(z.union([headlineSize, bubbleSize])),
 });
 export type StyleGuide = z.infer<typeof StyleGuide>;
@@ -92,6 +95,7 @@ export type Finding = {
     | 'messageBubbles'
     | 'oneSidedBorder'
     | 'sharedBaseline'
+    | 'statColor'
     | 'textUnobstructed'
     | 'layerName';
   kind: 'violation' | 'unverified';
@@ -305,6 +309,35 @@ export const borderFindings = (
     measured: `a border on the ${side} unlike the other three sides`,
     hint: `Remove border-${side} from ${layer}, or give all four sides the same border.`,
   }));
+
+/** The `r, g, b` of the headline, stats and graph lines, by layer id. */
+export type StatColors = Record<'headline' | 'stat' | 'graph', Map<string, string>>;
+
+/**
+ * Reports a headline or graph line in another colour than the large stat. Only for a slide with all
+ * three, whose stats agree on one colour.
+ */
+export function statColorFindings(
+  guide: StyleGuide,
+  { headline, stat, graph }: StatColors,
+  frames: number,
+): Finding[] {
+  const [color, ...others] = new Set(stat.values());
+  if (!color || others.length || !headline.size || !graph.size) return [];
+  const [name] = stat.keys();
+  return [...headline, ...graph]
+    .filter(([, own]) => own !== color)
+    .map(([layer, own]) => ({
+      rule: 'statColor',
+      kind: 'violation',
+      severity: guide.color.matchesStat.severity,
+      layers: [layer, name!],
+      frames: [[0, frames - 1]],
+      expected: `${layer} in the colour of ${name}, rgb(${color})`,
+      measured: `rgb(${own})`,
+      hint: `Set color: rgb(${color}) on ${layer}, unless the request asked for another colour.`,
+    }));
+}
 
 /** Reports each layer whose words another layer hides or strikes through on a frame. */
 export const obstructionFindings = (

@@ -14,10 +14,12 @@ import {
   borderFindings,
   checkDesign,
   obstructionFindings,
+  statColorFindings,
   type BubbleProbe,
   type Finding,
   type StyleGuide,
   type Resting,
+  type StatColors,
   type TextSample,
 } from './design-rules';
 
@@ -343,6 +345,25 @@ function oneSidedBorders(root: Element) {
   return found;
 }
 
+// A role's id as a selector. A trailing N stands for any number.
+const selectorOf = (id: string) =>
+  id.endsWith('N') ? `[id^="${CSS.escape(id.slice(0, -1))}"]` : `#${CSS.escape(id)}`;
+
+// The colour of each matching layer's words or stroke, without its alpha.
+// ponytail: read once before any motion, and a drawing by its first stroke, so its other colours pass.
+function colorsOf(root: Element, selector: string) {
+  const found = new Map<string, string>(); // layer id → r, g, b
+  for (const layer of selector ? root.querySelectorAll(selector) : []) {
+    const drawn = [...layer.querySelectorAll('path, line, polyline')]
+      .map((el) => getComputedStyle(el).stroke)
+      .find((stroke) => stroke.startsWith('rgb'));
+    const paint = layer instanceof SVGElement ? drawn : getComputedStyle(layer).color;
+    const rgb = /^rgba?\((\d+, \d+, \d+)/.exec(paint ?? '')?.[1];
+    if (rgb) found.set(layer.id, rgb);
+  }
+  return found;
+}
+
 // The element that paints a message's bubble: the layer, or a box inside it around the words.
 function bubbleOf(el: Element, layer: Element) {
   for (let at: Element | null = el; at && layer.contains(at); at = at.parentElement) {
@@ -519,6 +540,11 @@ export async function measureScene(
     ].join(', ');
     const runs = textRuns(root, roles);
     const borders = oneSidedBorders(root);
+    const colors: StatColors = {
+      headline: colorsOf(root, roles),
+      stat: colorsOf(root, guide.roles.stat.map(selectorOf).join(', ')),
+      graph: colorsOf(root, guide.roles.graph.map(selectorOf).join(', ')),
+    };
     const words = new Map<string, number>();
     for (const { layer, el } of runs)
       words.set(layer, (el.closest('[id]')?.textContent ?? '').trim().split(/\s+/).length);
@@ -550,9 +576,7 @@ export async function measureScene(
       // Long compositions keep the page responsive.
       if (frame % 60 === 59) await new Promise((next) => setTimeout(next));
     }
-    const messages = guide.roles.message.map((id) =>
-      id.endsWith('N') ? `[id^="${CSS.escape(id.slice(0, -1))}"]` : `#${CSS.escape(id)}`,
-    );
+    const messages = guide.roles.message.map(selectorOf);
     const hold = (frame: number) => holdFrame(host, frame, scene.fps);
     const hidden = obstructed(host, runs, frames, hold);
     const bubbles = probeBubbles(root, frames, messages.join(', '), hold);
@@ -563,6 +587,7 @@ export async function measureScene(
       findings: [
         ...checkDesign(guide, judged),
         ...borderFindings(guide, borders, scene.frames),
+        ...statColorFindings(guide, colors, scene.frames),
         ...obstructionFindings(guide, hidden),
       ],
       layers: readings(frames, scene.fps, words),

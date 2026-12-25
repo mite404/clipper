@@ -1,7 +1,9 @@
 {
   "roles": {
     "headline": ["text-heading"],
-    "message": ["text-message-N"]
+    "message": ["text-message-N"],
+    "stat": ["text-stat-N"],
+    "graph": ["line-graph", "line-curve-N"]
   },
   "typography": {
     "headline": {
@@ -15,6 +17,9 @@
   },
   "shapes": {
     "oneSidedBorder": { "severity": "warning" }
+  },
+  "color": {
+    "matchesStat": { "severity": "warning" }
   },
   "relationships": [
     {

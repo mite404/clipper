@@ -1909,3 +1909,63 @@ test('the html route names the CSS it refused, so a repair can remove it', async
   expect(sent[1]).toContain('Not supported: cursor: none; #text-caption:hover.');
   expect(sent[1]).toContain('Hint: Remove or rewrite what is listed.');
 });
+
+test('a resize that parts a number from its unit is sent back, and an odd colour is only reported', async ({
+  page,
+}) => {
+  await page.goto('/?agent-test');
+  await page.getByRole('radio', { name: 'Infographics' }).click();
+  await act(page, 'New slide', 'press');
+  const curve = { left: 100, top: 700, width: 1700, height: 300, path: 'M0 300 L1700 0' };
+  const resize = (top: number) => [
+    { op: 'style', layer: 'text-stat-1', style: { 'font-size': '240px', top: `${top}px` } },
+  ];
+  // At line-height 1 the baseline is 0.864 of the type size under the top.
+  const tight = (id: string, text: string, size: number, top: number) => {
+    const layer = authoredText(id, text, size, top);
+    return { op: 'text', ...layer, style: { ...layer.style, 'line-height': '1' } };
+  };
+  const replies = [
+    [
+      { op: 'stage', clear: true, seconds: 1, background: '#101820' },
+      { op: 'text', ...authoredText('text-heading', 'Growth', 260, 60) },
+      tight('text-stat-1', '500%', 200, 400),
+      { ...tight('text-note-1', 'gypsy', 60, 521), left: 760 },
+      { op: 'line', id: 'line-curve-1', ...curve, color: '#ffffff', thickness: 6 },
+    ],
+    resize(400),
+    resize(366),
+    [{ op: 'style', layer: 'text-heading', style: { color: '#ffe27a' } }],
+  ];
+  const sent: string[] = [];
+  await page.route('**/chat/completions', (request) => {
+    sent.push(request.request().postData() ?? '');
+    const content = JSON.stringify({ operations: replies[sent.length - 1] });
+    return request.fulfill({ json: { choices: [{ message: { role: 'assistant', content } }] } });
+  });
+  await act(page, 'Toggle scene chat', 'press');
+  const prompt = page.getByRole('textbox', { name: 'Describe the scene or a change' });
+  const status = page.getByRole('region', { name: 'Scene prompt' }).getByRole('status');
+  const send = async (text: string) => {
+    await prompt.fill(text);
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+  };
+  const stat = page.locator('canvas #text-stat-1');
+
+  await send('Make a slide');
+  await expect(status).toContainText('Scene updated.');
+  await expect(status).not.toContainText('statColor');
+  await expect(stat).toHaveCSS('font-size', '200px');
+
+  await send('Make the number 20% bigger');
+  await expect(stat).toHaveCSS('font-size', '240px');
+  expect(sent).toHaveLength(3);
+  expect(sent[2]).toContain('error sharedBaseline');
+  expect(sent[2]).toMatch(/Hint: Add -3[345] to the top of text-stat-1/);
+  await expect(stat).toHaveCSS('top', '366px');
+
+  await send('Make the headline yellow');
+  await expect(page.locator('canvas #text-heading')).toHaveCSS('color', 'rgb(255, 226, 122)');
+  await expect(status).toContainText('warning statColor');
+  expect(sent).toHaveLength(4);
+});
