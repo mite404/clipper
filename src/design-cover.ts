@@ -179,8 +179,11 @@ function columnsOf(host: HTMLElement, line: Line, painters: Painter[]) {
   return Array.from({ length: count }, (_, i) => {
     host.style.left = `${1 - box.x - ((i + 0.5) / count) * box.width}px`;
     host.style.top = `${-box.y}px`;
+    // The page's own controls, such as the export dialog, can be over the host. They are not layers.
     return column(el, Math.min(box.height, innerHeight), (y) =>
-      host.shadowRoot!.elementsFromPoint(1, y + 0.5),
+      host
+        .shadowRoot!.elementsFromPoint(1, y + 0.5)
+        .filter((e) => e.getRootNode() === host.shadowRoot),
     );
   });
 }
