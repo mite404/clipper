@@ -64,7 +64,7 @@ export default defineConfig(({ mode }) =>
         // Transcription runs on the CPU (ADR-31), so the WebGPU build and its 28 MB WASM never ship.
         resolve: { alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' } },
         server: { allowedHosts: ['.onamp.dev'] },
-        // Pre-bundled, or Vite's dev server finds it on first export and reloads the page.
-        optimizeDeps: { include: ['prores-wasm-encoder/mediabunny'] },
+        // Pre-bundled, or Vite's dev server finds them on first use and reloads the page.
+        optimizeDeps: { include: ['prores-wasm-encoder/mediabunny', 'psychoscript'] },
       },
 );
