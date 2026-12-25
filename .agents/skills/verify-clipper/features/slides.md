@@ -20,8 +20,7 @@ the output type under Export slide.
 ## Driving it with Playwright
 
 Run `.agents/skills/verify-clipper/scripts/verify.mjs slides`. Set `CHROME_PATH` to a Chromium
-executable with HTML-in-Canvas support. Install the scene fonts with `bun run fetch:scene-fonts` if
-the checkout lacks them. FFmpeg and ffprobe must be on PATH.
+executable with HTML-in-Canvas support. FFmpeg and ffprobe must be on PATH.
 
 - `scene-keyframes` gives Position and Scale different key times, changes their curves separately,
   updates and removes keys, then checks the slide after reload and in downloaded HTML. Its MOV check

@@ -65,8 +65,7 @@ echo 'Installing locked dependencies and Git hooks'
 bun install --frozen-lockfile
 echo "Dependencies ready after ${SECONDS}s"
 bun run fetch:whisper
-bun run fetch:xeet-fonts
-bun run fetch:scene-fonts
+bun run build:xeet-fonts
 
 echo 'Installing and checking Playwright Chromium'
 node node_modules/@playwright/test/cli.js install chromium

@@ -569,11 +569,15 @@ as the fallback. Nothing is uploaded by Clipper. Qualify it in a real browser on
 (Safari and Chrome), since headless Chromium cannot open a share sheet.
 
 Mite clarified personal workflow use and explicitly authorized proceeding with xeet integration
-without holding for the font question. This is not permission to publish font assets or deploy. Keep
-vendored fonts out of Git and inspect emitted WASM/assets before any public distribution; an npm
-install alone does not establish redistribution rights. Qualify private/local serving, media inputs,
-lazy-loaded payload and counting behavior without asking for a licence purchase. The HTML prototype
-is not an exact xeet preview or delivery. Real X API posting, credentials, a server relay and other
+without holding for the font question. This is not permission to publish font assets or deploy.
+Inspect emitted WASM/assets before any public distribution; an npm install alone does not establish
+redistribution rights. Owner direction 2026-12-25 ("store all the fonts in the repo"): the
+open-licence source fonts are committed, each with its licence text (Noto Sans JP and Twemoji
+Mozilla in `vendor/xeet/font-sources`, credited in `vendor/xeet/FONTS.txt`; the scene fonts in
+`public/fonts/scene`, licences in `public/licenses/scene-fonts.txt`). The built packs in
+`vendor/xeet/fonts` stay out of Git. Qualify private/local serving, media inputs, lazy-loaded
+payload and counting behavior without asking for a licence purchase. The HTML prototype is not an
+exact xeet preview or delivery. Real X API posting, credentials, a server relay and other
 destinations are outside PUB-1; relay approval must not block this local-only scope. Verify current
 browser/API restrictions before making categorical CORS claims. No production service or media
 upload is authorized.

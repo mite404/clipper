@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 
 const XEET = join(import.meta.dirname, 'node_modules/@xeet/core');
 // The wasm rebuilt with open-licence core fonts (scripts/build-xeet-wasm.sh), and the font packs
-// npm run fetch:xeet-fonts builds with open-licence emoji and Japanese faces.
+// npm run build:xeet-fonts builds with open-licence emoji and Japanese faces.
 const VENDOR = join(import.meta.dirname, 'vendor/xeet');
 const VIRTUAL = 'virtual:xeet';
 

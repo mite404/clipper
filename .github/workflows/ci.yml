@@ -33,9 +33,8 @@ jobs:
           path: public/models
           key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
       - run: bun run fetch:whisper
-      # The post preview's font packs: @xeet/core's open faces plus pinned open substitutes.
-      - run: bun run fetch:xeet-fonts
-      - run: bun run fetch:scene-fonts
+      # The post preview's font packs: @xeet/core's open faces plus the committed substitutes.
+      - run: bun run build:xeet-fonts
       - run: bun run format:check
       - run: bun run lint
       - run: bun run lint:typed
@@ -95,8 +94,7 @@ jobs:
           path: public/models
           key: whisper-${{ hashFiles('scripts/fetch-whisper.mjs') }}
       - run: bun run fetch:whisper
-      - run: bun run fetch:xeet-fonts
-      - run: bun run fetch:scene-fonts
+      - run: bun run build:xeet-fonts
       # Playwright's web servers serve this build on every runner; they build the app themselves.
       - run: bun run build-storybook
       - name: Install browser and media inspection tools

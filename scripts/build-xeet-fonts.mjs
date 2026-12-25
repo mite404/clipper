@@ -1,34 +1,35 @@
 #!/usr/bin/env node
 // Build the post preview's lazy font packs into vendor/xeet/fonts (git-ignored). @xeet/core 0.1.2
 // ships Apple Color Emoji and Hiragino Sans, which may not be redistributed, so the emoji pack becomes
-// Twemoji and the Japanese faces Noto Sans JP, under the file names the wasm build knows. Every
-// other pack and face is the package's own open-licence font, checked against its packs.json. An
-// extra `cjk-common` pack holds the `cjk` faces with only common ideographs, for the share page.
+// Twemoji and the Japanese faces Noto Sans JP, from the committed vendor/xeet/font-sources, under
+// the file names the wasm build knows. Every other pack and face is the package's own open-licence
+// font, checked against its packs.json. An extra `cjk-common` pack holds the `cjk` faces with only
+// common ideographs, for the share page.
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hasRareIdeograph } from '../src/cjk.ts';
-import { download, pinned, sha256 } from './pinned.mjs';
 
 const ROOT = join(dirname(new URL(import.meta.url).pathname), '..');
 const PACKAGE = join(ROOT, 'node_modules', '@xeet', 'core', 'wasm', 'fonts');
+const SOURCES = join(ROOT, 'vendor', 'xeet', 'font-sources');
 const OUT = join(ROOT, 'vendor', 'xeet', 'fonts');
-const NOTO_JP =
-  'https://github.com/notofonts/noto-cjk/raw/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/JP';
-// file name the wasm registers → the substitute's URL and SHA-256
+// file name the wasm registers → its substitute in vendor/xeet/font-sources. Upstream: Twemoji
+// Mozilla v0.7.0 (mozilla/twemoji-colr) and Noto Sans JP SubsetOTF (notofonts/noto-cjk f8d1575).
 const SUBSTITUTES = {
-  'AppleColorEmoji.ttf': [
-    'https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf',
-    '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e',
-  ],
-  'HiraginoSans-Regular.otf': [
-    `${NOTO_JP}/NotoSansJP-Regular.otf`,
-    'dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073',
-  ],
-  'HiraginoSans-Bold.otf': [
-    `${NOTO_JP}/NotoSansJP-Bold.otf`,
-    '1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f',
-  ],
+  'AppleColorEmoji.ttf': 'Twemoji.Mozilla.ttf',
+  'HiraginoSans-Regular.otf': 'NotoSansJP-Regular.otf',
+  'HiraginoSans-Bold.otf': 'NotoSansJP-Bold.otf',
 };
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// `bytes` when their SHA-256 is `expected`; a mismatch stops the run.
+function pinned(bytes, expected, file) {
+  const actual = sha256(bytes);
+  if (actual !== expected) throw new Error(`${file}: SHA-256 ${actual}, expected ${expected}`);
+  return bytes;
+}
 
 // `font` without the ideographs src/cjk.ts calls rare, with HarfBuzz's subsetter told to keep every
 // table, feature and name, so every character it keeps draws exactly as in the full face.
@@ -97,7 +98,7 @@ for (const [name, { files }] of Object.entries(manifest.packs)) {
     faces.push([
       entry.file,
       entry.file in SUBSTITUTES
-        ? await download(...SUBSTITUTES[entry.file], entry.file)
+        ? readFileSync(join(SOURCES, SUBSTITUTES[entry.file]))
         : packaged(name, entry, blobs),
     ]);
   writePack(packs, name, faces);
@@ -109,6 +110,6 @@ for (const [name, { files }] of Object.entries(manifest.packs)) {
       faces.map(([file, bytes]) => [file, withoutRareIdeographs(hb, bytes)]),
     );
 }
-const document = { version: 1, generatedBy: 'scripts/fetch-xeet-fonts.mjs', packs };
+const document = { version: 1, generatedBy: 'scripts/build-xeet-fonts.mjs', packs };
 writeFileSync(join(OUT, 'packs.json'), `${JSON.stringify(document, null, 2)}\n`);
 console.log(`xeet font packs ready in vendor/xeet/fonts: ${Object.keys(packs).join(', ')}`);

@@ -3,7 +3,8 @@ Fonts and code in Clipper's post preview
 
 The post preview is drawn by xeet (https://github.com/rauchg/xeet, Apache-2.0), built from commit
 095ba15 with its embedded fonts, icons and avatar replaced; see scripts/build-xeet-wasm.sh and
-scripts/fetch-xeet-fonts.mjs. Every font below is used unmodified except for subsetting.
+scripts/build-xeet-fonts.mjs. Every font below is used unmodified except for subsetting. The Noto
+Sans JP and Twemoji Mozilla files are in vendor/xeet/font-sources.
 
 - Inter 4.1 by The Inter Project Authors, SIL OFL 1.1. Stands in for X's TwitterChirp.
 - Arimo by The Arimo Project Authors, SIL OFL 1.1. Stands in for Arial.

@@ -13,8 +13,7 @@ Node.
 test "$(bun --version)" = "$(cat .bun-version)"
 bun install --frozen-lockfile
 bun run fetch:whisper
-bun run fetch:xeet-fonts
-bun run fetch:scene-fonts
+bun run build:xeet-fonts
 bun run dev
 ```
 
@@ -22,13 +21,16 @@ bun run dev
 git-ignored `public/models/` and checks each one's SHA-256. Clipper serves them itself, so
 transcription never downloads anything at runtime.
 
-`bun run fetch:xeet-fonts` builds the post preview's font packs into the git-ignored
-`vendor/xeet/fonts/`. They are @xeet/core's open-licence faces, with Twemoji and Noto Sans JP in
-place of Apple Color Emoji and Hiragino Sans, each checked against a pinned SHA-256. The committed
+`bun run build:xeet-fonts` builds the post preview's font packs into the git-ignored
+`vendor/xeet/fonts/` without downloading anything. Run it before `bun run build:share` too. The
+packs are @xeet/core's open-licence faces, with the committed Twemoji and Noto Sans JP files in
+`vendor/xeet/font-sources/` in place of Apple Color Emoji and Hiragino Sans. The committed
 `vendor/xeet` wasm has Inter and Arimo in place of Chirp and Arial; `scripts/build-xeet-wasm.sh`
 rebuilds it. Credits are in `vendor/xeet/FONTS.txt`, and the licence notices of every Rust crate in
-the wasm, which the script generates, in `vendor/xeet/THIRD-PARTY.txt`. Run it before
-`bun run build:share` too.
+the wasm, which the script generates, in `vendor/xeet/THIRD-PARTY.txt`.
+
+The Infographics scene fonts are committed in `public/fonts/scene/`, with their licences in
+`public/licenses/scene-fonts.txt`.
 
 `bun run dev` serves on port 5173 and exits with a port-in-use error if it is taken, rather than
 moving to another port. In an Amp orb, run `amp orb services ensure` for supervised editor and

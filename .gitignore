@@ -11,8 +11,5 @@ playwright-report/
 # Whisper model files, fetched by npm run fetch:whisper (ADR-31)
 /public/models/
 
-# xeet font packs, built by npm run fetch:xeet-fonts
+# xeet font packs, built by npm run build:xeet-fonts
 /vendor/xeet/fonts/
-
-# Infographics scene fonts, fetched by npm run fetch:scene-fonts
-/public/fonts/scene/

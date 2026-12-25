@@ -1,5 +1,5 @@
 // Which CJK ideographs the share page's small `cjk-common` font pack can draw. The pack's faces
-// are the `cjk` pack's, subset by scripts/fetch-xeet-fonts.mjs to drop every ideograph this file
+// are the `cjk` pack's, subset by scripts/build-xeet-fonts.mjs to drop every ideograph this file
 // calls rare, so one test decides both what the pack keeps and when a post can use it.
 
 const IDEOGRAPHS = [
