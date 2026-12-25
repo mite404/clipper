@@ -361,8 +361,8 @@ export const obstructionFindings = (
         : `Move ${by} above or below the words, or end it before them. For words meant to be struck out, set text-decoration: line-through on ${layer}.`,
   }));
 
-// Lines set to whole pixels at two sizes can miss each other by this much and still look level.
-const LEVEL_PX = 2;
+// Two baselines look level within this share of the smaller line's type size.
+const LEVEL_EM = 1 / 30;
 
 // One layer's line before and after an edit.
 type EditedLine = {
@@ -384,13 +384,14 @@ const beside = (a: Resting, b: Resting) =>
   Math.max(a.box.left, b.box.left) - Math.min(a.box.right, b.box.right) <=
     Math.max(a.size, b.size) &&
   Math.min(a.box.bottom, b.box.bottom) > Math.max(a.box.top, b.box.top);
-const level = (a: Resting, b: Resting) => Math.abs(a.baseline - b.baseline) <= LEVEL_PX;
+const level = (a: Resting, b: Resting) =>
+  Math.abs(a.baseline - b.baseline) <= LEVEL_EM * Math.min(a.size, b.size);
 const resized = ({ was, is }: EditedLine) => Math.abs(was.size - is.size) > EQUAL_PX;
 
-const paired = (a: EditedLine, b: EditedLine) =>
+const wereLevel = (a: EditedLine, b: EditedLine) =>
   meet(shared(a.shownBefore, b.shownBefore)) && beside(a.was, b.was) && level(a.was, b.was);
-const parted = (a: EditedLine, b: EditedLine) =>
-  meet(shared(a.shown, b.shown)) && beside(a.is, b.is) && !level(a.is, b.is);
+const neighbours = (a: EditedLine, b: EditedLine) =>
+  meet(shared(a.shown, b.shown)) && beside(a.is, b.is);
 
 function editedLines(before: RestingLayer[], after: RestingLayer[]): EditedLine[] {
   const now = new Map(after.map((reading) => [reading.layer, reading]));
@@ -403,8 +404,9 @@ function editedLines(before: RestingLayer[], after: RestingLayer[]): EditedLine[
 }
 
 /**
- * Reports text that stood on one baseline with the text beside it until this edit resized it. Moving
- * a line without resizing it is a choice, so that passes, and the two are not held together again.
+ * Reports text that this edit resized and left off the baseline of the text beside it, even if an
+ * earlier edit had parted them. Moving a line without resizing it passes. A line beside several
+ * others, such as a number beside two stacked labels, need only keep a baseline it already shared.
  */
 export function baselineFindings(
   guide: StyleGuide,
@@ -412,19 +414,23 @@ export function baselineFindings(
   after: RestingLayer[],
 ): Finding[] {
   const lines = editedLines(before, after);
-  const pairs = lines.flatMap((a, i) => lines.slice(i + 1).map((b) => [a, b] as const));
+  const pairs = lines
+    .flatMap((a, i) => lines.slice(i + 1).map((b) => [a, b] as const))
+    .filter(([a, b]) => neighbours(a, b));
+  const alone = (line: EditedLine) => pairs.filter((pair) => pair.includes(line)).length === 1;
   return pairs
-    .filter(([a, b]) => paired(a, b) && parted(a, b) && (resized(a) || resized(b)))
+    .filter(([a, b]) => (resized(a) || resized(b)) && !level(a.is, b.is))
+    .filter(([a, b]) => wereLevel(a, b) || (alone(a) && alone(b)))
     .map(([a, b]) => {
       const [line, other] = resized(a) ? [a, b] : [b, a];
-      const shift = Math.round(other.is.baseline - line.is.baseline);
+      const shift = Number((other.is.baseline - line.is.baseline).toFixed(1));
       return {
         rule: 'sharedBaseline',
         kind: 'violation',
         severity: guide.text.sharedBaseline.severity,
         layers: [line.layer, other.layer],
         frames: [shared(a.shown, b.shown)],
-        expected: `${line.layer} on the same baseline as ${other.layer}, as before the edit`,
+        expected: `${line.layer} on the same baseline as ${other.layer}`,
         measured: `baselines at ${px(line.is.baseline)} and ${px(other.is.baseline)}`,
         hint: `Add ${shift} to the top of ${line.layer}, and to the top in each of its position keys. Compare baselines, not the bottoms of boxes or of letters such as y, g and p.`,
       };

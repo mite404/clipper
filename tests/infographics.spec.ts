@@ -1961,7 +1961,7 @@ test('a resize that parts a number from its unit is sent back, and an odd colour
   await expect(stat).toHaveCSS('font-size', '240px');
   expect(sent).toHaveLength(3);
   expect(sent[2]).toContain('error sharedBaseline');
-  expect(sent[2]).toMatch(/Hint: Add -3[345] to the top of text-stat-1/);
+  expect(sent[2]).toMatch(/Hint: Add -3[345](\.\d)? to the top of text-stat-1/);
   await expect(stat).toHaveCSS('top', '366px');
 
   await send('Make the headline yellow');

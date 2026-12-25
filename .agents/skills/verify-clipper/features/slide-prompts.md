@@ -9,8 +9,9 @@ On `experiment/motion-authoring`, not on `main`.
 - Every draft is checked on every export frame. An error goes back to the model with a hint, at most
   twice; then the slide stays as it was. A warning is shown and the draft is kept.
 - `src/style-guide.json` lists the rules and which of them are errors.
-- Shared baseline: resizing text must keep it on the font baseline of the text beside it. Moving it
-  without resizing it is a choice and passes.
+- Shared baseline: text that an edit resizes must stand on the font baseline of the text beside it,
+  even if an earlier edit had parted them. Moving it without resizing it is a choice and passes. The
+  spec also reads the drawn letters' pixels, so the rule is not only checked against itself.
 - Stat colour: with a headline, a stat and a graph line, the first and last match the stat. Reported
   once, by the edit that parts them.
 

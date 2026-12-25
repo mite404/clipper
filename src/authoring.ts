@@ -416,8 +416,8 @@ function excuseOld(findings: Finding[], draft: string, original: string, old: Fi
 
 /**
  * Check a draft's layer names and timeline labels, then its look against the guide, keeping the
- * original's headline as the headline and its lines of text on the baselines they shared. A fault
- * the original already had is only a warning.
+ * original's headline as the headline and resized text on its neighbour's baseline. A fault the
+ * original already had is only a warning.
  */
 export const checkDraft = async (
   draft: string,

@@ -305,24 +305,26 @@ const pair = (
   );
 };
 
+// The baseline faults of an edit, each with the move its hint asks for.
+const parted = (page: Page, from: string, to: string) =>
+  page.evaluate(
+    async ([from, to]) => {
+      const [{ checkDraft }, { cleanScene }] = await Promise.all([
+        import('/src/authoring.ts' as string),
+        import('/src/scene-stage.ts' as string),
+      ]);
+      const [original, draft] = [from, to].map((html) => cleanScene(html, [], '30'));
+      return ((await checkDraft(draft, original)).findings as Finding[])
+        .filter((f) => f.rule === 'sharedBaseline')
+        .map((f) => ({
+          layer: `${f.severity} ${f.layers[0]}`,
+          shift: Number(/^Add (-?[\d.]+)/.exec(f.hint)?.[1]),
+        }));
+    },
+    [from, to] as const,
+  );
+
 test('shared baseline: resizing text keeps it level with the text beside it', async ({ page }) => {
-  const parted = async (from: string, to: string) =>
-    page.evaluate(
-      async ([from, to]) => {
-        const [{ checkDraft }, { cleanScene }] = await Promise.all([
-          import('/src/authoring.ts' as string),
-          import('/src/scene-stage.ts' as string),
-        ]);
-        const [original, draft] = [from, to].map((html) => cleanScene(html, [], '30'));
-        return ((await checkDraft(draft, original)).findings as Finding[])
-          .filter((f) => f.rule === 'sharedBaseline')
-          .map((f) => ({
-            layer: `${f.severity} ${f.layers[0]}`,
-            shift: Number(/^Add (-?\d+)/.exec(f.hint)?.[1]),
-          }));
-      },
-      [from, to] as const,
-    );
   // Descenders in either line, both or neither: only the fonts' baselines count.
   for (const words of [
     ['500%', 'YoY'],
@@ -331,31 +333,114 @@ test('shared baseline: resizing text keeps it level with the text beside it', as
     ['Typing', 'per day'],
   ] as [string, string][]) {
     const start = pair(words, [200, 60], [400, 400]);
-    expect(await parted(start, pair(words, [240, 60], [400, 400])), words.join()).toEqual([]);
+    expect(await parted(page, start, pair(words, [240, 60], [400, 400])), words.join()).toEqual([]);
     // Each fault says how far to move the resized line, and moving it that far makes it level.
-    const [number, ...more] = await parted(start, pair(words, [240, 60], [434, 400]));
+    const [number, ...more] = await parted(page, start, pair(words, [240, 60], [434, 400]));
     expect(number?.layer, words.join()).toBe('error text-stat-1');
     expect(more).toEqual([]);
-    expect(await parted(start, pair(words, [240, 60], [434 + number!.shift, 400]))).toEqual([]);
-    const [unit] = await parted(start, pair(words, [200, 90], [400, 394]));
+    expect(await parted(page, start, pair(words, [240, 60], [434 + number!.shift, 400]))).toEqual(
+      [],
+    );
+    const [unit] = await parted(page, start, pair(words, [200, 90], [400, 394]));
     expect(unit?.layer, words.join()).toBe('error text-note-1');
-    expect(await parted(start, pair(words, [200, 90], [400, 394 + unit!.shift]))).toEqual([]);
+    expect(await parted(page, start, pair(words, [200, 90], [400, 394 + unit!.shift]))).toEqual([]);
   }
   const words: [string, string] = ['500%', 'gypsy'];
   const start = pair(words, [200, 60], [400, 400]);
   // Level by the bottoms of the drawn letters, so not by the baseline.
-  expect(await parted(start, pair(words, [240, 60], [414, 400]))).toHaveLength(1);
+  expect(await parted(page, start, pair(words, [240, 60], [414, 400]))).toHaveLength(1);
   // A whole-pixel miss passes.
-  expect(await parted(start, pair(words, [240, 60], [401, 400]))).toEqual([]);
-  // Moving a line on purpose is not a fault, and lines parted that way are left alone.
+  expect(await parted(page, start, pair(words, [240, 60], [401, 400]))).toEqual([]);
+  // Moving a line on purpose is not a fault, but the next resize brings the two together again.
   const moved = pair(words, [200, 60], [400, 440]);
-  expect(await parted(start, moved)).toEqual([]);
-  expect(await parted(moved, pair(words, [240, 60], [400, 440]))).toEqual([]);
+  expect(await parted(page, start, moved)).toEqual([]);
+  const [again] = await parted(page, moved, pair(words, [240, 60], [400, 440]));
+  expect(again?.layer).toBe('error text-stat-1');
+  expect(await parted(page, moved, pair(words, [240, 60], [400 + again!.shift, 440]))).toEqual([]);
+  // A number beside two stacked labels cannot be level with both.
+  const stacked = (size: number) =>
+    pair(words, [size, 40], [400, 340]).replace(
+      '</p></main>',
+      '</p><p id="text-note-2" style="position: absolute; margin: 0; left: 1030px; top: 360px; font-size: 40px; line-height: 1">since May</p></main>',
+    );
+  expect(stacked(200)).toContain('text-note-2');
+  expect(await parted(page, stacked(200), stacked(240))).toEqual([]);
   // An entrance is not where a line rests.
   const rising =
     '#text-stat-1 { animation: rise 1s both; } @keyframes rise { from { translate: 0 90px; } }';
-  expect(await parted(start, pair(words, [240, 60], [400, 400], rising))).toEqual([]);
-  expect(await parted(start, pair(words, [240, 60], [434, 400], rising))).toHaveLength(1);
+  expect(await parted(page, start, pair(words, [240, 60], [400, 400], rising))).toEqual([]);
+  expect(await parted(page, start, pair(words, [240, 60], [434, 400], rising))).toHaveLength(1);
+});
+
+// Where the ink of each line's first letter ends, read from the drawn picture.
+async function inkBottoms(page: Page, html: string, ids: string[]) {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const letters = await page.evaluate(
+    async ([html, ids]) => {
+      const { cleanScene, holdFrame, mount, parseScene, registerFonts } = await import(
+        '/src/scene-stage.ts' as string
+      );
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;inset:0;background:#000';
+      document.body.replaceChildren(host);
+      registerFonts();
+      const parsed = parseScene(cleanScene(html, [], '30'));
+      mount(host, parsed, false);
+      holdFrame(host, parsed.frames - 1, parsed.fps);
+      await Promise.all([...document.fonts].map((face) => face.load().catch(() => {})));
+      return ids.map((id) => {
+        const range = document.createRange();
+        const text = host.shadowRoot!.getElementById(id)!.firstChild!;
+        range.setStart(text, 0);
+        range.setEnd(text, 1);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+    },
+    [html, ids] as const,
+  );
+  const bottoms: number[] = [];
+  for (const clip of letters) {
+    const shot = (await page.screenshot({ clip })).toString('base64');
+    const row = await page.evaluate(async (shot) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${shot}`;
+      await image.decode();
+      const pen = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+      pen.drawImage(image, 0, 0);
+      const { data } = pen.getImageData(0, 0, image.width, image.height);
+      let last = -1;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i]! > 127) last = Math.floor(i / 4 / image.width);
+      return last;
+    }, shot);
+    expect(row).toBeGreaterThan(0);
+    bottoms.push(Math.floor(clip.y) + row);
+  }
+  await page.goto('/');
+  return bottoms;
+}
+
+test('shared baseline: the hint lines up the drawn letters, whatever the font', async ({
+  page,
+}) => {
+  const ids = ['text-stat-1', 'text-note-1'];
+  // H stands on the baseline; the letters after it hang below.
+  for (const [big, small] of [
+    ['Inter', 'Inter'],
+    ['Playfair Display', 'Inter'],
+    ['Oswald', 'Lora'],
+  ]) {
+    const faces = `#text-stat-1 { font-family: '${big}'; } #text-note-1 { font-family: '${small}'; }`;
+    const at = (size: number, baseline: number) =>
+      pair(['Hgyp', 'Hyp'], [size, 60], [baseline, 440], faces);
+    const [found] = await parted(page, at(200, 400), at(240, 400));
+    expect(found?.layer, big).toBe('error text-stat-1');
+    const [number, unit] = await inkBottoms(page, at(240, 400 + found!.shift), ids);
+    expect(Math.abs(number! - unit!), `${big} beside ${small}`).toBeLessThanOrEqual(1);
+    const [loose, still] = await inkBottoms(page, at(240, 400), ids);
+    expect(Math.abs(loose! - still!), `${big} before the hint`).toBeGreaterThan(5);
+  }
 });
 
 test('stat colour: the headline and graph line match the large stat', async ({ page }) => {
