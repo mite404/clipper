@@ -2379,3 +2379,18 @@ Settled by the owner:
   describing the crops and nine click and mouseup samples. This contradicts the thread's own
   "nothing was uploaded" statements. The owner has since deleted that thread (D-6, settled above),
   so its transcript is gone; this file and `tests/openscreen/README.md` keep the findings.
+
+## Composable Motion authoring
+
+See the [Motion mode PRD](motion-mode.md) and the filed briefs for scope and acceptance.
+
+| Ticket                                  | Brief                                            |
+| --------------------------------------- | ------------------------------------------------ |
+| <a id="clip-74"></a>[CLIP-74](#clip-74) | [Match-cut evaluation](tickets/CLIP-74.md)       |
+| <a id="clip-75"></a>[CLIP-75](#clip-75) | [Brand rules](tickets/CLIP-75.md)                |
+| <a id="clip-76"></a>[CLIP-76](#clip-76) | [Nested shot sources](tickets/CLIP-76.md)        |
+| <a id="clip-77"></a>[CLIP-77](#clip-77) | [Two-shot transition editor](tickets/CLIP-77.md) |
+| <a id="clip-78"></a>[CLIP-78](#clip-78) | [Model recommendations](tickets/CLIP-78.md)      |
+| <a id="clip-79"></a>[CLIP-79](#clip-79) | [Finished art replacement](tickets/CLIP-79.md)   |
+| <a id="clip-80"></a>[CLIP-80](#clip-80) | [Full reel assembly](tickets/CLIP-80.md)         |
+| <a id="clip-81"></a>[CLIP-81](#clip-81) | [Playback and export parity](tickets/CLIP-81.md) |
